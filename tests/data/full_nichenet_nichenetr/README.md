@@ -10,15 +10,15 @@ give the same results as nichenetr on the same data.
 > run it. The script documents where the values come from and is only run by hand, to regenerate them after changing
 > the data or the settings.
 
-| File | Content |
-|---|---|
+| File                   | Content                                                                                     |
+| ---------------------- | ------------------------------------------------------------------------------------------- |
 | `generate_reference.R` | computes the reference values with nichenetr and prints them as the Python code in the test |
 
 The data isn't in this folder (about 800 MB). Download these files into a directory of your choice:
 
-| File | Zenodo record |
-|---|---|
-| `seuratObj.rds` | [3531889](https://zenodo.org/records/3531889) (the same data as `annData3531889.h5`, which the tests use) |
+| File                                                                                                                       | Zenodo record                                                                                                        |
+| -------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `seuratObj.rds`                                                                                                            | [3531889](https://zenodo.org/records/3531889) (the same data as `annData3531889.h5`, which the tests use)            |
 | `ligand_target_matrix_nsga2r_final_mouse.rds`, `lr_network_mouse_21122021.rds`, `weighted_networks_nsga2r_final_mouse.rds` | [7074291](https://zenodo.org/records/7074291) (the nichenetr v2 mouse model, the same model as `nichenet_mouse.pkl`) |
 
 As the notebooks, the script first converts gene aliases to gene symbols. nichenetr's `alias_to_symbol_seurat` returns
