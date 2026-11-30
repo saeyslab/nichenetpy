@@ -43,7 +43,7 @@ these inferred ligand-receptor interactions result in changes in the
 expression of downstream target genes within the receiver cells.
 Therefore, we developed NicheNet to consider the gene regulatory effects
 of ligands. <br><br>
-<img src="https://github.com/saeyslab/nichenetpy/blob/main/images/comparison_other_approaches_2.jpg" width="450" /> <br><br>
+<img src="images/comparison_other_approaches_2.jpg" width="450" /> <br><br>
 
 At the core of NicheNet is a prior knowledge model, created by
 integrating three types of databases—ligand-receptor interactions,
@@ -59,8 +59,7 @@ can drive an improved functional understanding of a CCC process of
 interest. We provide a pre-built prior model, it is
 also possible to construct your own model (see notebooks below).
 
-<img src="https://github.com/saeyslab/nichenetpy/blob/main/images/nichenet_prior_model.png"
-style="width:70.0%" />
+<img src="images/nichenet_prior_model.png" style="width:70.0%" />
 
 ### Main functionalities of nichenetpy
 
@@ -79,7 +78,7 @@ visualizations of the main predictions (e.g., via circos plots as shown
 here below).
 
 <br><br>
-<img src="https://github.com/saeyslab/nichenetpy/blob/main/images/circos.png" width="600" />
+<img src="images/circos.png" width="600" />
 
 As input to NicheNet, users must provide cell type-annotated expression
 data that reflects a cell-cell communication (CCC) event. The input can
@@ -144,7 +143,7 @@ For a comparison between Seurat's FindAllMarkers (which is ported into nichenetp
 
 ## Documentation
 
-Documentation is available at [NicheNetPy docs](https://saeyslab.github.io/nichenetpy/nichenetpy.html)
+Documentation is available at [NicheNetPy docs](https://nichenetpy.readthedocs.io/)
 
 ## FAQ
 
