@@ -23,7 +23,7 @@ from matplotlib.colors import Colormap, colorConverter
 from matplotlib.figure import Figure
 from matplotlib.image import AxesImage
 from matplotlib.lines import Line2D
-from matplotlib.patches import Circle, Ellipse, Patch, Rectangle, RegularPolygon, Wedge
+from matplotlib.patches import Circle, Ellipse, Patch, Polygon, Rectangle, RegularPolygon, Wedge
 from matplotlib.path import Path
 from matplotlib.patheffects import withStroke
 from matplotlib.projections import register_projection
@@ -38,29 +38,29 @@ from scipy.sparse.csgraph import dijkstra
 from nichenetpy.ann_utils import subset_ann
 from nichenetpy.network import WeightedNetwork
 from nichenetpy.prediction import LigandActivityPredictor
-from nichenetpy.typing import GeneSymbol, target_eval_metric_t, validate_matrix_type
+from nichenetpy.typing import GeneSymbol, _check_iterable, _reiterable, target_eval_metric_t, validate_matrix_type
 from nichenetpy.utils import get_ties, linked_iter, subset_matrix
 
 
-def _cluster_order(mat: np.ndarray, rowvar: bool) -> np.ndarray:
+def _cluster_order(mat: np.ndarray[Any, np.dtype[np.floating]], rowvar: bool) -> np.ndarray[Any, np.dtype[np.integer]]:
     # order of the rows (rowvar=True) or columns (rowvar=False) after hierarchical clustering on 1 - correlation
     with np.errstate(invalid="ignore", divide="ignore"):
         corr = np.corrcoef(mat, rowvar=rowvar)
     # the correlation with a constant row/column is undefined (NaN), it's treated as uncorrelated (0) with the others
     # and perfectly correlated with itself, otherwise the clustering fails on the NaN distances
     corr = np.nan_to_num(corr, nan=0.0)
-    np.fill_diagonal(corr, 1.0)
+    np.fill_diagonal(corr, 1.0)  # pyright: ignore[reportArgumentType] # np.corrcoef of a matrix is a matrix
     corr = 1 - corr
-    dist = sc.spatial.distance.cdist(corr, corr)
+    dist = sc.spatial.distance.cdist(corr, corr)  # pyright: ignore[reportArgumentType] # a matrix, see above
     clust = sc.cluster.hierarchy.ward(sc.spatial.distance.squareform(dist))
     return sc.cluster.hierarchy.leaves_list(clust)
 
 
 def reorder_labels(
-    mat: np.ndarray,
+    mat: np.ndarray[Any, np.dtype[np.floating]],
     row_labels: Sequence[GeneSymbol] | np.ndarray[Any, np.dtype[np.str_ | np.integer]] | pd.Index[GeneSymbol],
     col_labels: Sequence[GeneSymbol] | np.ndarray[Any, np.dtype[np.str_ | np.integer]] | pd.Index[GeneSymbol],
-) -> tuple[np.ndarray, list[GeneSymbol], list[GeneSymbol]]:
+) -> tuple[np.ndarray[Any, np.dtype[np.floating]], list[GeneSymbol], list[GeneSymbol]]:
     """
     Reorders the rows and columns of the matrix along with the corresponding labels based on hierarchic clustering.
 
@@ -444,7 +444,7 @@ def _get_shortest_path_signaling(
     signaling_df: pd.DataFrame,
     lr_sig_mat: csr_array[np.floating],
     gene2id: dict[GeneSymbol, int],
-):
+) -> set[int]:
     ligand_signaling = signaling_df[signaling_df["ligand"] == ligand_oi]
     tfs = {gene2id[e] for e in ligand_signaling["TF"]}
     ligand_id = gene2id[ligand_oi]
@@ -503,7 +503,9 @@ def get_ligand_signaling_path(
     all_targets : Collection of str
         all targets (column labels of ltf_matrix)
     lr_sig : pandas.DataFrame
-        dataframe which contains weighted ligand-receptor and signaling interactions (from, to, weight)
+        dataframe which contains weighted ligand-receptor and signaling interactions (from, to, weight); a link that
+        occurs more than once counts as one link with the summed weight (NicheNetR chooses the path with the largest
+        weight of such links, but also returns the summed weight)
     gr : pandas.DataFrame
         dataframe which contains weighted gene regulatory interactions (from, to, weight)
     top_n_regulators : int
@@ -548,8 +550,14 @@ def get_ligand_signaling_path(
     )
     all_genes = sorted(set(chain(lr_sig["from"], lr_sig["to"], gr["from"], gr["to"])))
     gene2id = dict(zip(all_genes, range(len(all_genes)), strict=True))
+    # the weights of duplicate links are summed (as in the returned tf_signaling and in construct_weighted_networks), the
+    # cost of a link is 1 / weight (a sparse matrix would sum the costs of duplicate links instead)
+    links = lr_sig.groupby(["from", "to"], as_index=False)["weight"].sum()
     lr_sig_mat = csr_array(
-        ([1 / e for e in lr_sig["weight"]], ([gene2id[e] for e in lr_sig["from"]], [gene2id[e] for e in lr_sig["to"]])),
+        (
+            (1 / links["weight"]).to_numpy(),
+            ([gene2id[e] for e in links["from"].tolist()], [gene2id[e] for e in links["to"].tolist()]),
+        ),
         shape=(len(all_genes), len(all_genes)),
     )
     # get nodes on shortest path from ligand to each target
@@ -591,7 +599,7 @@ def visualize_ligand_signaling_graph(
     arrow_size: int = 10,
     label_size: int = 7,
     seed: int | None = 0,
-):
+) -> None:
     """
     Visualize extracted ligand-target signaling network.
 
@@ -696,7 +704,7 @@ def assign_ligands_to_celltype(
     condition_oi: str | None = None,
     condition_col: str | None = None,
     layer: str = "data",
-):
+) -> pd.DataFrame:
     """
     Assign ligands to a sender cell type, based on the strongest expressing cell type of that ligand.
     Ligands are only assigned to a cell type if that cell type is the only one to show an expression
@@ -725,7 +733,8 @@ def assign_ligands_to_celltype(
     Returns
     -------
     pandas.DataFrame
-        A data frame with two columns, the cell type the ligand has been assigned to (ligand_type) and the ligand name (ligand)
+        A data frame with two columns, the cell type the ligand has been assigned to (ligand_type) and the ligand name (ligand);
+        the cell types are sorted, the ligands (the general ligands last) are in the order of ligands
     """
     if type(ann) is not AnnData:
         raise TypeError(f"ann should have type anndata.AnnData, was {type(ann)}")
@@ -761,8 +770,10 @@ def assign_ligands_to_celltype(
         assig += np.std(avg_expression_ligands, mean=assig, axis=0, ddof=1)
     else:
         assig[:] = np.inf
+    # lists instead of sets, so the rows are in a reproducible order (the order of a set changes between Python
+    # processes): the ligands in the order of ligands (subset_ann keeps the order of genes)
     sender_ligand_assignment = {
-        celltype: {ann_sub.var_names[j] for j, e in enumerate(avg_expression_ligands[i, :]) if e > assig[j]}
+        celltype: [ann_sub.var_names[j] for j, e in enumerate(avg_expression_ligands[i, :].tolist()) if e > assig[j]]
         for i, celltype in enumerate(celltypes)
     }
     count = {}
@@ -772,9 +783,10 @@ def assign_ligands_to_celltype(
         else:
             count[e] = 1
     unique_ligands = {k for k, v in count.items() if v == 1}
-    general_ligands = (ligands if type(ligands) is set else set(ligands)).difference(unique_ligands)
-    for e in sender_ligand_assignment.values():
-        e.difference_update(general_ligands)
+    general_ligands = [e for e in dict.fromkeys(ligands) if e not in unique_ligands]
+    # a ligand assigned to more than one cell type is a general ligand
+    for celltype, assigned in sender_ligand_assignment.items():
+        sender_ligand_assignment[celltype] = [e for e in assigned if e in unique_ligands]
     return pd.DataFrame(
         {
             "ligand_type": chain(
@@ -786,7 +798,16 @@ def assign_ligands_to_celltype(
     )
 
 
-def _plot_ties(ties, x_col, max_ligands, r_tie, top_offset, ax, ymax, tie_color):
+def _plot_ties(
+    ties: dict[Any, list[int]],
+    x_col: float,
+    max_ligands: int,
+    r_tie: float,
+    top_offset: float,
+    ax: Axes,
+    ymax: float,
+    tie_color: ColorType,
+) -> None:
     for group in ties.values():
         if len(group) > 1 and all(e < max_ligands for e in group):
             start = min(group) + 1
@@ -858,13 +879,13 @@ def create_barcode_plot(
     Axes
         the axes
     """
-    if type(ligand_activities_agnostic) is dict:
+    if isinstance(ligand_activities_agnostic, dict):
         ligand_activities_agnostic = ligand_activities_agnostic.items()
     elif not isinstance(ligand_activities_agnostic, Iterable):
         raise TypeError(
             f"ligand_activities_agnostic should be a dictionary or an iterable of (key, value) tuples, was {type(ligand_activities_agnostic)}"
         )
-    if type(ligand_activities_focused) is dict:
+    if isinstance(ligand_activities_focused, dict):
         ligand_activities_focused = ligand_activities_focused.items()
     elif not isinstance(ligand_activities_focused, Iterable):
         raise TypeError(
@@ -1015,7 +1036,7 @@ def gradient_image(
     extent: tuple[float, float, float, float],
     direction: float = 0.3,
     cmap_range: tuple[float, float] = (0, 1),
-    **kwargs,
+    **kwargs: Any,
 ) -> AxesImage:
     """
     Draw a gradient image based on a colormap.
@@ -1062,7 +1083,7 @@ _mushroom_plot_translate_keywords = {
 }
 
 
-def _mushroomplot_label(prefix, suffix=None):
+def _mushroomplot_label(prefix: str, suffix: str | None = None) -> str:
     return f"{
         ' '.join(
             _mushroom_plot_translate_keywords[keyword] if keyword in _mushroom_plot_translate_keywords else keyword
@@ -1071,7 +1092,14 @@ def _mushroomplot_label(prefix, suffix=None):
     }{'' if suffix is None else f' {suffix}'}"
 
 
-def _mushroomplot_colorbar(ax, extent, figsize_scale, cmap, label, text_offset=0.28):
+def _mushroomplot_colorbar(
+    ax: Axes,
+    extent: tuple[float, float, float, float],
+    figsize_scale: float,
+    cmap: Colormap,
+    label: str,
+    text_offset: float = 0.28,
+) -> None:
     ax.add_artist(
         Text(
             (extent[0] + extent[1]) / 2,
@@ -1163,11 +1191,12 @@ def create_mushroom_plot(
         raise TypeError(f"color_prefix should have type str, was {type(color_prefix)}")
     if type(max_rows) is not int:
         raise TypeError(f"max_rows should have type int, was {type(max_rows)}")
-    # work on a copy, so the caller's dataframe isn't sorted and doesn't get a "show" column
+    # work on a copy, so the caller's dataframe isn't sorted and doesn't get a "show" column; sorted by rank in both
+    # cases, so the rows of the plot are the top-ranked interactions (a stable sort keeps the order of ties)
+    df = df.sort_values(by="prioritization_rank", kind="stable")
     if use_absolute_rank:
         df = df.assign(show=df["prioritization_rank"] <= top_n)
     else:
-        df = df.sort_values(by="prioritization_rank")
         # the first top_n rows (all rows if there are fewer than top_n)
         df = df.assign(show=np.arange(df.shape[0]) < top_n)
     interactions = df.drop_duplicates(subset=["ligand", "receptor"])
@@ -1283,12 +1312,12 @@ def create_mushroom_plot(
     )
     _mushroomplot_colorbar(
         ax,
-        extent=[
+        extent=(
             ligand_color_legend_center[0] - color_legend_width / 2,
             ligand_color_legend_center[0] + color_legend_width / 2,
             ligand_color_legend_center[1] - color_legend_height / 2,
             ligand_color_legend_center[1] + color_legend_height / 2,
-        ],
+        ),
         figsize_scale=figsize_scale,
         cmap=ligand_cm,
         label=_mushroomplot_label(color_prefix, "ligand"),
@@ -1299,12 +1328,12 @@ def create_mushroom_plot(
     )
     _mushroomplot_colorbar(
         ax,
-        extent=[
+        extent=(
             receptor_color_legend_center[0] - color_legend_width / 2,
             receptor_color_legend_center[0] + color_legend_width / 2,
             receptor_color_legend_center[1] - color_legend_height / 2,
             receptor_color_legend_center[1] + color_legend_height / 2,
-        ],
+        ),
         figsize_scale=figsize_scale,
         cmap=receptor_cm,
         label=_mushroomplot_label(color_prefix, "receptor"),
@@ -1316,10 +1345,10 @@ def marker_plot(
     x: Sequence[float] | np.ndarray[Any, np.dtype[np.floating]],
     y: Sequence[float] | np.ndarray[Any, np.dtype[np.floating]],
     a: Sequence[float] | np.ndarray[Any, np.dtype[np.floating]],
-    labels: Sequence[str],
-    xlabel,
-    ylabel,
-    alabel,
+    labels: Iterable[str],
+    xlabel: str,
+    ylabel: str,
+    alabel: str,
     c: Sequence[str] | np.ndarray[Any, np.dtype[np.floating]] | None = None,
     clabel: str | None = None,
     val2color: dict[Any, float] | Callable[[Any], ColorType] | None = None,
@@ -1384,8 +1413,9 @@ def marker_plot(
         raise TypeError(f"y should have type Sequence or numpy.ndarray, was {type(y)}")
     if not isinstance(a, Sequence) and type(a) is not np.ndarray:
         raise TypeError(f"a should have type Sequence or numpy.ndarray, was {type(a)}")
-    if not isinstance(labels, Iterable):
-        raise TypeError(f"labels should be an Iterable of str, was {type(labels)}")
+    _check_iterable(labels, "labels", "labels")
+    # iterated twice when c is None (for the colors and for the markers)
+    labels = _reiterable(labels)
     if type(xlabel) is not str:
         raise TypeError(f"xlabel should have type str, was {type(xlabel)}")
     if type(ylabel) is not str:
@@ -1407,7 +1437,7 @@ def marker_plot(
         raise TypeError(f"c should have type Sequence or numpy.ndarray, was {type(c)}")
     # unique values in order of appearance (a set has no fixed order for strings, so the default colors and the color
     # legend would change between Python sessions)
-    _c = list(dict.fromkeys(c))
+    _c = list(dict.fromkeys(c))  # type: ignore # c isn't None here (labels if it was None)
     if val2color is None:
         val2color = dict(zip(_c, (i / len(_c) for i in range(len(_c))), strict=True))
     if isinstance(val2color, dict):
@@ -1438,7 +1468,7 @@ def marker_plot(
     amax = float(np.max(np.abs(a)))
     a_scale = amax if amax > 0 else 1.0
     texts = []
-    for xp, yp, ap, cp, label in zip(x, y, a, c, labels, strict=True):
+    for xp, yp, ap, cp, label in zip(x, y, a, c, labels, strict=True):  # type: ignore # c isn't None here
         # linear with radius
         size_mult = ap / a_scale
         # linear with area
@@ -1569,7 +1599,7 @@ def marker_plot(
 
 
 # copied and modified from https://matplotlib.org/stable/gallery/specialty_plots/radar_chart.html
-def _radar_factory(num_vars, frame="circle"):
+def _radar_factory(num_vars: int, frame: str = "circle") -> np.ndarray[Any, np.dtype[np.floating]]:
     """
     Create a radar chart with `num_vars` Axes.
 
@@ -1587,11 +1617,11 @@ def _radar_factory(num_vars, frame="circle"):
     theta = np.linspace(0, 2 * np.pi, num_vars, endpoint=False)
 
     class RadarTransform(PolarAxes.PolarTransform):
-        def transform_path_non_affine(self, path):
+        def transform_path_non_affine(self, path: Path) -> Path:
             # Paths with non-unit interpolation steps correspond to gridlines,
             # in which case we force interpolation (to defeat PolarTransform's
             # autoconversion to circular arcs).
-            if path._interpolation_steps > 1:
+            if path._interpolation_steps > 1:  # type: ignore # a private attribute of Path, not in the stubs
                 path = path.interpolated(num_vars)
             return Path(self.transform(path.vertices), path.codes)
 
@@ -1599,16 +1629,18 @@ def _radar_factory(num_vars, frame="circle"):
         name = "radar"
         PolarTransform = RadarTransform
 
-        def __init__(self, *args, **kwargs):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
             # rotate plot such that the first axis is at the top
             self.set_theta_zero_location("N")
 
-        def fill(self, *args, closed=True, **kwargs):
+        def fill(self, *args: Any, closed: bool = True, **kwargs: Any) -> list[Polygon]:
             """Override fill so that line is closed by default"""
             return super().fill(*args, closed=closed, **kwargs)
 
-        def plot(self, *args, scalex=True, scaley=True, data=None, **kwargs) -> list[Line2D]:
+        def plot(
+            self, *args: Any, scalex: bool = True, scaley: bool = True, data: Any = None, **kwargs: Any
+        ) -> list[Line2D]:
             """Override plot so that line is closed by default"""
             # same signature and return value as Axes.plot (the lines were not returned)
             lines = super().plot(*args, scalex=scalex, scaley=scaley, data=data, **kwargs)
@@ -1616,18 +1648,18 @@ def _radar_factory(num_vars, frame="circle"):
                 self._close_line(line)
             return lines
 
-        def _close_line(self, line):
-            x, y = line.get_data()
+        def _close_line(self, line: Line2D) -> None:
+            x, y = (np.asarray(e) for e in line.get_data())
             # FIXME: markers at x[0], y[0] get doubled-up
             if x[0] != x[-1]:
                 x = np.append(x, x[0])
                 y = np.append(y, y[0])
                 line.set_data(x, y)
 
-        def set_varlabels(self, labels):
+        def set_varlabels(self, labels: Sequence[str]) -> None:
             self.set_thetagrids(np.degrees(theta), labels)
 
-        def _gen_axes_patch(self):
+        def _gen_axes_patch(self) -> Patch:
             # The Axes patch must be centered at (0.5, 0.5) and of radius 0.5
             # in axes coordinates.
             if frame == "circle":
@@ -1637,9 +1669,9 @@ def _radar_factory(num_vars, frame="circle"):
             else:
                 raise ValueError(f"Unknown value for 'frame': {frame}")
 
-        def _gen_axes_spines(self):
+        def _gen_axes_spines(self) -> dict[str, Spine]:
             if frame == "circle":
-                return super()._gen_axes_spines()  # pyright: ignore[reportAttributeAccessIssue]
+                return super()._gen_axes_spines()  # type: ignore # a private method of PolarAxes, not in the stubs
             elif frame == "polygon":
                 # spine_type must be 'left'/'right'/'top'/'bottom'/'circle'.
                 spine = Spine(axes=self, spine_type="circle", path=Path.unit_regular_polygon(num_vars))
@@ -1671,7 +1703,7 @@ def create_radar_plot(
     data : sequence of sequence of float or numpy.ndarray
         the data to be plotted
     value_labels : iterable of string
-        the labels of the values to be plotted
+        the labels of the values to be plotted (not a single str)
     cmap : str or Colormap
         the name of the color map
     figsize : tuple of int
@@ -1695,8 +1727,7 @@ def create_radar_plot(
     """
     if not isinstance(data, Iterable):
         raise TypeError(f"data should have type Iterable, was {type(data)}")
-    if not isinstance(value_labels, Iterable):
-        raise TypeError(f"value_labels should have type Iterable, was {type(value_labels)}")
+    _check_iterable(value_labels, "value_labels", "labels")
     if type(cmap) is str:
         cmap = cm[cmap]
     elif not isinstance(cmap, Colormap):
@@ -1704,6 +1735,7 @@ def create_radar_plot(
     if type(figsize) is not tuple and type(figsize) is not list:
         raise TypeError(f"figsize should have type tuple, was {type(figsize)}")
     data = tuple(tuple(e) if not isinstance(e, Sequence) else e for e in data)
+    # its len is needed
     if not isinstance(value_labels, Collection):
         value_labels = tuple(value_labels)
     if max_val is None:

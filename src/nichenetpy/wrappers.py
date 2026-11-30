@@ -1,8 +1,8 @@
 import warnings
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from itertools import chain, cycle, repeat
 from numbers import Number
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -10,6 +10,7 @@ import pandas as pd
 import scanpy as sc
 from anndata import AnnData
 from matplotlib.axes import Axes
+from matplotlib.colors import Colormap
 from matplotlib.figure import Figure
 from matplotlib.patches import Patch
 from pycirclize import Circos
@@ -22,7 +23,7 @@ from nichenetpy.network import LigandReceptorNetwork, WeightedNetwork
 from nichenetpy.normalization import scaling_modified_zscore
 from nichenetpy.prediction import LigandActivityPredictor
 from nichenetpy.prioritization import calculate_de, generate_prioritization_table, get_avg_exp, process_table_to_ic
-from nichenetpy.typing import GeneSymbol, nichenet_matrix, target_eval_metric_t
+from nichenetpy.typing import GeneSymbol, _check_iterable, nichenet_matrix, target_eval_metric_t
 from nichenetpy.utils import combine_by_key, combine_dicts, df_grouped_apply, rank_genes_groups_to_dataframe
 from nichenetpy.visualization import (
     heatmap_1d,
@@ -31,12 +32,17 @@ from nichenetpy.visualization import (
     prepare_ligand_target_visualization,
 )
 
+if TYPE_CHECKING:
+    # the type of the result of scipy.stats.fisher_exact, which scipy only defines in a private module
+    from scipy.stats._stats_py import SignificanceResult
+
 
 def get_geneset_oi(
     ann: AnnData,
     receiver: str,
     condition_col: str,
     condition_oi: str,
+    condition_ref: str | None,
     layer: str = "data",
     max_pval_adj: float = 0.05,
     min_abs_lfc: float = 0.25,
@@ -60,6 +66,10 @@ def get_geneset_oi(
         the name of the column in obs which contains the conditions
     condition_oi : str
         the condition of interest
+    condition_ref : str or None
+        the reference condition: the condition of interest is compared with the cells of this condition (as
+        NicheNetR's FindMarkers(ident.1 = condition_oi, ident.2 = condition_reference)), or with the cells of all
+        other conditions if None
     layer : str
         the name of the layer which contains the data matrix
     max_pval_adj : float
@@ -68,7 +78,7 @@ def get_geneset_oi(
         the lower bound for the absolute log fold change
     min_pct : float
         genes are only considered if they're expressed in at least this fraction of the cells of the condition of
-        interest or of the other conditions (with use_scanpy: of the condition of interest)
+        interest or of the reference cells
     use_scanpy : bool
         if true, use scanpy.tl.rank_genes_groups to compute the metrics
     scanpy_corr_method : str
@@ -87,16 +97,31 @@ def get_geneset_oi(
     set
         the geneset of interest
 
+    Raises
+    ------
+    ValueError
+        if condition_oi or condition_ref is not a condition of the receiver cells, or condition_ref is condition_oi
+
     Notes
     -----
     With use_scanpy=True, scanpy_corr_method="bonferroni" and scanpy_tie_correct=True
     only the log fold changes will be different compared to use_scanpy=False
     """
     ann_receiver = subset_ann(ann, val=receiver, layers=[layer], val_col=celltype_col)
+    conditions = set(ann_receiver.obs[condition_col].tolist())
+    for name, condition in (("condition_oi", condition_oi), ("condition_ref", condition_ref)):
+        if condition is not None and condition not in conditions:
+            raise ValueError(
+                f"{name} should be a condition of the receiver cells (in obs[{condition_col!r}]), was {condition!r}"
+            )
+    if condition_ref == condition_oi:
+        raise ValueError(f"condition_ref should be another condition than condition_oi, both were {condition_oi!r}")
     if use_scanpy:  # lfc will be different
         sc.tl.rank_genes_groups(
             ann_receiver,
             groupby=condition_col,
+            groups="all" if condition_ref is None else [condition_oi],
+            reference="rest" if condition_ref is None else condition_ref,
             layer=layer,
             pts=True,
             method="wilcoxon",
@@ -107,7 +132,7 @@ def get_geneset_oi(
         DE_table = DE_table[
             (DE_table["pval_adj"] <= max_pval_adj)
             & (abs(DE_table["lfc"]) >= min_abs_lfc)
-            & (DE_table["pct"] >= min_pct)
+            & (np.maximum(DE_table["pct"], DE_table["pct_ref"]) >= min_pct)
         ]
     else:
         group_metrics(
@@ -117,6 +142,8 @@ def get_geneset_oi(
             min_pct=min_pct,
             min_abs_lfc=min_abs_lfc,
             lfc_denormalize=lfc_denormalize,
+            group_oi=condition_oi,
+            group_ref=condition_ref,
         )
         DE_table = ann_receiver.uns["group_metrics"]
     return set(DE_table[(DE_table[condition_col] == condition_oi) & (DE_table["pval_adj"] <= max_pval_adj)]["gene"])
@@ -149,8 +176,7 @@ def combine_weighted_ligand_target_links(
     )
 
 
-def _sender_list(sender_celltypes: Iterable[str] | str | None) -> list[str] | None:
-    # the sender cell types are used several times, so they're stored in a list (a generator can only be used once);
+def _senders(sender_celltypes: Iterable[str] | str | None) -> Iterable[str] | None:
     # a single str is one cell type (iterating over it would give its characters)
     if sender_celltypes is None:
         return None
@@ -158,7 +184,7 @@ def _sender_list(sender_celltypes: Iterable[str] | str | None) -> list[str] | No
         return [sender_celltypes]
     if not isinstance(sender_celltypes, Iterable):
         raise TypeError(f"sender_celltypes should be an Iterable of str or None, was {type(sender_celltypes)}")
-    return list(sender_celltypes)
+    return sender_celltypes
 
 
 def _ligands_in_model(
@@ -317,7 +343,11 @@ def run_nichenet(
     ValueError
         if get_prioritization_table is True and sender_celltypes is not provided
     """
-    sender_celltypes = _sender_list(sender_celltypes)
+    sender_celltypes = _senders(sender_celltypes)
+    # iterated up to four times and passed to generate_info_tables, which needs a Sequence: anything else (e.g. a
+    # generator or a set) is stored in a list
+    if sender_celltypes is not None and not isinstance(sender_celltypes, Sequence):
+        sender_celltypes = list(sender_celltypes)
     # checked first, so the analysis doesn't run for nothing
     if get_prioritization_table and sender_celltypes is None:
         raise ValueError("sender_celltypes needs to be provided if get_prioritization_table is True")
@@ -345,6 +375,7 @@ def run_nichenet(
         use_scanpy=use_scanpy,
         celltype_col=celltype_col,
         lfc_denormalize=lfc_denormalize,
+        condition_ref=condition_ref,
     )
     geneset.intersection_update(predictor.get_genes())
     output["geneset_oi"] = geneset
@@ -537,7 +568,8 @@ def run_nichenet_cluster_de(
         raise TypeError(f"geneset should have type str, was {type(geneset)}")
     elif geneset not in ("DE", "up", "down"):
         raise ValueError(f"geneset should be 'DE', 'up' or 'down', was {geneset}")
-    sender_celltypes = _sender_list(sender_celltypes)
+    # iterated once
+    sender_celltypes = _senders(sender_celltypes)
     expressed_genes_receiver_ref = set(
         get_expressed_genes(receiver_reference, ann, pct=expression_pct, celltype_col=celltype_col, layer=layer)
     )
@@ -737,10 +769,10 @@ def create_ligand_activity_heatmap(
 def create_regulatory_potential_heatmap(
     predictor: LigandActivityPredictor[str],
     active_ligand_target_links: Sequence[tuple[str, str, float]],
-    xtitle="predicted target genes",
-    ytitle="prioritized ligands",
-    cbar_label="regulatory potential",
-    cmap="Blues",
+    xtitle: str = "predicted target genes",
+    ytitle: str = "prioritized ligands",
+    cbar_label: str = "regulatory potential",
+    cmap: str | Colormap = "Blues",
     figsize: tuple[float, float] = (6, 6),
 ) -> tuple[Figure, Axes]:
     """
@@ -787,10 +819,10 @@ def create_regulatory_potential_heatmap(
 
 def create_prior_interaction_potential_heatmap(
     ligand_receptor_links: WeightedNetwork[str],
-    xtitle="receptors",
-    ytitle="ligands",
-    cbar_label="prior interaction potential",
-    cmap="Oranges",
+    xtitle: str = "receptors",
+    ytitle: str = "ligands",
+    cbar_label: str = "prior interaction potential",
+    cmap: str | Colormap = "Oranges",
     figsize: tuple[float, float] = (6, 6),
 ) -> tuple[Figure, Axes]:
     """
@@ -835,10 +867,10 @@ def create_lfc_heatmap(
     sender_celltypes: list[str],
     ligand_activities: dict[GeneSymbol, dict[str, float]],
     lfcs: list[tuple[list[GeneSymbol], list[float]]],
-    xtitle="cell types",
-    ytitle="prioritized ligands",
-    cbar_label="LFC",
-    cmap="seismic",
+    xtitle: str = "cell types",
+    ytitle: str = "prioritized ligands",
+    cbar_label: str = "LFC",
+    cmap: str | Colormap = "seismic",
     figsize: tuple[float, float] = (6, 6),
     target_evaluation_metric: target_eval_metric_t = "aupr_corrected",
 ) -> tuple[Figure, Axes]:
@@ -913,9 +945,14 @@ def _create_circos_plot(
     separate_sender_receiver: bool = True,
     sender_receiver_space: float = 0,
 ) -> tuple[Figure, Axes]:
+    # a list: its len is needed for the default weights and the length check
     circos_links = list(circos_links)
-    # opacity is used twice (its maximum and the value of each link), so it's stored in a list (it may be a generator)
-    weights = [1.0] * len(circos_links) if opacity is None else list(opacity)
+    # iterated twice (its maximum and the value of each link) and its len is needed: anything that isn't a Collection
+    # (e.g. a generator) is stored in a list
+    if opacity is None:
+        weights: Collection[float] = [1.0] * len(circos_links)
+    else:
+        weights = opacity if isinstance(opacity, Collection) else list(opacity)
     if len(weights) != len(circos_links):
         raise ValueError(f"opacity should have a value for each of the {len(circos_links)} links, had {len(weights)}")
     max_weight = max(weights, default=1.0)
@@ -1062,15 +1099,11 @@ def create_ligand_receptor_links_prioritization_circos_plot(
     TypeError
         if the arguments have the wrong type
     """
-    if not isinstance(senders, Iterable):
-        raise TypeError(f"senders should have type Iterable[str], was {type(senders)}")
-    if not isinstance(receivers, Iterable):
-        raise TypeError(f"receivers should have type Iterable[str], was {type(receivers)}")
-    if not isinstance(ligands, Iterable):
-        raise TypeError(f"ligands should have type Iterable[gene_t], was {type(ligands)}")
-    if not isinstance(receptors, Iterable):
-        raise TypeError(f"receptors should have type Iterable[gene_t], was {type(receptors)}")
-    if type(colors) is not dict:
+    _check_iterable(senders, "senders", "cell types")
+    _check_iterable(receivers, "receivers", "cell types")
+    _check_iterable(ligands, "ligands", "gene symbols")
+    _check_iterable(receptors, "receptors", "gene symbols")
+    if not isinstance(colors, dict):
         raise TypeError(f"colors should have type dict[gene_t, str], was {type(colors)}")
     if not isinstance(inter_space, Number):
         raise TypeError(f"inter_space should have type float, was {type(inter_space)}")
@@ -1135,7 +1168,7 @@ def create_ligand_links_circos_plot(
     """
     if type(circos_links) is not pd.DataFrame:
         raise TypeError(f"circos_links should have type pandas.DataFrame, was {type(circos_links)}")
-    if type(colors) is not dict:
+    if not isinstance(colors, dict):
         raise TypeError(f"colors should have type dict[gene_t, str], was {type(colors)}")
     if type(dest_name) is not str:
         raise TypeError(f"dest_name should have type str, was {type(dest_name)}")
@@ -1369,7 +1402,9 @@ def calculate_fraction_top_predicted(
     return all
 
 
-def calculate_fraction_top_predicted_fisher(affected_gene_predictions: pd.DataFrame, quantile_cutoff: float = 0.95):
+def calculate_fraction_top_predicted_fisher(
+    affected_gene_predictions: pd.DataFrame, quantile_cutoff: float = 0.95
+) -> "SignificanceResult[float]":
     """
     Performs a Fisher's exact test to determine whether genes belonging to the gene set of interest are more likely to be part
     of the top-predicted targets.

@@ -10,13 +10,15 @@ import numpy as np
 import pandas as pd
 from anndata import AnnData
 from scipy.sparse import csc_array, csc_matrix
-from scipy.stats import t
+from scipy.stats import rankdata, t
 
 from nichenetpy.typing import GeneSymbol, nichenet_matrix, validate_matrix_type
 from nichenetpy.utils import subset_matrix
 
 
-def _rank_cells(mat: nichenet_matrix, cell_groups: Sequence[str] | pd.Series[str], tie_correction: bool = True):
+def _rank_cells(
+    mat: nichenet_matrix, cell_groups: Sequence[str] | pd.Series[str], tie_correction: bool = True
+) -> tuple[list[list[float]], Sequence[Sequence[str]], np.ndarray[Any, np.dtype[np.floating]]]:
     if type(cell_groups) is pd.Series:
         # indexing series is slow and deprecated (warning is thrown)
         cell_groups = cell_groups.tolist()
@@ -147,7 +149,7 @@ def wilcoxon_rank_sum_test(
     ann : AnnData
         the AnnData object
     groupby : str
-        the column to group by
+        the column to group by; cells without a value (NaN) are left out, with a warning
     as_dataframe : bool
         if True, a pandas DataFrame is returned
     tie_correction : bool
@@ -191,8 +193,16 @@ def wilcoxon_rank_sum_test(
             raise ValueError(f"There is no layer '{layer}' in the AnnData object")
     if groupby not in ann.obs.columns:
         raise ValueError(f"There is no column '{groupby}' in the AnnData object")
-    group_sizes = dict(ann.obs[groupby].value_counts())
-    n_total = len(ann.obs)
+    cell_groups = ann.obs[groupby]
+    # cells without a group (NaN) are left out: they're in no group and not in the other cells of a group either
+    missing = cell_groups.isna().to_numpy()
+    if missing.any():
+        warnings.warn(
+            f"{int(missing.sum())} cells without a value in the column '{groupby}' are left out", stacklevel=2
+        )
+        cell_groups = cell_groups[~missing]
+    group_sizes = dict(cell_groups.value_counts())
+    n_total = len(cell_groups)
     pvals = {}
     if layer is None:
         validate_matrix_type(ann.X, f"ann.X should be of type nichenet_matrix, was {type(ann.X)}")
@@ -209,7 +219,9 @@ def wilcoxon_rank_sum_test(
         genes = genes.tolist() if isinstance(genes, (np.ndarray, pd.Index)) else list(genes)
         gene2index = dict(zip(ann.var_names, range(len(ann.var_names)), strict=True))
         mat = subset_matrix(mat, cols=[gene2index[gene] for gene in genes])  # type: ignore # mat is type checked
-    ranks, sorted_groups, tie_stats = _rank_cells(mat, ann.obs[groupby], tie_correction=tie_correction)  # type: ignore # mat is type checked
+    if missing.any():
+        mat = subset_matrix(mat, rows=np.flatnonzero(~missing))  # type: ignore # mat is type checked
+    ranks, sorted_groups, tie_stats = _rank_cells(mat, cell_groups, tie_correction=tie_correction)  # type: ignore # mat is type checked
     rank_sums = {}
     # for each gene
     for ranking, groups, tie_stat in zip(ranks, sorted_groups, tie_stats, strict=True):
@@ -290,14 +302,40 @@ def wilcoxon_rank_sum_test_with_correlation(
         raise TypeError(f"correlation should have type float, was {type(correlation)}")
     if not isinstance(df, Number):
         raise TypeError(f"df should have type float, was {type(df)}")
+    # a numpy array is used as it is (no copy per call), anything else (a list, tuple or generator) is converted once;
+    # the dtype tells a mask (bool) from positions (int)
+    index = np.asarray(index if isinstance(index, (list, tuple, np.ndarray)) else list(index))
+    ranks, adjustment = _ranks_and_tie_adjustment(statistics)
+    return _rank_sum_test_with_correlation(ranks, adjustment, index, correlation, df)
+
+
+def _ranks_and_tie_adjustment(
+    statistics: Sequence[float] | np.ndarray[Any, np.dtype[np.floating]],
+) -> tuple[np.ndarray[Any, np.dtype[np.floating]], float]:
+    # the ranks of the statistics (ties get their average rank) and the tie adjustment of the variance; they only depend
+    # on the statistics, so they're computed once when several groups are tested against the same statistics
     n = len(statistics)
-    r = pd.DataFrame(statistics, columns=("rank",)).rank(method="average", ascending=True)
-    if type(index) is not list and type(index) is not tuple:
-        index = list(index)
-    r1 = r[index] if type(index[0]) is bool or type(index[0]) is np.bool else r.iloc[index]
+    ranks = rankdata(statistics, method="average")
+    # the size of each group of tied values (tied values have the same average rank)
+    ties = np.unique(ranks, return_counts=True)[1].astype(float)
+    adjustment = float(np.sum(ties * (ties + 1) * (ties - 1))) / (n * (n + 1) * (n - 1))
+    return ranks, adjustment
+
+
+def _rank_sum_test_with_correlation(
+    ranks: np.ndarray[Any, np.dtype[np.floating]],
+    adjustment: float,
+    index: np.ndarray[Any, np.dtype[np.bool_ | np.integer]],
+    correlation: float = 0,
+    df: float = np.inf,
+) -> tuple[float, float]:
+    # the test of the group given by index (a mask or positions) with the ranks and the tie adjustment of
+    # _ranks_and_tie_adjustment, see wilcoxon_rank_sum_test_with_correlation
+    n = len(ranks)
+    r1 = ranks[index]
     n1 = len(r1)
     n2 = n - n1
-    u = n1 * n2 + n1 * (n1 + 1) / 2 - sum(r1["rank"])
+    u = n1 * n2 + n1 * (n1 + 1) / 2 - float(np.sum(r1))
     mu = n1 * n2 / 2
     if correlation == 0 or n1 == 1:
         sigma2 = n1 * n2 * (n + 1) / 12
@@ -308,8 +346,6 @@ def wilcoxon_rank_sum_test_with_correlation(
             + np.arcsin(correlation / 2) * n1 * (n1 - 1) * n2 * (n2 - 1)
             + np.arcsin((correlation + 1) / 2) * n1 * (n1 - 1) * n2
         ) / (2 * np.pi)
-    ties = r.groupby("rank").size()
-    adjustment = sum(ties * (ties + 1) * (ties - 1)) / (n * (n + 1) * (n - 1))
     if adjustment < 1:
         sigma2 *= 1 - adjustment
     zlowertail = (u + 0.5 - mu) / sqrt(sigma2)

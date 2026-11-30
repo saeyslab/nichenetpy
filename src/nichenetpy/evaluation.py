@@ -1,4 +1,4 @@
-from collections.abc import ItemsView, Iterable, Iterator, Sequence
+from collections.abc import ItemsView, Iterable, Iterator, KeysView, Sequence, ValuesView
 from itertools import chain
 from typing import Any, Generic, Literal, overload
 
@@ -10,7 +10,9 @@ from nichenetpy.typing import (
     GeneSymbol,
     _as_gene,
     _as_metrics,
+    _check_iterable,
     _combination_name,
+    _reiterable,
     ligand_eval_metric_t,
     target_eval_metric_t,
 )
@@ -62,15 +64,15 @@ class EvaluationData(Generic[GeneSymbol]):
         key_name: str = "name",
         ligand_name: str = "from",
         de_genes_name: str = "response",
-    ):
+    ) -> None:
         self._data: dict[str, dict[str, Any]] = {}
         self._key_name = key_name
         self._ligand_name = ligand_name
         self._de_genes_name = de_genes_name
         if obj is not None:
-            if type(obj) is dict:
+            if isinstance(obj, dict):
                 for key, val in obj.items():
-                    self[key] = val
+                    self[key] = val  # pyright: ignore[reportArgumentType] # a dict of settings has str keys
             elif type(obj) is pd.DataFrame:
                 for key, val in zip(
                     obj[key_name],
@@ -108,10 +110,10 @@ class EvaluationData(Generic[GeneSymbol]):
     def __getitem__(self, key: str) -> dict[str, Any]:
         return self._data[key]
 
-    def __setitem__(self, key: str, val: dict[str, Any]):
+    def __setitem__(self, key: str, val: dict[str, Any]) -> None:
         if type(key) is not str:
             raise TypeError(f"key should have type str, was {type(key)}")
-        if type(val) is not dict:
+        if not isinstance(val, dict):
             raise TypeError(f"val should have type dict, was {type(val)}")
         self._data[key] = self._validated(val, key)
 
@@ -125,11 +127,11 @@ class EvaluationData(Generic[GeneSymbol]):
         ligand = [_as_gene(e, name) for e in ligand] if isinstance(ligand, (list, tuple)) else _as_gene(ligand, name)
         if self._de_genes_name not in item:
             raise ValueError(f"item should have a '{self._de_genes_name}' key")
-        if type(item[self._de_genes_name]) is not dict:
+        if not isinstance(item[self._de_genes_name], dict):
             raise ValueError(f"'{self._de_genes_name}' does not map to a dict")
         return {**item, self._key_name: key, self._ligand_name: ligand}
 
-    def add(self, item: dict[str, Any]):
+    def add(self, item: dict[str, Any]) -> None:
         """
         Add a dictionary which maps the following keys
 
@@ -151,7 +153,7 @@ class EvaluationData(Generic[GeneSymbol]):
         ValueError
             if the arguments are invalid
         """
-        if type(item) is not dict:
+        if not isinstance(item, dict):
             raise TypeError(f"item should have type dict, was {type(item)}")
         if self._key_name not in item:
             raise ValueError(f"item should have a '{self._key_name}' key")
@@ -159,7 +161,7 @@ class EvaluationData(Generic[GeneSymbol]):
             raise ValueError(f"'{self._key_name}' does not map to a string")
         self._data[item[self._key_name]] = self._validated(item, item[self._key_name])
 
-    def add_all(self, items: Iterable[dict[str, Any]]):
+    def add_all(self, items: Iterable[dict[str, Any]]) -> None:
         """
         Adds dictionaries which map the following keys
 
@@ -193,7 +195,7 @@ class EvaluationData(Generic[GeneSymbol]):
     def __len__(self) -> int:
         return len(self._data)
 
-    def keys(self):
+    def keys(self) -> KeysView[str]:
         """
         Returns the keys of the data elements
 
@@ -204,7 +206,7 @@ class EvaluationData(Generic[GeneSymbol]):
         """
         return self._data.keys()
 
-    def values(self):
+    def values(self) -> ValuesView[dict[str, Any]]:
         """
         Returns the data elements
 
@@ -215,7 +217,7 @@ class EvaluationData(Generic[GeneSymbol]):
         """
         return self._data.values()
 
-    def items(self):
+    def items(self) -> ItemsView[str, dict[str, Any]]:
         """
         Returns the data elements along with the corresponding keys
 
@@ -277,9 +279,13 @@ class EvaluationData(Generic[GeneSymbol]):
         Returns
         -------
         pandas.DataFrame
-            the evaluation data as a dataframe
+            the evaluation data as a dataframe (without rows, with the key, ligand and DE genes columns, if there is
+            no evaluation data)
         """
-        keys = set(next(iter(self._data.values())).keys())
+        if len(self._data) == 0:
+            return pd.DataFrame(columns=[self.key_name, self.ligand_name, self.de_genes_name])
+        # the columns in the order of the fields of the first entry (the order of a set changes between Python processes)
+        keys = list(next(iter(self._data.values())).keys())
         columns_dct = {k: [] for k in keys}
         for v in self._data.values():
             for k in keys:
@@ -288,7 +294,7 @@ class EvaluationData(Generic[GeneSymbol]):
 
     def get_applicable_evaluation_datasets(
         self, predictor: LigandActivityPredictor[GeneSymbol], combination: bool = True
-    ):
+    ) -> Iterator[tuple[str, dict[str, Any]]]:
         """
         Get the subset of applicable evaluation data
         (evaluation data where the ligand is present in the ligand-target matrix and there is at least one true sample for a gene that is present in the ligand-target matrix)
@@ -355,7 +361,8 @@ def get_single_ligand_importances(
             response:   the observed target response, indicates for a gene whether it was a target
                         or not in the setting of interest
     all_ligands : Iterable of gene_t
-        the possible ligands that will be considered for the ligand activity state prediction
+        the possible ligands that will be considered for the ligand activity state prediction (the rows of each setting
+        are in this order, a set is sorted)
     target_evaluation_metrics : Iterable of string
         the target prediction evaluation metrics to compute
 
@@ -372,12 +379,13 @@ def get_single_ligand_importances(
     TypeError
         if the arguments have the wrong type
     """
-    # a tuple: the metrics are used more than once
-    target_evaluation_metrics = _as_metrics(target_evaluation_metrics, "target_evaluation_metrics")
+    _check_iterable(target_evaluation_metrics, "target_evaluation_metrics", "metric names")
+    _check_iterable(all_ligands, "all_ligands", "ligands")
     if not isinstance(predictor, LigandActivityPredictor):
         raise TypeError(f"predictor should have type LigandActivityPredictor, was {type(predictor)}")
     if not isinstance(evaluation_data, Iterable):
         raise TypeError(f"evaluation_data should have type Iterable[dict], was {type(evaluation_data)}")
+    # sorted (a fixed column order), and used for every row
     target_evaluation_metrics = sorted(target_evaluation_metrics)
     # the field names of the settings: those of an EvaluationData, otherwise the documented keys
     if isinstance(evaluation_data, EvaluationData):
@@ -386,9 +394,8 @@ def get_single_ligand_importances(
         de_genes_name = evaluation_data.de_genes_name
     else:
         key_name, ligand_name, de_genes_name = "name", "from", "response"
-    # stored in lists, both are looped over for every row (a generator can only be used once)
-    settings = list(evaluation_data)
-    all_ligands = list(all_ligands)
+    # iterated once per setting; a set is sorted (its order changes between Python processes)
+    all_ligands = sorted(all_ligands) if isinstance(all_ligands, (set, frozenset)) else _reiterable(all_ligands)
     """
     target prediction score:
         - the column of the ligand is taken from the ligand-target matrix
@@ -399,7 +406,7 @@ def get_single_ligand_importances(
     """
     # one row per (setting, test ligand): the metrics, the setting, the test ligand and the true ligand
     rows = []
-    for setting in settings:
+    for setting in evaluation_data:
         for ligand in all_ligands:
             metrics = predictor.evaluate_target_prediction(ligand, setting[de_genes_name], target_evaluation_metrics)
             rows.append(
@@ -446,8 +453,8 @@ def evaluate_single_importances_ligand_prediction(
     TypeError
         if the arguments have the wrong type
     """
-    # a tuple: the metrics are used more than once
-    ligand_evaluation_metrics = _as_metrics(ligand_evaluation_metrics, "ligand_evaluation_metrics")
+    _check_iterable(ligand_evaluation_metrics, "ligand_evaluation_metrics", "metric names")
+    # used twice: for the rows and as the metric column
     target_evaluation_metrics = _as_metrics(target_evaluation_metrics, "target_evaluation_metrics")
     if type(importances) is not pd.DataFrame:
         raise TypeError(f"importances should have type pandas.DataFrame, was {type(importances)}")
@@ -455,6 +462,7 @@ def evaluate_single_importances_ligand_prediction(
         raise TypeError(f"group should have type str, was {type(group)}")
     importances = importances[importances["setting"] == group]
     added = is_ligand_active(importances)
+    # sorted, as the results of calculate_evaluation_metrics below, and used for every target metric
     ligand_evaluation_metrics = sorted(ligand_evaluation_metrics)
     """
     target prediction score:

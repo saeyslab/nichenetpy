@@ -15,11 +15,14 @@ from nichenetpy.typing import (
     MetricScoreFunction,
     ObjectiveFunction,
     _as_metrics,
+    _check_iterable,
     _combination_name,
+    _reiterable,
     eval_metric_t,
     ligand_eval_metric_t,
     target_eval_metric_t,
 )
+from nichenetpy.utils import _ligand_sort_key
 
 # Can only add docstrings to single line variable declarations (note: *.__doc__ is read-only)
 objective_fs_dct: dict[
@@ -151,7 +154,7 @@ def evaluate_model(
     For instance if the intersection between the genes in the ligand-target matrix and the genes in the
     GS set are genes that aren't expressed then the model can't be evaluated on this GS set.
     """
-    # a tuple: the metrics are used more than once
+    # used for every setting
     ligand_evaluation_metrics = _as_metrics(ligand_evaluation_metrics, "ligand_evaluation_metrics")
     target_evaluation_metrics = _as_metrics(target_evaluation_metrics, "target_evaluation_metrics")
     if not isinstance(predictor, LigandActivityPredictor):
@@ -184,7 +187,7 @@ def evaluate_model(
             performances_target_prediction[k].append(v)
     performances_target_prediction = pd.DataFrame(performances_target_prediction)
     # sorted, so the rows and the results don't depend on the iteration order of a set
-    all_ligands = sorted(evaluation_data.get_ligands(combination=False), key=str)
+    all_ligands = sorted(evaluation_data.get_ligands(combination=False))
     ligand_importances = {"setting": [], "test_ligand": [], "true_ligand": []}
     for met in target_evaluation_metrics:
         ligand_importances[met] = []
@@ -259,6 +262,13 @@ def compute_evaluation_scores(
     ------
     TypeError
         if the arguments have the wrong type
+
+    Notes
+    -----
+    For every ligand the median of each metric over its settings is computed. A ligand whose median of a metric is
+    NaN (the metric is undefined in all its settings) is only left out of the objective of that metric, it still
+    counts for the other metrics. This differs from NicheNetR, which leaves such a ligand out of every objective (it
+    drops the ligands with any missing median, also of a metric that isn't an objective).
     """
     # the defaults are looked up here instead of in the signature, so the signature (and its documentation) doesn't
     # contain the dictionaries of functions themselves (note: the default is still the shared module-level object)
@@ -266,15 +276,16 @@ def compute_evaluation_scores(
         metric_score_f = metric_score_f_dct["NNv2"]
     if objective_fs is None:
         objective_fs = objective_fs_dct["NNv2"]
-    if type(eval_res) is not dict:
+    if not isinstance(eval_res, dict):
         raise TypeError(f"eval_res should have type dict, was {type(eval_res)}")
     if eval_res["performances_target_prediction"] is None:
         raise ValueError("eval_res['performances_target_prediction'] was None")
-    if not isinstance(ligands, Iterable):
-        raise TypeError(f"ligands should have type Iterable, was {type(ligands)}")
+    _check_iterable(ligands, "ligands", "ligands")
+    # iterated twice: for the target prediction and for the ligand prediction
+    ligands = _reiterable(ligands)
     if not isinstance(metric_score_f, Callable):  # type: ignore
         raise TypeError(f"metric_score_f should have type Callable, was {type(metric_score_f)}")
-    if type(objective_fs) is not dict:
+    if not isinstance(objective_fs, dict):
         raise TypeError(f"objective_fs should have type dict, was {type(objective_fs)}")
     if (
         len(objective_fs) != 2
@@ -307,6 +318,7 @@ def compute_evaluation_scores(
         )
     )
     performances_prediction_averaged["target_prediction"] = performances_target_prediction_averaged
+    # a ligand with a NaN median is left out of that metric only (NicheNetR leaves it out of every metric)
     for e in performances_target_prediction_averaged.keys():
         performances_target_prediction_averaged[e] = [
             e for e in performances_target_prediction_averaged[e] if not np.isnan(e)
@@ -367,6 +379,7 @@ def compute_evaluation_scores(
         )
     )
     performances_prediction_averaged["ligand_prediction"] = performances_ligand_prediction_averaged
+    # a ligand with a NaN median is left out of that metric only (NicheNetR leaves it out of every metric)
     for e in performances_ligand_prediction_averaged.keys():
         performances_ligand_prediction_averaged[e] = [  # pyright: ignore[reportArgumentType] # target prediction keys should be fine
             e for e in performances_ligand_prediction_averaged[e] if not np.isnan(e)
@@ -510,12 +523,11 @@ def construct_and_evaluate(
     If all source weights are 0, or all ligand-receptor and signaling sources have weight 0 (no ligand-signaling
     network), no model is constructed and all prediction scores are 0.
     """
-    # a tuple: the metrics are used more than once
-    ligand_evaluation_metrics = _as_metrics(ligand_evaluation_metrics, "ligand_evaluation_metrics")
-    target_evaluation_metrics = _as_metrics(target_evaluation_metrics, "target_evaluation_metrics")
+    _check_iterable(ligand_evaluation_metrics, "ligand_evaluation_metrics", "metric names")
+    _check_iterable(target_evaluation_metrics, "target_evaluation_metrics", "metric names")
     weights = (
         source_weights
-        if type(source_weights) is dict
+        if isinstance(source_weights, dict)
         else dict(zip(source_weights["source"].tolist(), source_weights["weight"].tolist(), strict=True))  # type: ignore
     )
     # A model without ligand-signaling links (all ligand-receptor and signaling sources weighted 0 or not given)
@@ -538,7 +550,7 @@ def construct_and_evaluate(
         sig_network,
         # sorted, so the column order of the model (and the noise of replace_zero_col_by_noisy_scores) doesn't depend
         # on the iteration order of a set
-        ligands=sorted(evaluation_data.get_ligands(), key=str),
+        ligands=sorted(evaluation_data.get_ligands(), key=_ligand_sort_key),
         return_all_matrices=return_all_matrices,
         return_weighted_networks=return_weighted_networks,
         split_direct=split_direct,
@@ -561,7 +573,7 @@ def construct_and_evaluate(
             ligand_evaluation_metrics=ligand_evaluation_metrics,
             target_evaluation_metrics=target_evaluation_metrics,
         ),
-        sorted(evaluation_data.get_ligands(combination=True), key=str),
+        sorted(evaluation_data.get_ligands(combination=True), key=_ligand_sort_key),
         metric_score_f=metric_score_f,
         objective_fs=objective_fs,
     )

@@ -12,9 +12,16 @@ from sklearn.metrics import precision_recall_curve, roc_curve
 
 from nichenetpy.ann_utils import _subset_layer, subset_ann
 from nichenetpy.exception import NicheNetError, NoTrueSamplesError
-from nichenetpy.typing import EvalMetric, GeneSymbol, eval_metric_t, nichenet_matrix, validate_matrix_type
+from nichenetpy.typing import (
+    EvalMetric,
+    GeneSymbol,
+    _check_iterable,
+    eval_metric_t,
+    nichenet_matrix,
+    validate_matrix_type,
+)
 from nichenetpy.utils import subset_matrix
-from nichenetpy.wilcoxon import wilcoxon_rank_sum_test, wilcoxon_rank_sum_test_with_correlation
+from nichenetpy.wilcoxon import _rank_sum_test_with_correlation, _ranks_and_tie_adjustment, wilcoxon_rank_sum_test
 
 
 def _auc_reverse(
@@ -285,7 +292,7 @@ def ndcg_at_k(
     response: Sequence[float] | np.ndarray[Any, np.dtype[np.floating]],
     prediction: Sequence[float] | np.ndarray[Any, np.dtype[np.floating]],
     k: int | None = None,
-):
+) -> float:
     """
     Calculates the normalized discounted cumulative gain at index k in the ranking.
     Tied predictions don't depend on their input order: the result is the expected value over all their orders
@@ -384,6 +391,7 @@ def calculate_evaluation_metrics(
         raise TypeError(f"response should be a list or tuple or numpy.ndarray of floats, had type {type(response)}")
     if not isinstance(prediction, (Sequence, np.ndarray)):
         raise TypeError(f"prediction should be a list or tuple or numpy.ndarray of floats, had type {type(prediction)}")
+    _check_iterable(metrics, "metrics", "metric names")
     if sum(response) == 0:
         raise NoTrueSamplesError(
             "There are no true samples in response. aupr, auroc and pearson correlation coëfficient are undefined."
@@ -451,7 +459,7 @@ def _sub_log_fold_change(
     data: nichenet_matrix,
     denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # pyright: ignore[reportArgumentType] # np.expm1 is valid
     pseudocount: float = 1,
-):
+) -> np.ndarray[Any, np.dtype[np.floating]]:
     if denormalize is not None:
         data = denormalize(data)
     if data.shape is None:
@@ -464,7 +472,7 @@ def log_fold_change(
     mat2: nichenet_matrix,
     denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # pyright: ignore[reportArgumentType] # np.expm1 is valid
     pseudocount: float = 1,
-) -> np.ndarray:
+) -> np.ndarray[Any, np.dtype[np.floating]]:
     """
     Calculates the log fold changes the way seurat does it.
 
@@ -545,7 +553,7 @@ def _single_group_metrics(
     groupby: str,
     group_oi: str,
     group_ref: str | None = None,
-):
+) -> tuple[np.ndarray[Any, np.dtype[np.floating]], list[float], list[float]]:
     # the positions of the cells (by position, a cell name can occur more than once), cell_groups has the group of
     # each cell
     cells_oi = np.flatnonzero(cell_groups == group_oi)
@@ -581,7 +589,7 @@ def group_metrics(
     pval_thresh: float | None = None,  # 0.01 in seurat
     wilcoxon_limma: bool = False,
     lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # pyright: ignore[reportArgumentType] # np.expm1 is valid
-):
+) -> None:
     """
     For each gene, calculate the percentage of cells that have an expression value greater than 0,
     the log fold changes and the p-values / adjusted p-values.
@@ -594,7 +602,8 @@ def group_metrics(
     ann : AnnData
         the AnnData object
     groupby : str
-        the column in ann.obs to group by
+        the column in ann.obs to group by; cells without a value (NaN) are left out (with a warning if group_ref is
+        None, otherwise they wouldn't be used anyway)
     group_oi : str or None
         the group of interest
     group_ref : str or None
@@ -653,8 +662,8 @@ def group_metrics(
         raise TypeError(f"lfc_pseudocount should be of type float, was {type(lfc_pseudocount)}")
     if type(tie_correction) is not bool:
         raise TypeError(f"tie_correction should be of type bool, was {type(tie_correction)}")
-    if features is not None and not isinstance(features, Iterable):
-        raise TypeError(f"features should be an Iterable of strings, had type {type(features)}")
+    if features is not None:
+        _check_iterable(features, "features", "gene symbols")
     if not isinstance(min_abs_lfc, Number):
         raise TypeError(f"min_abs_lfc should be of type float, was {type(min_abs_lfc)}")
     if not isinstance(min_pct, Number):
@@ -663,6 +672,21 @@ def group_metrics(
         raise TypeError(f"pval_thresh should be of type float, was {type(pval_thresh)}")
     if lfc_denormalize is not None and not isinstance(lfc_denormalize, Callable):  # type: ignore
         raise TypeError(f"lfc_denormalize should be a Callable or None, had type {type(lfc_denormalize)}")
+    try:
+        missing = ann.obs[groupby].isna().to_numpy()
+    except KeyError as error:
+        raise ValueError(f"can't group by {groupby} as it is not present in the AnnData object") from error
+    # the result is stored in the caller's AnnData, also when ann is replaced by a subset below
+    output_ann = ann
+    if missing.any():
+        # cells without a group (NaN) are left out: they're in no group and not in the other cells of a group either
+        if group_ref is None:
+            warnings.warn(
+                f"{int(missing.sum())} cells without a value in the column '{groupby}' are left out", stacklevel=2
+            )
+        ann = subset_ann(
+            ann, val=set(ann.obs[groupby][~missing].tolist()), val_col=groupby, layers=[layer], subset_X=False
+        )
     if features is None:
         mat = ann.layers[layer]
         genes = ann.var_names
@@ -670,10 +694,7 @@ def group_metrics(
         # select genes
         mat, genes = _subset_layer(ann, layer, features)
     validate_matrix_type(mat, f"the selected layer should be of type nichenet_matrix, was {type(mat)}")
-    try:
-        groups = sorted(set(ann.obs[groupby]))
-    except KeyError as error:
-        raise ValueError(f"can't group by {groupby} as it is not present in the AnnData object") from error
+    groups = sorted(set(ann.obs[groupby]))
     cell_groups = ann.obs[groupby].to_numpy()
     if group_oi is not None and group_oi == group_ref:
         raise ValueError(f"group_oi and group_ref should be different, both were {group_oi}")
@@ -701,7 +722,7 @@ def group_metrics(
         pct.append(y)
         pct_ref.append(z)
     output = pd.melt(
-        pd.DataFrame(np.column_stack(lfc), index=genes, columns=comparison_groups),
+        pd.DataFrame(np.column_stack(lfc), index=genes, columns=comparison_groups),  # pyright: ignore[reportCallIssue, reportArgumentType] # genes is a list, tuple, numpy array or pandas Index
         var_name=groupby,
         value_name="lfc",
         ignore_index=False,
@@ -725,7 +746,7 @@ def group_metrics(
     output = output[(np.maximum(output["pct"], output["pct_ref"]) >= min_pct) & (abs(output["lfc"]) >= min_abs_lfc)]
     if len(output) == 0:
         # no gene passes the filters in any comparison, so there is nothing to test
-        ann.uns["group_metrics"] = output.assign(pval=pd.Series(dtype=float), pval_adj=pd.Series(dtype=float))
+        output_ann.uns["group_metrics"] = output.assign(pval=pd.Series(dtype=float), pval_adj=pd.Series(dtype=float))
         return
     # compute the p-values with the same reference cells as the lfc and pct
     if group_ref is None:
@@ -755,7 +776,7 @@ def group_metrics(
     output = output.merge(pvals, on=["gene", groupby], how="inner")
     # divide by amount of genes in AnnData object (not just features)
     output["pval_adj"] = np.clip(output["pval"] * len(ann.var_names), 0, 1)
-    ann.uns["group_metrics"] = output
+    output_ann.uns["group_metrics"] = output
 
 
 def _group_pvals(
@@ -770,9 +791,11 @@ def _group_pvals(
         group_pvals: dict[Any, list[float]] = {group: [] for group in groups}
         for i in range(len(test_genes)):
             col = np.asarray(mat[:, i]) if isinstance(mat, np.ndarray) else mat[:, [i]].toarray().ravel()
+            # the ranks and the tie adjustment only depend on the gene, they're computed once for all groups
+            ranks, adjustment = _ranks_and_tie_adjustment(col)
             for group in groups:
                 group_pvals[group].append(
-                    min(2 * min(wilcoxon_rank_sum_test_with_correlation(group_masks[group], col)), 1)
+                    min(2 * min(_rank_sum_test_with_correlation(ranks, adjustment, group_masks[group])), 1)
                 )
         pvals = pd.DataFrame(group_pvals, index=test_genes)
         pvals.index.name = "gene"

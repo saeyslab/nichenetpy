@@ -4,10 +4,22 @@
 Here we test some functions from nichenetpy.utils
 """
 
+from collections import OrderedDict
+
 import numpy as np
+import pandas as pd
+import pytest
 from scipy.sparse import csc_matrix, csr_matrix
 
-from nichenetpy.utils import combine_by_key, combine_dicts, remove_zero_rows_cols, subset_matrix
+from nichenetpy.utils import (
+    _ligand_sort_key,
+    combine_by_key,
+    combine_dicts,
+    df_grouped_apply,
+    ligand_activities_df,
+    remove_zero_rows_cols,
+    subset_matrix,
+)
 
 
 def matrix_equal(m1, m2):
@@ -349,3 +361,53 @@ def test_combine_dicts_1():
             "c": (2, 6),
         },
     )
+
+
+@pytest.mark.parametrize("group", [["a", "b", np.nan, "a"], [1.0, 2.0, np.nan, 1.0]])
+def test_df_grouped_apply_missing_group(group):
+    df = pd.DataFrame({"group": group, "value": [1.0, 2.0, 3.0, 4.0]})
+    result = df_grouped_apply(df, "group", lambda g: g["value"] - g["value"].mean(), "centered")
+    # every row is kept, the missing value is a group of its own (last)
+    assert result.index.tolist() == [0, 3, 1, 2]
+    assert result["centered"].tolist() == [-1.5, 1.5, 0.0, 0.0]
+
+
+def test_ligand_activities_df_metric_order():
+    # every value in its own column, whatever the order of a ligand's metrics
+    df = ligand_activities_df({"A": {"x": 1, "y": 2}, "B": {"y": 3, "x": 4}})
+    assert df.columns.tolist() == ["x", "y"]
+    assert df.loc["A"].tolist() == [1, 2]
+    assert df.loc["B"].tolist() == [4, 3]
+    assert df.index.name == "ligand"
+
+
+def test_ligand_activities_df_inputs():
+    activities = {"A": {"x": 1, "y": 2}, "B": {"x": 3, "y": 4}}
+    expected = ligand_activities_df(activities)
+    # (ligand, metrics) pairs, also as a generator, and a dict subclass give the same data frame
+    pd.testing.assert_frame_equal(ligand_activities_df(list(activities.items())), expected)
+    pd.testing.assert_frame_equal(ligand_activities_df(pair for pair in activities.items()), expected)
+    pd.testing.assert_frame_equal(ligand_activities_df(OrderedDict(activities)), expected)
+    # without ligands an empty data frame
+    for empty in ({}, []):
+        df = ligand_activities_df(empty)
+        assert len(df) == 0
+        assert df.index.name == "ligand"
+
+
+def test_ligand_activities_df_different_metrics():
+    with pytest.raises(ValueError, match="same metrics"):
+        ligand_activities_df({"A": {"x": 1, "y": 2}, "B": {"x": 3}})
+    with pytest.raises(ValueError, match="same metrics"):
+        ligand_activities_df({"A": {"x": 1}, "B": {"x": 3, "z": 4}})
+
+
+def test_combine_dicts_dict_subclass():
+    dict1, dict2 = {"a": 1, "b": 2}, {"a": 3, "b": 4}
+    assert combine_dicts(OrderedDict(dict1), OrderedDict(dict2)) == combine_dicts(dict1, dict2)
+
+
+def test_ligand_sort_key():
+    # ligands are sorted by their members: a combination right after its first member, int ids numerically
+    assert sorted({"B", ("A", "B"), "A", ("A", "C")}, key=_ligand_sort_key) == ["A", ("A", "B"), ("A", "C"), "B"]
+    assert sorted({10, 2, (2, 10), 1}, key=_ligand_sort_key) == [1, 2, (2, 10), 10]

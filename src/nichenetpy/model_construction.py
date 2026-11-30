@@ -9,11 +9,20 @@ import pandas as pd
 from scipy.sparse import csc_array, csr_array, csr_matrix, diags_array
 from scipy.sparse.csgraph import dijkstra
 
-from nichenetpy.typing import GeneCombination, GeneSymbol, _as_gene, _combination_name, gene_t, nichenet_matrix
+from nichenetpy.typing import (
+    GeneCombination,
+    GeneSymbol,
+    _as_gene,
+    _check_iterable,
+    _combination_name,
+    _reiterable,
+    gene_t,
+    nichenet_matrix,
+)
 from nichenetpy.utils import subset_matrix
 
 
-def _sum_weights(df: pd.DataFrame, source_weights: pd.DataFrame):
+def _sum_weights(df: pd.DataFrame, source_weights: pd.DataFrame) -> pd.DataFrame:
     return (
         df.merge(source_weights, on="source", how="inner")[["from", "to", "weight"]]
         .groupby(["from", "to"])
@@ -72,13 +81,11 @@ def construct_weighted_networks(
         raise TypeError(f"sig_network should have type pandas.DataFrame, was {type(sig_network)}")
     if type(gr_network) is not pd.DataFrame:
         raise TypeError(f"gr_network should have type pandas.DataFrame, was {type(gr_network)}")
-    if type(source_weights) is dict:
+    if isinstance(source_weights, dict):
         for source, weight in source_weights.items():
             if not 0 <= weight <= 1:
                 raise ValueError(f"{source} weight was {weight}, should be in the interval [0, 1]")
-        source_weights = pd.DataFrame(
-            dict(zip(("source", "weight"), zip(*source_weights.items(), strict=True), strict=True))
-        )
+        source_weights = pd.DataFrame({"source": list(source_weights.keys()), "weight": list(source_weights.values())})
     elif type(source_weights) is pd.DataFrame:
         for source, weight in zip(source_weights["source"].tolist(), source_weights["weight"].tolist(), strict=True):
             if not 0 <= weight <= 1:
@@ -149,7 +156,7 @@ def _check_ppr_implementation(ppr_implementation: str) -> None:
         raise ValueError(f"ppr_implementation should be 'nichenetr' or 'scikit-network', was {ppr_implementation}")
 
 
-def _quantile_clip(mat, cutoff):
+def _quantile_clip(mat: np.ndarray[Any, np.dtype[np.floating]], cutoff: float) -> None:
     if cutoff > 0:
         mat[mat <= np.quantile(mat, cutoff, axis=1, keepdims=True)] = 0
 
@@ -350,9 +357,8 @@ def construct_ligand_tf_matrix(
     weighted_networks : dict
         the weighted networks as returned by nichenetpy.model_construction.construct_weighted_networks
     ligands : Iterable of Iterable of gene_t
-        all ligands and ligand-combinations of which target gene probability scores should be calculated; a combination
-        is named after its members joined with "-" (only for gene symbols, str) and uses the members that are in the
-        weighted networks
+        all ligands and ligand-combinations of which target gene probability scores should be calculated; a combination is named after its members joined with "-" (only for gene symbols, str) and uses the
+        members that are in the weighted networks
     ltf_cutoff : float
         ligand-tf scores beneath the "ltf_cutoff" quantile will be set to 0, at least 0 and smaller than 1 (1 would set
         every score to 0).
@@ -440,12 +446,11 @@ def construct_ligand_tf_matrix(
 
     `direct` time complexity `O(l * c)` with `l` the amount of ligands and `c` the amount of columns in lr_sig weighted matrix
     """
-    if type(weighted_networks) is not dict:
+    if not isinstance(weighted_networks, dict):
         raise TypeError(
             f"weighted_networks should have type dict[str, pandas.DataFrame], was {type(weighted_networks)}"
         )
-    if not isinstance(ligands, Iterable):
-        raise TypeError(f"ligands should have type Iterable[gene_t], was {type(ligands)}")
+    _check_iterable(ligands, "ligands", "ligands (Iterables of genes)")
     if not isinstance(ltf_cutoff, Number):
         raise TypeError(f"ltf_cutoff should have type float, was {type(ltf_cutoff)}")
     if type(algorithm) is not str:
@@ -641,7 +646,7 @@ def construct_tf_target_matrix(
     TypeError
         if the arguments have the wrong type
     """
-    if type(weighted_networks) is not dict:
+    if not isinstance(weighted_networks, dict):
         raise TypeError(
             f"weighted_networks should have type dict[str, pandas.DataFrame], was {type(weighted_networks)}"
         )
@@ -669,7 +674,7 @@ def construct_tf_target_matrix(
     return (grn_matrix, row_names, col_names)
 
 
-def _set_min(mat):
+def _set_min(mat: np.ndarray[Any, np.dtype[np.floating]]) -> None:
     # All 0's are replaced by the smallest non-zero element
     mat[mat == 0] = np.inf
     mat[mat == np.inf] = np.min(mat)
@@ -968,14 +973,13 @@ def construct_ligand_target_matrix(  # type: ignore
     -----
     if return_all_matrices is True, three matrices with row en column labels are returned (ligand-target, ligand-tf and tf-target)
     """
-    if type(weighted_networks) is not dict:
+    if not isinstance(weighted_networks, dict):
         raise TypeError(
             f"weighted_networks should have type dict[str, pandas.DataFrame], was {type(weighted_networks)}"
         )
     if type(lr_network) is not pd.DataFrame:
         raise TypeError(f"lr_network should have type pandas.DataFrame, was {type(lr_network)}")
-    if not isinstance(ligands, Iterable):
-        raise TypeError(f"ligands should have type Iterable[gene_t|Iterable[gene_t]], was {type(ligands)}")
+    _check_iterable(ligands, "ligands", "ligands and combinations of ligands")
     if not isinstance(ltf_cutoff, Number):
         raise TypeError(f"ltf_cutoff should have type float, was {type(ltf_cutoff)}")
     if type(algorithm) is not str:
@@ -1020,9 +1024,10 @@ def construct_ligand_target_matrix(  # type: ignore
     elif not 0 <= direct_coef <= 1:
         raise ValueError(f"direct_coef should be between 0 and 1, was {direct_coef}")
     _check_ppr_implementation(ppr_implementation)
-    # a single ligand or a combination (an Iterable of ligands, as a tuple: the ligands are used more than once below)
+    # a single ligand (in a tuple) or a combination (an Iterable of ligands); each is iterated twice: for the direct
+    # regulators and to construct the ligand-tf matrix
     ligands = [
-        tuple(_ligands) if isinstance(_ligands, Iterable) and not isinstance(_ligands, str) else (_ligands,)
+        _reiterable(_ligands) if isinstance(_ligands, Iterable) and not isinstance(_ligands, str) else (_ligands,)
         for _ligands in ligands
     ]
     # the direct regulatory links start at any ligand of the ligand-receptor network, so a ligand's row doesn't depend
@@ -1200,12 +1205,13 @@ def construct_model_from_source_weights(
         if the arguments are invalid
         if none of the ligands are present in the weighted networks
     """
-    if (type(source_weights) is dict and sum(source_weights.values()) == 0) or (
+    if (isinstance(source_weights, dict) and sum(source_weights.values()) == 0) or (
         type(source_weights) is pd.DataFrame and sum(source_weights["weight"]) == 0
     ):
         return {"weighted networks": None, "grn matrix": None, "ltf matrix": None, "ligand-target matrix": None}
     if ligands is None:
-        ligands = set(lr_network["from"])
+        # in the order of first appearance (the order of a set changes between Python processes)
+        ligands = list(dict.fromkeys(lr_network["from"].tolist()))
     weighted_networks = construct_weighted_networks(lr_network, sig_network, gr_network, source_weights)
     ligand2target: np.ndarray[Any, np.dtype[np.floating]]
     # an empty ligand-signaling network (all ligand-receptor and signaling sources weighted 0) is handled by

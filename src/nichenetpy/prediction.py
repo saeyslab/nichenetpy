@@ -20,10 +20,11 @@ from nichenetpy.typing import (
     GeneSymbol,
     _as_ligand,
     _as_metrics,
+    _check_iterable,
     nichenet_matrix,
     target_eval_metric_t,
 )
-from nichenetpy.utils import subset_matrix
+from nichenetpy.utils import _ligand_sort_key, subset_matrix
 
 
 class LigandActivityPredictor(Generic[GeneSymbol]):
@@ -181,7 +182,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             )
         ) / (self.ligand_target_matrix.shape[0] * self.ligand_target_matrix.shape[1])
 
-    def ligand2index(self, ligand: GeneSymbol | GeneCombination[GeneSymbol]):
+    def ligand2index(self, ligand: GeneSymbol | GeneCombination[GeneSymbol]) -> int:
         """
         Get the index of the ligand in the ligand-target matrix
 
@@ -207,7 +208,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             raise NotInModelError(f"{ligand} not in ligand_target_matrix")
         return self._ligand2index[ligand]
 
-    def gene2index(self, gene: GeneSymbol):
+    def gene2index(self, gene: GeneSymbol) -> int:
         """
         Get the index of the gene in the ligand-target matrix
 
@@ -346,10 +347,9 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         nichenetpy.exception.NotInModelError
             if a ligand is not in the ligand-target matrix
         """
-        # a tuple: the metrics are used more than once
-        target_evaluation_metrics = _as_metrics(target_evaluation_metrics, "target_evaluation_metrics")
+        _check_iterable(target_evaluation_metrics, "target_evaluation_metrics", "metric names")
         ligand = _as_ligand(ligand, "ligand")
-        if type(response) is not dict:
+        if not isinstance(response, dict):
             raise TypeError(f"response should have type dict, was {type(response)}")
         genes, rows = self._shared_genes(response.keys())
         resp = np.array([response[gene] for gene in genes])
@@ -358,7 +358,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
     def _shared_genes(self, genes: Iterable[GeneSymbol]) -> tuple[list[GeneSymbol], list[int]]:
         # the genes that are both in genes and in the ligand-target matrix, sorted (predictions and responses are matched
         # in this order), and their rows in the ligand-target matrix
-        shared = sorted(self._gene2index.keys() & set(genes))  # type: ignore # genes of one type (str or int) are comparable
+        shared = sorted(self._gene2index.keys() & genes)  # type: ignore # genes of one type (str or int) are comparable
         return shared, [self._gene2index[gene] for gene in shared]
 
     def predict_ligand_activities(
@@ -380,7 +380,8 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         background_expressed_genes : Collection of gene_t
             the background, non-affected, genes (can contain the symbols of the affected genes as well)
         potential_ligands : Iterable of gene_t
-            the potentially active ligands for which you want to compute ligand activities
+            the potentially active ligands for which you want to compute ligand activities (the output is in this order,
+            a set is sorted)
         target_evaluation_metrics : Iterable of string
             the target prediction evaluation metrics to compute
 
@@ -398,7 +399,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         nichenetpy.exception.NotInModelError
             if a ligand is not in the ligand-target matrix
         """
-        # a tuple: the metrics are used more than once
+        # used for every ligand
         target_evaluation_metrics = _as_metrics(target_evaluation_metrics, "target_evaluation_metrics")
         if not isinstance(geneset, Collection):
             raise TypeError(f"geneset should have type Collection, was {type(geneset)}")
@@ -406,8 +407,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             raise TypeError(
                 f"background_expressed_genes should have type Collection, was {type(background_expressed_genes)}"
             )
-        if not isinstance(potential_ligands, Iterable):
-            raise TypeError(f"potential_ligands should have type Iterable, was {type(potential_ligands)}")
+        _check_iterable(potential_ligands, "potential_ligands", "ligands")
         if len(geneset) < 20 or len(geneset) > 2000:
             warnings.warn(
                 f"It is recommended that the size of the gene set of interest is between 20 and 2000, was {len(geneset)}",
@@ -426,6 +426,10 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         # the genes are matched once (the same for every ligand), then the metrics are computed for each ligand
         genes, rows = self._shared_genes(response.keys())
         resp = np.array([response[gene] for gene in genes])
+        # a set is sorted: its order changes between Python processes, and the order of the output decides the order of
+        # tied ligands when they're sorted by activity
+        if isinstance(potential_ligands, (set, frozenset)):
+            potential_ligands = sorted(potential_ligands, key=_ligand_sort_key)
         for ligand in potential_ligands:
             ligand = _as_ligand(ligand, "ligand")
             output[ligand] = calculate_evaluation_metrics(
@@ -462,7 +466,8 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         expression_scaled_cols : Iterable of gene_t
             the names of the columns of expression_scaled
         potential_ligands : Collection of gene_t
-            the genes of the potentially active ligands for which you want to define ligand activities
+            the genes of the potentially active ligands for which you want to define ligand activities (the rows of each
+            cell are in this order, a set is sorted)
         quantile_cutoff : float
             the cutoff value used to compute the response vector
         calc_aupr : bool
@@ -508,12 +513,24 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             raise TypeError(f"calc_auroc should have type bool, was {type(calc_auroc)}")
         if type(calc_pearson) is not bool:
             raise TypeError(f"calc_pearson should have type bool, was {type(calc_pearson)}")
+        # the names must describe the matrix: a name is looked up as a row or column of expression_scaled
+        if (len(expression_scaled_rows), len(expression_scaled_cols)) != expression_scaled.shape:
+            raise ValueError(
+                f"expression_scaled has shape {expression_scaled.shape}, but there are {len(expression_scaled_rows)} "
+                f"row names and {len(expression_scaled_cols)} column names"
+            )
         row2id = dict(zip(expression_scaled_rows, range(len(expression_scaled_rows)), strict=True))
         # the genes shared by the expression matrix and the model are the same for every cell and ligand, so they're
         # matched once: their rows in the ligand-target matrix and their columns in the expression matrix
         col2id = dict(zip(expression_scaled_cols, range(len(expression_scaled_cols)), strict=True))
+        # a duplicated name would point to only one of its rows or columns
+        if len(row2id) != len(expression_scaled_rows) or len(col2id) != len(expression_scaled_cols):
+            raise ValueError("expression_scaled_rows and expression_scaled_cols should not contain duplicates")
         genes, model_rows = self._shared_genes(col2id.keys())
         expression_cols = [col2id[gene] for gene in genes]
+        # a set is sorted: its order changes between Python processes
+        if isinstance(potential_ligands, (set, frozenset)):
+            potential_ligands = sorted(potential_ligands, key=_ligand_sort_key)
         predictions = {ligand: self.get_col(ligand, is_index=False)[model_rows] for ligand in potential_ligands}
         # only the lists of the computed metrics are filled and returned
         aupr: list[float] = []
@@ -522,7 +539,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         pearson: list[float] = []
         for cell in cells:
             if cell not in row2id:
-                raise ValueError(f"{cell} not in ligand_target_matrix")
+                raise ValueError(f"the cell {cell!r} is not in expression_scaled_rows")
             expression = np.asarray(expression_scaled[row2id[cell], :]).ravel()
             # the response: whether the gene is in the top (1 - quantile_cutoff) of the cell's expression
             qt = np.quantile(expression, quantile_cutoff)
@@ -562,7 +579,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         geneset : Iterable of gene_t
             the genes for which the expression is potentially affected by ligands from the interacting cell
         n : int
-            the top n of targets per ligand that will be considered, defaults to 250
+            the top n of targets per ligand that will be considered (0 gives no targets), defaults to 250
 
         Returns
         -------
@@ -580,16 +597,19 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             if a ligand is not in the ligand-target matrix
         """
         ligand = _as_ligand(ligand, "ligand")
-        if not isinstance(geneset, Iterable):
-            raise TypeError(f"geneset should have type Iterable, was {type(geneset)}")
+        _check_iterable(geneset, "geneset", "gene symbols")
         if type(n) is not int:
             raise TypeError(f"n should have type int, was {type(n)}")
+        if n < 0:
+            raise ValueError(f"n should be at least 0, was {n}")
         if self.ligand_target_matrix.shape is None:
             raise ValueError("The shape of the ligand-target matrix is None. ")
         slc = self.ligand_target_matrix[:, self.ligand2index(ligand)]
         if not isinstance(slc, np.ndarray):
             slc = np.ravel(slc.toarray())
-        if n < self.ligand_target_matrix.shape[0]:
+        if n == 0:
+            targets = []
+        elif n < self.ligand_target_matrix.shape[0]:
             k = self.ligand_target_matrix.shape[0] - n
             top_n_score = np.partition(slc, k)[k]
             targets = sorted(
@@ -733,7 +753,8 @@ def assess_rf_class_probabilities(
     background_expressed_genes : set of gene_t
         the background, non-affected, genes (can contain the symbols of the affected genes as well)
     ligands_oi : Iterable of gene_t
-        the ligands you want to build the multi-ligand random forest with
+        the ligands you want to build the multi-ligand random forest with (a set is sorted, the order of the ligands
+        is the order of the features of the random forests)
     predictor : LigandActivityPredictor
         the ligand-activity predictor which contains the ligand-target matrix
     ntrees : int
@@ -765,8 +786,7 @@ def assess_rf_class_probabilities(
         raise TypeError(
             f"background_expressed_genes should have type Collection[gene_t], was {type(background_expressed_genes)}"
         )
-    if not isinstance(ligands_oi, Iterable):
-        raise TypeError(f"ligands_oi should have type Iterable[gene_t], was {type(ligands_oi)}")
+    _check_iterable(ligands_oi, "ligands_oi", "ligands")
     if not isinstance(predictor, LigandActivityPredictor):
         raise TypeError(f"predictor should have type LigandActivityPredictor, was {type(predictor)}")
     if type(ntrees) is not int:
@@ -777,12 +797,16 @@ def assess_rf_class_probabilities(
     known_genes = predictor.get_genes()
     geneset_known = set(geneset) & known_genes
     background_known = (set(background_expressed_genes) & known_genes) - geneset_known
-    # the ligand columns are the same in every fold (ligands_oi may be a generator, which can only be used once)
+    # the ligand columns are the same in every fold (ligands_oi may be a generator, which can only be used once); a set
+    # is sorted: the order of the features changes the random forests, and a set of strings has a different order in
+    # every Python process, which would change the results even with the same random_state
+    if isinstance(ligands_oi, (set, frozenset)):
+        ligands_oi = sorted(ligands_oi)
     ligand_ids = [predictor.ligand2index(ligand) for ligand in ligands_oi]
     # sorted: a set of strings has a different order in every Python session, which would change the folds even with
     # the same random_state
-    background_expressed_genes = np.array([[e] for e in sorted(background_known, key=str)])
-    geneset = np.array([[e] for e in sorted(geneset_known, key=str)])
+    background_expressed_genes = np.array([[e] for e in sorted(background_known)])
+    geneset = np.array([[e] for e in sorted(geneset_known)])
     kf = KFold(n_splits=folds, shuffle=True, random_state=random_state)
     geneset_predictions_all = []
     for beg_split, geneset_split in zip(kf.split(background_expressed_genes), kf.split(geneset), strict=True):

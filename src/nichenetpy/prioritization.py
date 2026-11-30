@@ -1,5 +1,6 @@
 from collections.abc import Collection, Iterable
 from numbers import Number
+from typing import overload
 
 import numpy as np
 import pandas as pd
@@ -11,7 +12,7 @@ from nichenetpy.extraction import average_expression
 from nichenetpy.metrics import group_metrics
 from nichenetpy.network import LigandReceptorNetwork
 from nichenetpy.normalization import relative_counts, scale_quantile_adapted, scaling_zscore
-from nichenetpy.typing import GeneSymbol, nichenet_matrix, target_eval_metric_t
+from nichenetpy.typing import GeneSymbol, _check_iterable, nichenet_matrix, target_eval_metric_t
 from nichenetpy.utils import df_grouped_apply, ligand_activities_df, rank_genes_groups_to_dataframe
 
 
@@ -20,7 +21,7 @@ def calculate_de(
     celltype_col: str,
     condition_oi: str,
     condition_col: str,
-    layer="data",
+    layer: str = "data",
     features: Iterable[GeneSymbol] | None = None,
     min_abs_lfc: float = 0,
     min_pct: float = 0,
@@ -47,15 +48,17 @@ def calculate_de(
         the genes to consider
     min_abs_lfc : float
         a gene is only tested in a comparison if its absolute log fold change is at least this value
-        (see `metrics.group_metrics`), not used if use_scanpy is True
+        (see `metrics.group_metrics`)
     min_pct : float
         a gene is only tested in a comparison if it's expressed in at least this fraction of the cells of the cell type
-        or of the other cells (see `metrics.group_metrics`), not used if use_scanpy is True
+        or of the other cells (see `metrics.group_metrics`)
     pval_thresh : float
         upper bound for the p-values: only genes with a p-value smaller than this threshold are kept (as Seurat's
-        return.thresh), not used if use_scanpy is True
+        return.thresh)
     use_scanpy : bool
-        if True, use scanpy.rank_genes_groups
+        if True, use scanpy.rank_genes_groups; it tests all genes, features, min_abs_lfc (with scanpy's log fold
+        changes), min_pct and pval_thresh are applied to its results. As with group_metrics, the adjusted p-values
+        are computed over all genes.
 
     Returns
     -------
@@ -66,6 +69,8 @@ def calculate_de(
     ------
     TypeError
         if the arguments have the wrong type
+    KeyError
+        if a gene of features is not in the AnnData object
     """
     if type(ann) is not AnnData:
         raise TypeError(f"ann should have type AnnData, was {type(ann)}")
@@ -77,8 +82,8 @@ def calculate_de(
         raise TypeError(f"condition_col should have type str, was {type(condition_col)}")
     if type(layer) is not str:
         raise TypeError(f"layer should have type str, was {type(layer)}")
-    if features is not None and not isinstance(features, Iterable):
-        raise TypeError(f"features should have type Iterable[gene_t], was {type(features)}")
+    if features is not None:
+        _check_iterable(features, "features", "gene symbols")
     if not isinstance(min_abs_lfc, Number):
         raise TypeError(f"min_abs_lfc should have type float, was {type(min_abs_lfc)}")
     if not isinstance(min_pct, Number):
@@ -90,7 +95,21 @@ def calculate_de(
     ann = subset_ann(ann, condition_oi, layers=[layer], val_col=condition_col)
     if use_scanpy:
         sc.tl.rank_genes_groups(ann, groupby=celltype_col, method="wilcoxon", layer=layer, pts=True)
-        return rank_genes_groups_to_dataframe(ann, groupby=celltype_col)
+        output = rank_genes_groups_to_dataframe(ann, groupby=celltype_col)
+        # the filters of group_metrics, applied to the results of the test of all genes
+        if features is not None:
+            # a set: used to check the genes and to select the rows
+            features = set(features)
+            missing = features.difference(ann.var_names.tolist())
+            if missing:
+                raise KeyError(f"features contains genes that are not in the AnnData object: {sorted(missing)}")
+            output = output[output["gene"].isin(features)]
+        keep = (
+            (np.maximum(output["pct"], output["pct_ref"]) >= min_pct)
+            & (output["lfc"].abs() >= min_abs_lfc)
+            & (output["pval"] < pval_thresh)
+        )
+        return output[keep].reset_index(drop=True)
     else:
         group_metrics(
             ann,
@@ -107,6 +126,30 @@ def calculate_de(
 def _expm1(mat: nichenet_matrix) -> nichenet_matrix:
     # undo the log1p of log-normalized data (works for dense and sparse matrices)
     return np.expm1(mat) if isinstance(mat, np.ndarray) else mat.expm1()
+
+
+@overload
+def get_avg_exp(
+    ann: AnnData,
+    celltype_col: str,
+    condition_oi: str,
+    condition_col: str,
+    layer: str = "counts",
+    features: Iterable[GeneSymbol] | None = None,
+    log_normalized: bool = False,
+) -> pd.DataFrame: ...
+
+
+@overload
+def get_avg_exp(
+    ann: AnnData,
+    celltype_col: str,
+    condition_oi: None = None,
+    condition_col: None = None,
+    layer: str = "counts",
+    features: Iterable[GeneSymbol] | None = None,
+    log_normalized: bool = False,
+) -> pd.DataFrame: ...
 
 
 def get_avg_exp(
@@ -129,13 +172,13 @@ def get_avg_exp(
     celltype_col : str
         the column in ann.obs which contains the celltypes
     condition_oi : str or None
-        The condition of interest
+        The condition of interest, given together with condition_col; None uses the cells of all conditions
     condition_col : str or None
-        the column in ann.obs which contains the conditions
+        the column in ann.obs which contains the conditions, given together with condition_oi
     layer : str
         the layer of the AnnData object to use (counts, or log-normalized data if log_normalized is True)
     features : Iterable[gene_t] or None
-        the genes to use, if None, use all genes from the AnnData object
+        the genes to use (in this order, a set is sorted), if None, use all genes from the AnnData object
     log_normalized : bool
         if False, the layer contains counts, which are normalized per cell (divided by the library size and multiplied
         by 10000) before averaging; if True, the layer contains log-normalized data (log1p of such normalized counts),
@@ -151,6 +194,8 @@ def get_avg_exp(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if only one of condition_oi and condition_col is given
     """
     if type(ann) is not AnnData:
         raise TypeError(f"ann should have type AnnData, was {type(ann)}")
@@ -162,13 +207,20 @@ def get_avg_exp(
         raise TypeError(f"condition_col should have type str, was {type(condition_col)}")
     if type(layer) is not str:
         raise TypeError(f"layer should have type str, was {type(layer)}")
-    if features is not None and not isinstance(features, Iterable):
-        raise TypeError(f"features should have type Iterable[gene_t], was {type(features)}")
+    if features is not None:
+        _check_iterable(features, "features", "gene symbols")
     if type(log_normalized) is not bool:
         raise TypeError(f"log_normalized should have type bool, was {type(log_normalized)}")
-    if condition_col is not None and condition_oi is not None:
+    # if condition_col is provided, condition_col must also be provided, condition_col is a dead argument if condition_oi is None
+    if (condition_oi is None) != (condition_col is None):
+        raise ValueError(
+            "condition_oi and condition_col should be given together (or both be None), "
+            f"got condition_oi={condition_oi!r} and condition_col={condition_col!r}"
+        )
+    if condition_oi is not None and condition_col is not None:
         ann = subset_ann(ann, condition_oi, layers=[layer], val_col=condition_col)
-    celltypes = set(ann.obs[celltype_col])
+    # in the order of first appearance (the order of a set changes between Python processes)
+    celltypes = list(dict.fromkeys(ann.obs[celltype_col].tolist()))
     # normalize on all genes (library sizes must include every gene), select features afterwards
     norm_f = _expm1 if log_normalized else relative_counts
     avg_celltype: pd.DataFrame = average_expression(
@@ -180,7 +232,10 @@ def get_avg_exp(
     )
     avg_celltype.index.name = "gene"
     if features is not None:
-        avg_celltype = avg_celltype.loc[[features] if type(features) is str else list(features)]
+        # a list: pandas selects rows with a list (not with a set or a generator); a set is sorted, its order changes
+        # between Python processes
+        features = sorted(features) if isinstance(features, (set, frozenset)) else list(features)
+        avg_celltype = avg_celltype.loc[features]
     avg_celltype = avg_celltype.reset_index()
     return pd.melt(
         avg_celltype, id_vars=["gene"], value_vars=list(celltypes), var_name=celltype_col, value_name="avg_exp"
@@ -425,7 +480,7 @@ def generate_prioritization_table(
         raise TypeError(f"sender_receiver_de should be of type pandas.DataFrame, was {type(sender_receiver_de)}")
     if lr_condition_de is not None and type(lr_condition_de) is not pd.DataFrame:
         raise TypeError(f"lr_condition_de should be of type pandas.DataFrame, was {type(lr_condition_de)}")
-    if type(ligand_activities) is dict or type(ligand_activities) is list:
+    if isinstance(ligand_activities, (dict, list)):
         ligand_activities = ligand_activities_df(ligand_activities)
     elif type(ligand_activities) is not pd.DataFrame:
         raise TypeError(
@@ -454,7 +509,7 @@ def generate_prioritization_table(
             }
         )
     else:
-        if type(prioritizing_weights) is not dict:
+        if not isinstance(prioritizing_weights, dict):
             raise TypeError(f"prioritizing_weights should have type dict, was {type(prioritizing_weights)}")
         for key in (
             "de_ligand",

@@ -2,7 +2,8 @@ from __future__ import annotations  # Index[T] typehint can throw an Error at ru
 
 import os
 import pickle
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from itertools import chain, repeat
 from re import Pattern, compile, finditer, search, split
 from typing import Any, overload
 
@@ -11,7 +12,7 @@ import pandas as pd
 from anndata import AnnData
 from scipy.sparse import csc_array, csc_matrix, csr_array, csr_matrix
 
-from nichenetpy.typing import GeneSymbol, _combination_name, nichenet_matrix
+from nichenetpy.typing import GeneSymbol, _combination_name, _reiterable, nichenet_matrix
 
 _default_row_name_pattern = compile(r"^\"*([^\"]+)\"*,")
 _default_col_name_pattern = compile(r",\"*([^\"]+)\"*")
@@ -169,7 +170,7 @@ def read_csv_cols(filename: str, sep: str | Pattern = ",") -> dict[str, Sequence
     return dict(zip(lines[0], zip(*lines[1:], strict=True), strict=True))
 
 
-def read_network_file(filename: str):
+def read_network_file(filename: str) -> pd.DataFrame:
     """
     Reads a network (pandas.DataFrame) from a csv or pickle file
 
@@ -410,7 +411,7 @@ def combine_dicts(dict1: dict, dict2: dict, func: Callable | None = None) -> dic
     -------
     dict
         a dictionary where each key is mapped to a tuple containing the mappings of the input dictionaries for that key,
-        or alternatively a function is applied which combines the mappings
+        or alternatively a function is applied which combines the mappings; the keys are in the order of dict1
 
     Raises
     ------
@@ -462,11 +463,21 @@ def combine_dicts(dict1: dict, dict2: dict, func: Callable | None = None) -> dic
     """
     if func is None:
         func = lambda x, y: (x, y)
-    if type(dict1) is not dict:
+    if not isinstance(dict1, dict):
         raise TypeError(f"dict1 should have type dict, was {type(dict1)}")
-    if type(dict2) is not dict:
+    if not isinstance(dict2, dict):
         raise TypeError(f"dict2 should have type dict, was {type(dict2)}")
-    return {key: func(dict1[key], dict2[key]) for key in set(dict1.keys()).intersection(set(dict2.keys()))}
+    # the mutual keys in the order of dict1 (the order of a set changes between Python processes)
+    return {key: func(dict1[key], dict2[key]) for key in dict1 if key in dict2}
+
+
+def _ligand_sort_key(ligand: GeneSymbol | Sequence[GeneSymbol]) -> tuple[GeneSymbol, ...]:
+    # a single ligand as a 1-tuple, a combination as the tuple of its members; tuples of gene symbols (or of int ids)
+    # compare member by member, so the ligands are sorted by their members and a combination comes right after its
+    # first member: A, (A, B), B
+    if isinstance(ligand, (str, int)):
+        return (ligand,)  # pyright: ignore[reportReturnType] # a single ligand (a combination is never a str)
+    return tuple(ligand)
 
 
 def ligand_activities_df(
@@ -478,26 +489,42 @@ def ligand_activities_df(
     Parameters
     ----------
     ligand_activities : dict or Iterable
-        the ligand activities to convert
+        the ligand activities to convert: a dict that maps each ligand to its metrics (a dict of metric name to
+        value), or an Iterable of (ligand, metrics) pairs; every ligand has the same metrics, in any order
 
     Returns
     -------
     pandas.DataFrame
-        a pandas DataFrame containing the ligand activities
+        a pandas DataFrame containing the ligand activities: a row per ligand (the index), a column per metric (in
+        the order of the first ligand's metrics); without ligands an empty DataFrame
 
     Raises
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if the ligands don't all have the same metrics
     """
-    if type(ligand_activities) is dict:
-        ligands, activities = zip(*ligand_activities.items(), strict=True)
-    elif isinstance(ligand_activities, Iterable):
-        ligands, activities = zip(*ligand_activities, strict=True)
-    else:
+    if isinstance(ligand_activities, dict):
+        ligand_activities = ligand_activities.items()
+    elif not isinstance(ligand_activities, Iterable):
         raise TypeError(f"ligand_activities should be of type dict or Iterable, was {type(ligand_activities)}")
+    # the ligands and their metrics (ligand_activities is iterated once)
+    pairs = tuple(zip(*ligand_activities, strict=True))
+    if len(pairs) == 0:
+        df = pd.DataFrame()
+        df.index.name = "ligand"
+        return df
+    ligands, activities = pairs
     columns = tuple(activities[0].keys())
-    data = [tuple(act.values()) for act in activities]
+    for ligand, act in zip(ligands, activities, strict=True):
+        if act.keys() != set(columns):
+            raise ValueError(
+                f"every ligand should have the same metrics: {ligands[0]!r} has {list(columns)}, {ligand!r} has "
+                f"{list(act.keys())}"
+            )
+    # each row by key, so every value ends up in its own column whatever the order of a ligand's metrics
+    data = [[act[column] for column in columns] for act in activities]
     df = pd.DataFrame(data=data, index=ligands, columns=columns)
     df.index.name = "ligand"
     return df
@@ -512,7 +539,7 @@ def df_grouped_apply(df: pd.DataFrame, groupby: str, func: Callable, dest: str) 
     df : pandas.DataFrame
         the dataframe
     groupby : str
-        the column to group by
+        the column to group by (rows with a missing value form a group of their own)
     func : Callable
         the function to apply
     dest : str
@@ -536,17 +563,17 @@ def df_grouped_apply(df: pd.DataFrame, groupby: str, func: Callable, dest: str) 
         raise TypeError(f"func should have type Callable, was {type(func)}")
     if type(dest) is not str:
         raise TypeError(f"dest should have type str, was {type(dest)}")
-    vals = sorted(set(df[groupby]))
     groups = []
-    for val in vals:
+    # the groups in sorted order, a missing value (NaN) as a group of its own (last)
+    for _, group in df.groupby(groupby, sort=True, dropna=False, observed=True):
         # copy, so the new column is added to a dataframe of its own and not to a view of df
-        group = df[df[groupby] == val].copy()
+        group = group.copy()
         group[dest] = func(group)
         groups.append(group)
     return pd.concat(groups)
 
 
-def ncycle(it: Iterable, n: int) -> Iterable:
+def ncycle(it: Iterable, n: int) -> Iterator:
     """
     A combination of itertools.repeat and itertools.cycle,
     iterate over it n times.
@@ -560,8 +587,8 @@ def ncycle(it: Iterable, n: int) -> Iterable:
 
     Returns
     -------
-    Iterable
-        it chained n times
+    Iterator
+        it chained n times (the elements are produced while iterating)
 
     Raises
     ------
@@ -572,8 +599,10 @@ def ncycle(it: Iterable, n: int) -> Iterable:
         raise TypeError(f"it should have type Iterable, was {it}")
     if type(n) is not int:
         raise TypeError(f"n should have type int, was {type(n)}")
-    for _ in range(n):
-        yield from it
+    # iterated n times
+    if n > 1:
+        it = _reiterable(it)
+    return chain.from_iterable(repeat(it, n))
 
 
 def decomplexify(df: pd.DataFrame, from_col: str = "ligand", to_col: str = "receptor") -> pd.DataFrame:
@@ -631,14 +660,18 @@ def rank_genes_groups_to_dataframe(ann: AnnData, groupby: str) -> pd.DataFrame:
     Parameters
     ----------
     ann : AnnData
-        the AnnData object (ann.uns["rank_genes_groups"] needs to be defined by using scanpy.tl.rank_genes_groups)
+        the AnnData object (ann.uns["rank_genes_groups"] needs to be defined by using scanpy.tl.rank_genes_groups
+        with pts=True)
     groupby : str
         the "groupby" argument that was passed to scanpy.tl.rank_genes_groups
 
     Returns
     -------
     pandas.DataFrame
-        the data frame which contains the output of scanpy.tl.rank_genes_groups
+        the data frame which contains the output of scanpy.tl.rank_genes_groups: one row per group and gene, with
+        the columns groupby, "gene", "pval", "pval_adj", "lfc", "pct" (the fraction of expressing cells in the
+        group) and "pct_ref" (the fraction of expressing cells in the reference cells: the other cells, or the
+        reference group)
 
     Raises
     ------
@@ -658,6 +691,17 @@ def rank_genes_groups_to_dataframe(ann: AnnData, groupby: str) -> pd.DataFrame:
         temp = temp.drop(columns={groupby})
         output = output.join(temp, how="inner")
     temp = pd.melt(res["pts"], var_name=groupby, value_name="pts", ignore_index=False)
+    temp.index.name = "gene"
+    temp = temp.reset_index()
+    output = output.merge(temp, on=["gene", groupby], how="inner")
+    # the fraction of expressing cells in the reference cells: scanpy stores it per group for the other cells
+    # (pts_rest), and in the column of the reference group of pts for a reference group
+    reference = res["params"]["reference"]
+    if reference == "rest":
+        pts_ref = res["pts_rest"]
+    else:
+        pts_ref = pd.DataFrame({group: res["pts"][reference] for group in res["pts"].columns if group != reference})
+    temp = pd.melt(pts_ref, var_name=groupby, value_name="pct_ref", ignore_index=False)
     temp.index.name = "gene"
     temp = temp.reset_index()
     output = output.merge(temp, on=["gene", groupby], how="inner")
@@ -723,7 +767,7 @@ def is_ligand_active(importances: pd.DataFrame) -> list[bool]:
     ]
 
 
-def linked_iter[T](start: T, nxt: Callable[[T], T], stp: Callable[[T, T], bool]):
+def linked_iter[T](start: T, nxt: Callable[[T], T], stp: Callable[[T, T], bool]) -> Iterator[T]:
     """
     Yields all values reached by calling nxt on the current value until stp returns True
 

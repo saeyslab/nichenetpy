@@ -4,14 +4,17 @@
 Here we test some of the processing functions from nichenetpy.visualization
 """
 
+import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 from common import (
     equals_iter,
     get_ltf_matrix,
     get_model_pickle,
 )
+from scipy.sparse import csr_matrix
 
-from nichenetpy.visualization import _construct_ligand_signaling_df, get_ligand_signaling_path
+from nichenetpy.visualization import _construct_ligand_signaling_df, create_mushroom_plot, get_ligand_signaling_path
 
 ligand_signaling_df_0 = [
     ("IL1B", 0.2114539724, "IL1B", "TNFRSF11B", 1.3534754, 0.2861977536),
@@ -119,3 +122,42 @@ def get_ligand_signaling_path_template(ligands_oi, targets_oi, exp_tf_signaling,
 
 def test_get_ligand_signaling_path_0():
     get_ligand_signaling_path_template(["IL1B"], ["TNFRSF11B", "CSF1", "NFKB2"], tf_signaling_0, tf_regulatory_0)
+
+
+def test_get_ligand_signaling_path_duplicate_links():
+    # L -> A occurs twice (summed weight 1.0), so the path L -> A -> T (cost 1 + 1) is shorter than L -> B -> T
+    # (cost 1 / 0.9 + 1)
+    lr_sig = pd.DataFrame(
+        {"from": ["L", "L", "A", "L", "B"], "to": ["A", "A", "T", "B", "T"], "weight": [0.5, 0.5, 1.0, 0.9, 1.0]}
+    )
+    gr = pd.DataFrame({"from": ["T"], "to": ["X"], "weight": [1.0]})
+    tf_signaling, tf_regulatory = get_ligand_signaling_path(
+        csr_matrix(np.array([[1.0]])), ["L"], ["X"], ["T"], ["L"], lr_sig, gr
+    )
+    tf_signaling = tf_signaling.sort_values(["from", "to"]).reset_index(drop=True)
+    pd.testing.assert_frame_equal(
+        tf_signaling, pd.DataFrame({"from": ["A", "L"], "to": ["T", "A"], "weight": [1.0, 1.0]}), check_dtype=False
+    )
+    assert tf_regulatory[["from", "to"]].values.tolist() == [["T", "X"]]
+
+
+def test_create_mushroom_plot_sorts_by_rank():
+    # a table that isn't sorted by rank: the rows of the plot are the top-ranked interactions in both modes
+    df = pd.DataFrame(
+        {
+            "ligand": ["L3", "L2", "L1"],
+            "receptor": ["R3", "R2", "R1"],
+            "sender": ["S", "S", "S"],
+            "prioritization_rank": [3.0, 2.0, 1.0],
+            "scaled_avg_exprs_ligand": [0.5, 0.5, 0.5],
+            "scaled_avg_exprs_receptor": [0.5, 0.5, 0.5],
+            "scaled_pval_adapted_ligand": [0.5, 0.5, 0.5],
+            "scaled_pval_adapted_receptor": [0.5, 0.5, 0.5],
+        }
+    )
+    for use_absolute_rank in (True, False):
+        fig, ax = create_mushroom_plot(df, top_n=1, use_absolute_rank=use_absolute_rank, max_rows=2)
+        assert [label.get_text() for label in ax.get_yticklabels()] == ["L1 - R1", "L2 - R2"]
+        plt.close(fig)
+    # the caller's dataframe isn't sorted
+    assert df["ligand"].tolist() == ["L3", "L2", "L1"]

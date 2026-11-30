@@ -55,7 +55,7 @@ and this project adheres to [Semantic Versioning][].
 
 - Fixed bug when reading GeneAliasInfo or GeneInfo from csv files where commas inside gene symbols where used for splitting.
 
-## [2.0.0] - 2026-11-24
+## [2.0.0] - 2026-11-30
 
 ### Added
 
@@ -93,17 +93,19 @@ and this project adheres to [Semantic Versioning][].
 
 - Added a `random_state` argument (int, numpy.random.Generator or None) to `prediction.LigandActivityPredictor.replace_zero_col_by_noisy_scores` and `parameter_optimization.construct_and_evaluate`, to make the noise that replaces all-zero columns of the ligand-target matrix (and therefore the evaluation scores) reproducible. The default (None) uses numpy's global random state (nichenetpy 1.x used Python's `random` module).
 
+- `utils.rank_genes_groups_to_dataframe` has a new column `pct_ref`: the fraction of expressing cells in the reference cells (the other cells, or the reference group), as the `pct_ref` column of `metrics.group_metrics`.
+
 ### Changed
 
 - The `inplace` argument of pandas methods (deprecated in pandas 3.1) is no longer used.
 
-- Type signatures have been altered and static type checking has been enabled for the package. 
+- Type signatures have been altered and static type checking has been enabled for the package.
 
 - `parameter_optimization.compute_evaluation_scores` returns a nested dict (`"target_prediction"` / `"ligand_prediction"` → metric → score) instead of a tuple of 4 floats, and `parameter_optimization.construct_and_evaluate` returns `(model, scores)` instead of `(model, target_auroc, target_aupr, ligand_auroc, ligand_aupr)`.
 
 - `prediction.LigandActivityPredictor` stores a copy of the row and column names, so changing the names that were passed no longer makes the predictor inconsistent. `row_names` and `col_names` are read-only properties that return a tuple, also available as `gene_names` and `ligand_names` (predictors pickled with older versions are converted when they're loaded).
 
-- `parameter_optimization.evaluate_model` and `construct_and_evaluate` no longer depend on the iteration order of sets: the rows of `performances_ligand_prediction` follow the order of the evaluation data, and the ligands are sorted, so results (including the noise of `replace_zero_col_by_noisy_scores` with a fixed `random_state`) are identical across Python processes.
+- `parameter_optimization.evaluate_model` and `construct_and_evaluate` no longer depend on the iteration order of sets: the rows of `performances_ligand_prediction` follow the order of the evaluation data, and the ligands are sorted (by their members: a combination right after its first member, int ids numerically), so results (including the noise of `replace_zero_col_by_noisy_scores` with a fixed `random_state`) are identical across Python processes.
 
 - `parameter_optimization.construct_and_evaluate` now returns the empty solution (all scores 0, for the metrics of `objective_fs`) when all ligand-receptor and signaling sources have weight 0, instead of constructing and evaluating a model without a ligand-signaling network.
 
@@ -123,7 +125,7 @@ and this project adheres to [Semantic Versioning][].
 
 - `network.Network` and `network.WeightedNetwork` store a sorted copy of the mapping list, so the list no longer needs to be sorted by "from" and later changes to it don't affect the network.
 
-- Faster `extraction.average_expression` (and therefore `prioritization.get_avg_exp`), e.g. ~25-60 times for 20,000 cells, and faster ligand activity prediction: `prediction.LigandActivityPredictor.predict_ligand_activities` ~2 times, `predict_single_cell_ligand_activities` ~2.5 times, and `get_col` on sparse matrices ~9 times. The results are unchanged.
+- Faster `extraction.average_expression` (and therefore `prioritization.get_avg_exp`), e.g. ~25-60 times for 20,000 cells, and faster ligand activity prediction: `prediction.LigandActivityPredictor.predict_ligand_activities` ~2 times, `predict_single_cell_ligand_activities` ~2.5 times, and `get_col` on sparse matrices ~9 times; `metrics.group_metrics` with `wilcoxon_limma=True` (and so `prioritization.calculate_de`) ranks each gene once for all groups (~4 times faster with 10 groups). The results are unchanged.
 
 - `ltf_cutoff` must be smaller than 1 in `model_construction.construct_ligand_tf_matrix`, `construct_ligand_target_matrix` and `construct_model_from_source_weights` (1 set every ligand-tf score to 0); NicheNetR allows 1.
 
@@ -132,6 +134,18 @@ and this project adheres to [Semantic Versioning][].
 - `normalization.scaling_zscore` (and therefore `activity_zscore` in `prioritization.generate_prioritization_table`) now uses the sample standard deviation (ddof=1), as NicheNetR's `scaling_zscore` (R's `sd`). The z-scores are smaller by a factor sqrt((n-1)/n) for n values; the order of the prioritization table and the prioritization scores don't change.
 
 - `prioritization.generate_prioritization_table` now uses the sign of the log fold change as NicheNetR (`numpy.sign`: 0 for an lfc of 0 and NaN for a NaN lfc, both were treated as positive) to compute `pval_adapted_*`; this only matters for DE tables with an lfc of exactly 0 and a p-value below 1, or a NaN lfc.
+
+- `wrappers.get_geneset_oi` has a new required argument `condition_ref`, right after `condition_oi` (as in `wrappers.run_nichenet`): the condition of interest is compared with this reference condition, as NicheNetR does, or with all other conditions (the previous behaviour) if it's None. Calls that pass `layer` or a later argument by position need to be adapted. It raises a `ValueError` when `condition_oi` or `condition_ref` isn't a condition of the receiver cells or both are the same.
+
+- The scanpy path of `prioritization.calculate_de` (`use_scanpy=True`) applies `features`, `min_pct`, `min_abs_lfc` and `pval_thresh` as the default path (`metrics.group_metrics`) does; they were ignored. scanpy still tests all genes (so the adjusted p-values are computed over all genes, as with `group_metrics`), and only the rows of the genes in `features`, expressed in at least `min_pct` of the cells of the cell type or of the other cells, with an absolute log fold change (scanpy's) of at least `min_abs_lfc` and a p-value smaller than `pval_thresh` are kept. With the default values, only the rows with a p-value of 1 are left out, as in the default path. A gene of `features` that isn't in the AnnData object raises a `KeyError`.
+
+- `wrappers.get_geneset_oi` with `use_scanpy=True` keeps a gene if it's expressed in at least `min_pct` of the cells of the condition of interest or of the reference cells, as the default path and Seurat's `min.pct`; it only used the condition of interest.
+
+- Arguments that are an Iterable of str (gene symbols, metric names, cell types, labels) raise a `TypeError` for a single str, which was split into its characters (or, for `prioritization.get_avg_exp`, used as one gene): `ann_utils.subset_ann` (`genes`, `layers`), `metrics.group_metrics`, `prioritization.calculate_de` and `prioritization.get_avg_exp` (`features`), `extraction.average_expression` (`keys`), `extraction.get_weighted_ligand_receptor_links`, `metrics.calculate_evaluation_metrics` (`metrics`), `model_construction.construct_ligand_tf_matrix` and `construct_ligand_target_matrix` (`ligands`), `parameter_optimization.compute_evaluation_scores` (`ligands`) and `construct_and_evaluate` (the metrics), `evaluation.get_single_ligand_importances` and `evaluation.evaluate_single_importances_ligand_prediction`, the `prediction.LigandActivityPredictor` methods `predict_ligand_activities`, `get_weighted_ligand_target_links` and `evaluate_target_prediction`, `prediction.assess_rf_class_probabilities` (`ligands_oi`), `gene_symbol.GeneAliasInfo.alias_to_symbol`, `gene_symbol.GeneInfo.convert_human_to_mouse_symbols` and `convert_mouse_to_human_symbols` (which now check their argument when they're called), `visualization.create_radar_plot` (`value_labels`) and `wrappers.create_ligand_receptor_links_prioritization_circos_plot`. Arguments that also accept a single str say so in their annotation (e.g. `sender_celltypes` of `wrappers.run_nichenet`).
+
+- Iterable arguments are only copied when that's needed: an argument that's used once isn't copied, and an argument that's used more than once is only stored in a list when it can be used only once (e.g. a generator).
+
+- The public API is fully type annotated: every public function and method annotates all its arguments and its return type (e.g. `evaluation.EvaluationData.keys` returns a `KeysView[str]`, `network.Network.subset` the type of the network, `wrappers.calculate_fraction_top_predicted_fisher` scipy's `SignificanceResult`; `layer` of `prioritization.calculate_de` and the axis and color bar labels of the heatmaps in `wrappers` are annotated as str, `cmap` as str or Colormap).
 
 ### Fixed
 
@@ -189,7 +203,7 @@ and this project adheres to [Semantic Versioning][].
 
 - Fixed support for dense (`numpy.ndarray`) layers: `metrics.group_metrics` crashed and `extraction.get_lfc_celltype` returned a single value instead of a list of log fold changes. `utils.subset_matrix` is now faster for sparse inputs, and `metrics.gene_expression_pct` no longer modifies its input matrix or counts explicitly stored zeros as expressed.
 
-- Fixed `prioritization.get_avg_exp` raising a `TypeError` when `condition_oi` / `condition_col` weren't given (both default to None), and passing `features` subsetting the genes before normalization, so library sizes were computed from the selected genes only (inflating the average expression and changing its relative values across cell types). Results now match Seurat's `AverageExpression`. `features` can now also be a generator or a single gene name (a str was split into its characters).
+- Fixed `prioritization.get_avg_exp` raising a `TypeError` when `condition_oi` / `condition_col` weren't given (both default to None); giving only one of them raises a `ValueError`, as in NicheNetR. Passing `features` subset the genes before normalization, so library sizes were computed from the selected genes only (inflating the average expression and changing its relative values across cell types). Results now match Seurat's `AverageExpression`. `features` can now also be a generator.
 
 - Fixed bugs in `visualization.create_radar_plot`: without `max_val` the plot was scaled to the largest second value of the series instead of the largest value (and failed for 1-D data), and a generator for `value_labels` failed. Also corrected the type of `data` to a sequence of sequences of floats or a 2-D `numpy.ndarray` (one row per plotted series).
 
@@ -241,7 +255,7 @@ and this project adheres to [Semantic Versioning][].
 
 - Fixed the circos plots in `wrappers` failing for cell types or genes containing "_" and for `opacity` given as a generator; the genes within a sector are now always in the same order. Corrected the documentation of `wrappers.create_ligand_links_circos_plot` (the receiving genes are read from the column named by `dest_name`).
 
-- Fixed `prediction.assess_rf_class_probabilities` removing the genes that aren't in the model from the caller's `geneset` and `background_expressed_genes` sets, and failing when `ligands_oi` is a generator. Added a `random_state` argument (for the fold splits and the random forests) to make the results reproducible.
+- Fixed `prediction.assess_rf_class_probabilities` removing the genes that aren't in the model from the caller's `geneset` and `background_expressed_genes` sets, and failing when `ligands_oi` is a generator. Added a `random_state` argument (for the fold splits and the random forests) to make the results reproducible; the genes and a set of `ligands_oi` (the order of the random forest's features) are sorted, so with the same `random_state` the results are identical across Python processes.
 
 - Fixed `prioritization.generate_prioritization_table` adding a "rank" column to the caller's `ligand_activities`.
 
@@ -277,7 +291,9 @@ and this project adheres to [Semantic Versioning][].
 
 - `model_construction.construct_ligand_tf_matrix` now raises a `TypeError` when a ligand isn't an Iterable of genes; a string was split into its characters.
 
-- `utils.ncycle` rejects an `n` that isn't an int with a clear `TypeError` (a bool was used as 0 or 1).
+- `utils.ncycle` rejects an `n` that isn't an int with a clear `TypeError` (a bool was used as 0 or 1). It cycles through an iterator (e.g. a generator) `n` times instead of once, and checks its arguments when it's called instead of when it's iterated.
+
+- Fixed `parameter_optimization.compute_evaluation_scores` with `ligands` as a generator: it's used twice (target and ligand prediction), the second time it was empty, which raised a `ValueError`. Fixed `ann_utils.subset_ann` with `layers` as a generator, which raised a `StopIteration`.
 
 - Fixed `network.WeightedNetwork.get_all` including the link weights, and `to_dataframe` of `network.Network` and `network.WeightedNetwork` failing for an empty network. `to_dataframe` is ~4 times faster and its index now runs from 0 to the number of links.
 
@@ -300,6 +316,32 @@ and this project adheres to [Semantic Versioning][].
 - Fixed `normalization.scaling_zscore` with NaN values: a list became all 0 and a numpy array all NaN. NaN values are now ignored when computing the mean and standard deviation and stay NaN, as in NicheNetR (a pandas Series already behaved this way).
 
 - Fixed `normalization.scale_quantile` (and `scale_quantile_adapted`) returning all NaN when the data contains a NaN value; the quantiles are now computed without the NaN values, which stay NaN, as in NicheNetR. In `prioritization.generate_prioritization_table`, a ligand with a NaN activity (e.g. a NaN pearson correlation) made the scaled activity and prioritization score NaN for every interaction; now only that ligand's interactions are NaN.
+
+- Fixed `wrappers.run_nichenet` ignoring `condition_ref` for the gene set of interest: the receiver's condition of interest was compared with all other conditions instead of with the reference condition (as NicheNetR's `FindMarkers(ident.1 = condition_oi, ident.2 = condition_reference)`). This changes the results only with more than two conditions.
+
+- Fixed `prediction.LigandActivityPredictor.predict_single_cell_ligand_activities` silently giving wrong activities when the number of row or column names doesn't match the shape of `expression_scaled` or a name occurs more than once (a name pointed to a wrong or missing row or column); it now raises a `ValueError`, and the error for a cell that isn't in `expression_scaled_rows` names that argument (it said the ligand-target matrix).
+
+- Fixed unclear errors for edge cases: `evaluation.EvaluationData.to_dataframe` of empty evaluation data (a bare `StopIteration`; it now returns an empty data frame with the key, ligand and DE genes columns), `prediction.LigandActivityPredictor.get_weighted_ligand_target_links` with `n=0` (a numpy error; it now gives no targets, and a negative `n` raises a `ValueError`), `model_construction.construct_weighted_networks` with an empty dict of source weights (a zip error; it now gives empty networks, as weights of 0 do) and `extraction.average_expression` when none of the `keys` are values of the `groupby` column ("not enough values to unpack"; it now raises a `ValueError`, as for a missing `groupby` column when `keys` are given).
+
+- Fixed `utils.df_grouped_apply` (used by `prioritization.generate_prioritization_table`) dropping the rows with a missing value (NaN) in the `groupby` column, or failing when the other values are strings; these rows now form a group of their own.
+
+- `normalization.scaling_zscore` accepts any sequence of floats (e.g. a tuple), as `scaling_modified_zscore` does; only a list was accepted.
+
+- Fixed `utils.ligand_activities_df` (and therefore `prioritization.generate_prioritization_table` with ligand activities as a dict or list) putting a ligand's values in the wrong columns when its metrics were in another order than those of the first ligand; the values are now matched by metric name, ligands with different metrics raise a `ValueError`, and no ligands give an empty data frame (it raised an unclear error).
+
+- Dict subclasses (e.g. `collections.OrderedDict`) are accepted wherever a dict is accepted; they were rejected (or iterated as an Iterable): `evaluation.EvaluationData`, `utils.ligand_activities_df`, `utils.combine_dicts`, `prioritization.generate_prioritization_table` (`ligand_activities`, `prioritizing_weights`), `model_construction.construct_weighted_networks`, `construct_model_from_source_weights` and `parameter_optimization.construct_and_evaluate` (`source_weights`), `model_construction.construct_ligand_tf_matrix`, `construct_tf_target_matrix` and `construct_ligand_target_matrix` (`weighted_networks`), `parameter_optimization.compute_evaluation_scores` (`eval_res`, `objective_fs`), `prediction.LigandActivityPredictor.evaluate_target_prediction` (`response`), `gene_symbol.GeneAliasInfo`, `visualization.create_barcode_plot` and the circos plots in `wrappers` (`colors`).
+
+- `visualization.marker_plot` accepts `labels` as any Iterable of str (annotated as `Sequence[str]`, documented as Iterable), also a generator without `c` (it raised a zip error); a single str raises a `TypeError`.
+
+- `wilcoxon.wilcoxon_rank_sum_test` and `metrics.group_metrics` (and so `prioritization.calculate_de`) leave out cells without a value (NaN) in the `groupby` column, with a warning (for `group_metrics` only without `group_ref`; with `group_ref` they aren't used anyway). `wilcoxon_rank_sum_test` raised a `KeyError` or, when those cells only had zeros, returned wrong p-values (they were counted in the number of cells but in no group); `group_metrics` raised a `TypeError`.
+
+- `visualization.create_mushroom_plot` with `use_absolute_rank=True` sorts the interactions by `prioritization_rank`, as with `use_absolute_rank=False`; it showed the first `max_rows` interactions in the order of `df`, so with a table that isn't sorted by rank the top-ranked interactions could be left out.
+
+- Orders that changed between Python processes (they came from iterating a set) are reproducible; the results are the same: the ligands (columns) of `model_construction.construct_model_from_source_weights` without `ligands` and the groups of `extraction.average_expression` without `keys` are in the order of first appearance, the groups of `prioritization.get_avg_exp` too, the columns of `evaluation.EvaluationData.to_dataframe` in the order of the fields, the keys of `utils.combine_dicts` (and so the order of tied ligands in the activity heatmap) in the order of `dict1`, and the ligands of `visualization.assign_ligands_to_celltype` in the order of `ligands`. A set is sorted: `features` of `prioritization.get_avg_exp` (the row order), `potential_ligands` of `prediction.LigandActivityPredictor.predict_ligand_activities` and `predict_single_cell_ligand_activities` and `all_ligands` of `evaluation.get_single_ligand_importances` (the order of the ligands in the output, which decides the order of tied ligands when they're sorted by activity). `average_expression` with `keys` keeps the order of `keys`.
+
+- `gene_symbol.GeneAliasInfo` created from a dict keeps a copy of it; `add` added the new aliases to the caller's dict.
+
+- Fixed `visualization.get_ligand_signaling_path` choosing the path with a link that occurs more than once in `lr_sig` by the sum of the costs (1 / weight) of its copies, so a duplicated link was less likely to be on the path; the weights of a duplicated link are now summed before the path search, as in the returned signaling network. Networks made by `model_construction.construct_weighted_networks` have no duplicated links.
 
 
 

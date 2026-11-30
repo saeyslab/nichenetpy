@@ -9,7 +9,7 @@ from anndata import AnnData
 from nichenetpy.ann_utils import subset_ann
 from nichenetpy.metrics import gene_expression_pct, log_fold_change
 from nichenetpy.network import LigandReceptorNetwork, WeightedNetwork
-from nichenetpy.typing import GeneSymbol, gene_t, nichenet_matrix, validate_matrix_type
+from nichenetpy.typing import GeneSymbol, _check_iterable, gene_t, nichenet_matrix, validate_matrix_type
 from nichenetpy.utils import subset_matrix
 
 
@@ -126,13 +126,12 @@ def get_weighted_ligand_receptor_links(
     TypeError
         if the arguments have the wrong type
     """
-    if not isinstance(best_upstream_ligands, Iterable):
-        raise TypeError(f"best_upstream_ligands should be an Iterable of strings, was {type(best_upstream_ligands)}")
-    elif type(best_upstream_ligands) is not set:
+    _check_iterable(best_upstream_ligands, "best_upstream_ligands", "gene symbols")
+    _check_iterable(expressed_receptors, "expressed_receptors", "gene symbols")
+    # sets: used for membership tests (once per link of the ligand-receptor network)
+    if not isinstance(best_upstream_ligands, (set, frozenset)):
         best_upstream_ligands = set(best_upstream_ligands)
-    if not isinstance(expressed_receptors, Iterable):
-        raise TypeError(f"expressed_receptors should be an Iterable of strings, was {type(expressed_receptors)}")
-    elif type(expressed_receptors) is not set:
+    if not isinstance(expressed_receptors, (set, frozenset)):
         expressed_receptors = set(expressed_receptors)
     if type(lr_network) is not LigandReceptorNetwork:
         raise TypeError(f"lr_network should have type LigandReceptorNetwork, was {type(lr_network)}")
@@ -259,7 +258,8 @@ def average_expression(
     groupby : str
         the column in ann.obs to group by
     keys : Iterable of str or None
-        the values to group by, all values in the groupby column by default
+        the values to group by, all values in the groupby column by default; keys that aren't values of the groupby
+        column are left out
     layer : str
         the layer to compute average expression values from, this layer should contain counts
     norm_f : Callable or None
@@ -275,7 +275,7 @@ def average_expression(
     TypeError
         if the arguments have the wrong type
     ValueError
-        if the arguments are invalid
+        if the arguments are invalid, e.g. there is no groupby column or none of the keys are values of it
     """
     if type(ann) is not AnnData:
         raise TypeError(f"ann should be of type AnnData, was {type(ann)}")
@@ -291,16 +291,18 @@ def average_expression(
         if not isinstance(norm_f, Callable):  # type: ignore
             raise TypeError(f"norm_f should be of type Callable, was {type(norm_f)}")
         data = norm_f(data)  # type: ignore # data is type checked
-    if keys is None:
-        try:
-            keys = set(ann.obs[groupby])
-        except KeyError as error:
-            raise ValueError(f"There is no column '{groupby}' in the AnnData object") from error
-    elif not isinstance(keys, Iterable):
-        raise TypeError(f"keys should be an Iterable of strings, was {type(keys)}")
-    groups = ann.obs[groupby].to_numpy()
-    # make sure all keys are in ann.obs
-    keys = set(groups.tolist()).intersection(keys)
+    if keys is not None:
+        _check_iterable(keys, "keys", "values of the groupby column")
+    try:
+        groups = ann.obs[groupby].to_numpy()
+    except KeyError as error:
+        raise ValueError(f"There is no column '{groupby}' in the AnnData object") from error
+    # the keys that are values of the groupby column (all values by default), in the order of first appearance in the
+    # column or in the order of keys (the order of a set changes between Python processes)
+    values = dict.fromkeys(groups.tolist())
+    keys = list(values) if keys is None else [key for key in dict.fromkeys(keys) if key in values]
+    if len(keys) == 0:
+        raise ValueError(f"none of the keys are values of the column '{groupby}' of the AnnData object")
     # the rows of each group are found with one comparison per group (instead of looking up each cell's group with
     # ann.obs.loc for every group); np.asarray(...).ravel() works for dense and sparse means
     col_names, cols = zip(
