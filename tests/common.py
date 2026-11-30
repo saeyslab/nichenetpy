@@ -185,3 +185,11 @@ _random_char_choices = string.ascii_lowercase + string.digits
 
 def random_string(n=6):
     return "".join(random.choices(_random_char_choices, k=random.randint(1, n)))
+
+
+def unique_random_strings(k, n=6):
+    """Return k distinct random strings (random_string often repeats short strings, e.g. two strings of length 1)."""
+    strings = {}  # a dict keeps the order in which the strings were generated
+    while len(strings) < k:
+        strings[random_string(n)] = None
+    return list(strings)
