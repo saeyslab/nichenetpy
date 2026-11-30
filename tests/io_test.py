@@ -11,7 +11,7 @@ from os import remove
 from pickle import dumps
 
 import numpy as np
-from common import equals_iter, random_string
+from common import equals_iter, random_string, unique_random_strings
 
 from nichenetpy.io import (
     read_ligand_target_matrix,
@@ -29,8 +29,8 @@ def test_io(n=10):
     filename = "temp.bin"
     predictor_init = LigandActivityPredictor(
         np.array(np.random.rand(n, n), order="F"),
-        [random_string() for _ in range(n)],
-        [random_string() for _ in range(n)],
+        unique_random_strings(n),  # the predictor rejects duplicate names
+        unique_random_strings(n),
     )
     lr_network_init = LigandReceptorNetwork(
         mapping=sorted([(random_string(), random_string()) for _ in range(n)], key=lambda x: x[0])
