@@ -448,9 +448,7 @@ if __name__ == "__main__":
         storage=storage,
         load_if_exists=args.c,
     )
-    parallel(
-        optimize(args.name, storage, sampler) for _ in range(cpu_count() if parallel.n_jobs == -1 else parallel.n_jobs)
-    )
+    # store the objective names before the first trial, so every log has them (also a run that is stopped early)
     study.set_metric_names(metric_names)
     parallel(
         optimize(args.name, storage, sampler) for _ in range(cpu_count() if parallel.n_jobs == -1 else parallel.n_jobs)
