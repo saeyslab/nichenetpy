@@ -7,12 +7,12 @@ results as Seurat.
 > Seurat are not needed to run them. The script documents where the reference values come from and is only run by
 > hand, to regenerate `seurat_markers.csv` after changing the data or the settings.
 
-| File | Content |
-|---|---|
-| `data.csv` | dummy log-normalized expression data, genes x cells (40 genes, 180 cells) |
-| `meta.csv` | the group of each cell (A, B and C, 60 cells each) |
-| `generate_reference.R` | computes the reference results with Seurat |
-| `seurat_markers.csv` | the reference results (output of `generate_reference.R`) |
+| File                   | Content                                                                   |
+| ---------------------- | ------------------------------------------------------------------------- |
+| `data.csv`             | dummy log-normalized expression data, genes x cells (40 genes, 180 cells) |
+| `meta.csv`             | the group of each cell (A, B and C, 60 cells each)                        |
+| `generate_reference.R` | computes the reference results with Seurat                                |
+| `seurat_markers.csv`   | the reference results (output of `generate_reference.R`)                  |
 
 `generate_reference.R` runs Seurat's Wilcoxon test for three `min.pct` / `logfc.threshold` settings:
 

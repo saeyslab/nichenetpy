@@ -8,11 +8,11 @@ personalized PageRank with igraph (PRPACK).
 > nichenetr are not needed to run them. The script documents where the reference values come from and is only run by
 > hand, to regenerate the `ltf_*.csv` files after changing the data.
 
-| File | Content |
-|---|---|
-| `lr_sig.csv` | dummy weighted ligand-signaling network (49 links) |
-| `gr.csv` | dummy weighted gene regulatory network (56 links) |
-| `generate_reference.R` | computes the reference ligand-tf matrices with nichenetr |
+| File                           | Content                                                                                                                      |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `lr_sig.csv`                   | dummy weighted ligand-signaling network (49 links)                                                                           |
+| `gr.csv`                       | dummy weighted gene regulatory network (56 links)                                                                            |
+| `generate_reference.R`         | computes the reference ligand-tf matrices with nichenetr                                                                     |
 | `ltf_damping{d}_cutoff{c}.csv` | the reference ligand-tf matrix for `damping_factor` d and `ltf_cutoff` c (output of `generate_reference.R`), ligands x genes |
 
 The ligand-signaling network covers the cases where PageRank implementations differ:

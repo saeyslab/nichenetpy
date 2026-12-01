@@ -9,8 +9,8 @@ ligand-target matrix as nichenetr's `construct_ligand_target_matrix` on the real
 > documents where the values come from and is only run by hand, to regenerate them after changing the data or the
 > settings.
 
-| File | Content |
-|---|---|
+| File                   | Content                                                                                      |
+| ---------------------- | -------------------------------------------------------------------------------------------- |
 | `generate_reference.R` | computes the reference values with nichenetr and prints them as the Python lists in the test |
 
 The networks aren't in this folder: they're the files the test downloads from Zenodo (record 20395877) into

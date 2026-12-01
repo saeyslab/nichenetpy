@@ -8,8 +8,8 @@ receiver's condition of interest compared with the reference condition.
 > (`NICHENETR_GENESET_OI`), so R and nichenetr are not needed to run it. The script documents where the values come
 > from and is only run by hand, to regenerate them after changing the data or the settings.
 
-| File | Content |
-|---|---|
+| File                   | Content                                                                                        |
+| ---------------------- | ---------------------------------------------------------------------------------------------- |
 | `generate_reference.R` | computes the reference gene sets with nichenetr and prints them as the Python dict in the test |
 
 The data isn't in this folder: the script uses the data of `../group_metrics_seurat` (40 genes, 180 cells), with all
