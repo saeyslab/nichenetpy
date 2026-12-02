@@ -14,30 +14,30 @@ and this project adheres to [Semantic Versioning][].
 
 ### Changed
 
-- Changed some code in `ann_utils.subset_ann` so that it uses pandas built-in functions. By [@vmedaert]
-- Changed some code in `extraction._get_expressed_features` so that it uses pandas built-in functions. By [@vmedaert]
-- Changed some code in `model_construction.construct_ligand_tf_matrix` so that it uses pandas built-in functions. By [@vmedaert]
-- Changed some code in `model_construction.construct_tf_target_matrix` so that it uses pandas built-in functions. By [@vmedaert]
-- Changed some code in `network.Network.__init__` so that it uses pandas built-in functions. By [@vmedaert]
-- Changed some code in `prioritization.process_table_to_ic` so that it uses pandas built-in functions. By [@vmedaert]
-- Changed some code in `utils.decomplexify` so that it uses pandas built-in functions. By [@vmedaert]
-- Changed some code in `visualization.visualize_ligand_signaling_graph` so that it uses pandas built-in functions. By [@vmedaert]
-- Changed some code in `visualization.create_mushroom_plot` so that it uses pandas built-in functions. By [@vmedaert]
-- Changed some code in `wilcoxon._rank_cells` so that it uses pandas built-in functions. By [@vmedaert]
-- Changed some code in `wrappers.create_ligand_links_circos_plot` so that it uses pandas built-in functions. By [@vmedaert]
-- Updated docstring in `model_construction.construct_ligand_tf_matrix`. By [@vmedaert]
+- Changed some code in `ann_utils.subset_ann` so that it uses pandas built-in functions.
+- Changed some code in `extraction._get_expressed_features` so that it uses pandas built-in functions.
+- Changed some code in `model_construction.construct_ligand_tf_matrix` so that it uses pandas built-in functions.
+- Changed some code in `model_construction.construct_tf_target_matrix` so that it uses pandas built-in functions.
+- Changed some code in `network.Network.__init__` so that it uses pandas built-in functions.
+- Changed some code in `prioritization.process_table_to_ic` so that it uses pandas built-in functions.
+- Changed some code in `utils.decomplexify` so that it uses pandas built-in functions.
+- Changed some code in `visualization.visualize_ligand_signaling_graph` so that it uses pandas built-in functions.
+- Changed some code in `visualization.create_mushroom_plot` so that it uses pandas built-in functions.
+- Changed some code in `wilcoxon._rank_cells` so that it uses pandas built-in functions.
+- Changed some code in `wrappers.create_ligand_links_circos_plot` so that it uses pandas built-in functions.
+- Updated docstring in `model_construction.construct_ligand_tf_matrix`.
 
 ## [1.0.2] - 2026-08-11
 
 ### Added
 
-- New version of the optimization procedure. By [@vmedaert]
-- Added extra comments in `evaluation.get_single_ligand_importances` and `evaluation.evaluate_single_importances_ligand_prediction`. By [@vmedaert]
+- New version of the optimization procedure.
+- Added extra comments in `evaluation.get_single_ligand_importances` and `evaluation.evaluate_single_importances_ligand_prediction`.
 
 ### Fixed
 
-- Fixed bug where `celltype` was hardcoded in `prioritization.get_avg_exp`. By [@vmedaert]
-- Fixed bug where `celltype` was hardcoded in `visualization.assign_ligands_to_celltype`. By [@vmedaert]
+- Fixed bug where `celltype` was hardcoded in `prioritization.get_avg_exp`.
+- Fixed bug where `celltype` was hardcoded in `visualization.assign_ligands_to_celltype`.
 
 ## [1.0.3] - 2026-10-05
 
@@ -47,7 +47,7 @@ and this project adheres to [Semantic Versioning][].
 
 ### Changed
 
-- `io_test.test_io` now uses randomly generated test objects in stead of objects saved in a file. By [@vmedaert]
+- `io_test.test_io` now uses randomly generated test objects in stead of objects saved in a file.
 
 ## [1.0.4] - 2026-10-15
 
@@ -349,4 +349,3 @@ and this project adheres to [Semantic Versioning][].
 [1.0.2]: https://github.com/saeyslab/nichenetpy/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/saeyslab/nichenetpy/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/saeyslab/nichenetpy/releases/tag/v1.0.0
-[@vmedaert]: https://github.com/vmedaert
