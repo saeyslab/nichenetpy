@@ -1,5 +1,5 @@
 {
-  "template": "/home/runner/work/cookiecutter-scverse/cookiecutter-scverse",
+  "template": "https://github.com/scverse/cookiecutter-scverse",
   "commit": "a58efecf92402221b81e4563d8e236ee808679b7",
   "checkout": null,
   "context": {
@@ -36,7 +36,7 @@
         "lstrip_blocks": true,
         "trim_blocks": true
       },
-      "_template": "/home/runner/work/cookiecutter-scverse/cookiecutter-scverse",
+      "_template": "https://github.com/scverse/cookiecutter-scverse",
       "_commit": "a58efecf92402221b81e4563d8e236ee808679b7"
     }
   },
