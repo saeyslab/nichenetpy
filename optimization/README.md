@@ -19,9 +19,9 @@ nested cross-validation on the rest, one weight per database, two objectives (ta
 NDCG), the GP sampler with one coordinator, and a stopping rule on the hypervolume. `run_optv3.pbs` runs one search
 with the standard networks of NicheNet v2, so the result is comparable to nichenetr's model.
 
-Before the first run: the faster scoring in the package (optv2 document, §9.1 point 9) is still to be done, time one
-trial and fix `--n_candidates` (the number of candidate ligands per dataset, default 30), and the folds are to be
-checked with la Dani.
+Before the first run: fix `--n_candidates` (the number of candidate ligands per dataset, default 30), and the folds
+are to be checked with la Dani. A trial of an outer search (4 scoring units, NicheNet v2 networks) takes about 20–50 s
+on one core, depending on the parameters (measured on a PC, not on the HPC).
 
 1. Split the data, once. The metadata csv holds the columns `name`, `dataAcc` (GEO series) and `database` of
    `GS_metadata_lignature_added.pkl` (that pickle needs pyarrow). Grouping by ligand and series puts 166 of the 389

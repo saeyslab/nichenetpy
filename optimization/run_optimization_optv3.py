@@ -63,7 +63,11 @@ from optuna.trial import TrialState
 
 from nichenetpy.evaluation import EvaluationData
 from nichenetpy.metrics import calculate_evaluation_metrics, ndcg_at_k
-from nichenetpy.model_construction import construct_model_from_source_weights
+from nichenetpy.model_construction import (
+    apply_hub_correction,
+    construct_ligand_target_matrix,
+    construct_weighted_networks,
+)
 from nichenetpy.parameter_optimization import choose_pareto_optimal_solution
 from nichenetpy.prediction import LigandActivityPredictor
 from nichenetpy.utils import _ligand_sort_key, read_csv_rows, read_network_file
@@ -355,6 +359,11 @@ class Scorer:
     memory, as in optv2. The GRN is stored once, with a mask per scoring unit that removes the direct links
     (`direct_databases`) of the unit's own ligands; a filtered copy exists only while its model is built.
 
+    A model is built as construct_model_from_source_weights builds it (the same matrix), but the weighted and
+    hub-corrected ligand-signaling network is built once per trial: it doesn't depend on the GRN, so it's the same for
+    every unit. The GRN is weighted and hub-corrected per unit, and so is the ligand-tf matrix (its genes are those of
+    both networks, so they depend on the unit's GRN).
+
     Ligand prediction uses a fixed set of candidate ligands per dataset: the true ligand and a random sample of the
     other ligands of the same scoring unit (n_candidates in total), drawn with a seed from the dataset's name, so the
     set is the same in every trial and every search. The candidates come from the same unit, so all of them have
@@ -454,40 +463,46 @@ class Scorer:
     def score(self, source_weights, hyperparameters):
         """Score a model given by its source weights and hyperparameters on all scoring units."""
         start = time.time()
+        empty = {
+            "values": [0.0, 0.0],
+            "ligand_scores": {},
+            "origin_values": {},
+            "n_datasets": 0,
+        }
+        if sum(source_weights.values()) == 0 or all(source_weights.get(s, 0) == 0 for s in self.lr_sig_sources):
+            # an empty model (e.g. no ligand-signaling links): all scores 0, as in construct_and_evaluate
+            return {**empty, "seconds": time.time() - start}
+        # the weighted, hub-corrected ligand-signaling network, the same for every unit (an empty GRN: only its
+        # columns are used, weighting it per unit is done in _score_unit)
+        lr_sig = construct_weighted_networks(
+            self.lr_network, self.sig_network, self.gr_network.iloc[:0], source_weights
+        )["lr_sig"]
+        lr_sig = apply_hub_correction(lr_sig, hub=hyperparameters["lr_sig_hub"])
         records = []
         for unit in self.units:
-            unit_records = self._score_unit(unit, source_weights, hyperparameters)
+            unit_records = self._score_unit(unit, source_weights, hyperparameters, lr_sig)
             if unit_records is None:
-                # an empty model (e.g. no ligand-signaling links): all scores 0, as in construct_and_evaluate
-                return {
-                    "values": [0.0, 0.0],
-                    "ligand_scores": {},
-                    "origin_values": {},
-                    "n_datasets": 0,
-                    "seconds": time.time() - start,
-                }
+                return {**empty, "seconds": time.time() - start}
             records.extend(unit_records)
         res = summarize(records)
         res["seconds"] = time.time() - start
         return res
 
-    def _score_unit(self, unit, source_weights, hp):
-        if sum(source_weights.values()) == 0 or all(source_weights.get(s, 0) == 0 for s in self.lr_sig_sources):
-            return None
-        model = construct_model_from_source_weights(
-            source_weights,
-            hp["lr_sig_hub"],
-            hp["gr_hub"],
-            hp["ltf_cutoff"],
-            hp["damping_factor"],
+    def _score_unit(self, unit, source_weights, hp, lr_sig):
+        # the model of construct_model_from_source_weights(..., ligands=unit["ligands"], return_all_matrices=False),
+        # with the trial's ligand-signaling network and the unit's GRN (empty ligand-receptor and signaling
+        # networks: only their columns are used)
+        gr = construct_weighted_networks(
+            self.lr_network.iloc[:0], self.sig_network.iloc[:0], self.gr_network[unit["mask"]], source_weights
+        )["gr"]
+        gr = apply_hub_correction(gr, hub=hp["gr_hub"])
+        matrix, row_names, col_names = construct_ligand_target_matrix(
+            {"lr_sig": lr_sig, "gr": gr},
             self.lr_network,
-            self.gr_network[unit["mask"]],
-            self.sig_network,
-            ligands=unit["ligands"],
-            return_all_matrices=False,
-            return_weighted_networks=False,
+            unit["ligands"],
+            damping_factor=hp["damping_factor"],
+            ltf_cutoff=hp["ltf_cutoff"],
         )
-        matrix, row_names, col_names = model["ligand-target matrix"]
         if matrix.flags.c_contiguous:
             matrix = np.array(matrix, order="F")  # column-major: the scoring takes columns
         if np.sum(matrix) == 0:
