@@ -8,7 +8,7 @@ import pandas as pd
 from anndata import AnnData
 from scipy.sparse import csc_array, csc_matrix, csr_array, csr_matrix
 from scipy.stats import pearsonr
-from sklearn.metrics import precision_recall_curve, roc_curve
+from sklearn.exceptions import UndefinedMetricWarning
 
 from nichenetpy.ann_utils import _subset_layer, subset_ann
 from nichenetpy.exception import NicheNetError, NoTrueSamplesError
@@ -104,8 +104,80 @@ def calculate_aupr(
     if sum(response) == 0:
         warnings.warn("There are no true samples in response, AUPR is undefined", stacklevel=2)
         return np.nan
-    precision, recall, _ = precision_recall_curve(response, prediction)
-    return _auc_reverse(recall, precision)
+    return _aupr_from_curve(*_binary_curve(response, prediction))
+
+
+def _binary_curve(
+    response: Sequence[float] | np.ndarray[Any, np.dtype[np.floating]],
+    prediction: Sequence[float] | np.ndarray[Any, np.dtype[np.floating]],
+) -> tuple[np.ndarray[Any, np.dtype[np.float64]], np.ndarray[Any, np.dtype[np.float64]]]:
+    # the false and true positives at every distinct prediction, from the highest to the lowest, computed as
+    # scikit-learn's confusion_matrix_at_thresholds (and with its input checks, which raise a ValueError), so that the
+    # AUPR and AUROC below equal those from precision_recall_curve and roc_curve; the curve is computed once for both
+    y = np.asarray(response)
+    score = np.asarray(prediction)
+    if y.ndim != 1 or score.ndim != 1:
+        raise ValueError("response and prediction should be 1-dimensional")
+    if len(y) != len(score):
+        raise ValueError(f"response and prediction should have the same length, were {len(y)} and {len(score)}")
+    if not np.isfinite(score).all():
+        raise ValueError("prediction contains NaN or infinity")
+    if y.dtype.kind not in "biuf" or not np.isfinite(y).all():
+        raise ValueError("response should be finite numbers")
+    # the labels of a binary response: a subset of {0, 1} or of {-1, 1}, 1 is the positive label
+    labels = set(np.unique(y).tolist())
+    if not (labels <= {0, 1} or labels <= {-1, 1}):
+        raise ValueError(f"response should be binary (0/1 or -1/1), had the values {sorted(labels)[:5]}")
+    # the predictions from the highest to the lowest, and the last position of every group of tied predictions; at each
+    # of these positions, the true positives are the positives with a prediction at least as high (counted with a
+    # binary search in the sorted predictions of the positives, which is faster than sorting the response along) and
+    # the false positives the other genes up to that position
+    ranked = np.sort(score)[::-1]
+    thresholds = np.concatenate([np.nonzero(np.diff(ranked))[0], [len(ranked) - 1]])
+    positives = np.sort(score[y == 1])
+    tps = (len(positives) - np.searchsorted(positives, ranked[thresholds], side="left")).astype(np.float64)
+    fps = 1 + thresholds.astype(np.float64) - tps
+    return fps, tps
+
+
+def _aupr_from_curve(
+    fps: np.ndarray[Any, np.dtype[np.float64]], tps: np.ndarray[Any, np.dtype[np.float64]]
+) -> float:
+    # the area under the precision-recall curve, as scikit-learn's precision_recall_curve (drop_intermediate=False)
+    # followed by the trapezoid rule of _auc_reverse
+    ps = tps + fps
+    precision = np.where(ps != 0, np.divide(tps, ps, out=np.zeros_like(tps), where=ps != 0), 0.0)
+    recall = np.ones_like(tps) if tps[-1] == 0 else tps / tps[-1]
+    return _auc_reverse(np.concatenate([recall[::-1], [0.0]]), np.concatenate([precision[::-1], [1.0]]))
+
+
+def _auroc_from_curve(
+    fps: np.ndarray[Any, np.dtype[np.float64]], tps: np.ndarray[Any, np.dtype[np.float64]]
+) -> float:
+    # the area under the roc-curve, as scikit-learn's roc_curve (drop_intermediate=True) followed by the trapezoid rule
+    # of _auc_reverse (which adds the terms one by one, as np.cumsum does)
+    if len(fps) > 2:
+        keep = np.concatenate([[True], np.logical_or(np.diff(fps, 2), np.diff(tps, 2)), [True]])
+        fps, tps = fps[keep], tps[keep]
+    fps = np.concatenate([[0.0], fps])
+    tps = np.concatenate([[0.0], tps])
+    if fps[-1] <= 0:
+        warnings.warn(
+            "No negative samples in y_true, false positive value should be meaningless",
+            UndefinedMetricWarning,
+            stacklevel=3,
+        )
+        return np.nan
+    if tps[-1] <= 0:
+        warnings.warn(
+            "No positive samples in y_true, true positive value should be meaningless",
+            UndefinedMetricWarning,
+            stacklevel=3,
+        )
+        return np.nan
+    fpr, tpr = fps / fps[-1], tps / tps[-1]
+    # fpr is non-decreasing: the area is -_auc_reverse(fpr, tpr), the terms summed one by one
+    return float(np.cumsum((fpr[:-1] - fpr[1:]) * (tpr[1:] + tpr[:-1]))[-1] / 2 * -1)
 
 
 def calculate_auroc(
@@ -136,9 +208,7 @@ def calculate_auroc(
         raise TypeError(f"response should be a Sequence or numpy.ndarray of floats, had type {type(response)}")
     if not isinstance(prediction, (Sequence, np.ndarray)):
         raise TypeError(f"prediction should be a Sequence or numpy.ndarray of floats, had type {type(prediction)}")
-    fp, tp, _ = roc_curve(response, prediction)
-    fp, tp = zip(*sorted(zip(fp, tp, strict=True), key=lambda x: x[0]), strict=True)
-    return -_auc_reverse(fp, tp)
+    return _auroc_from_curve(*_binary_curve(response, prediction))
 
 
 def _tied_ranking(
@@ -354,6 +424,16 @@ _metric_dct: dict[
     "ndcg": ndcg_at_k,
 }
 
+# the metrics of _metric_dct that are computed from the curve of _binary_curve: (response, curve) -> metric
+_curve_metric_dct: dict[str, Callable[[Any, tuple], float]] = {
+    "aupr": lambda response, curve: _aupr_from_curve(*curve),
+    # the sum of a binary response is exact in any order, so np.sum gives the same value as sum (and is much faster)
+    "aupr_corrected": lambda response, curve: (
+        _aupr_from_curve(*curve) - float(np.sum(np.asarray(response, dtype=np.float64))) / len(response)
+    ),
+    "auroc": lambda response, curve: _auroc_from_curve(*curve),
+}
+
 
 def calculate_evaluation_metrics(
     prediction: Sequence[float] | np.ndarray[Any, np.dtype[np.floating]],
@@ -392,18 +472,31 @@ def calculate_evaluation_metrics(
     if not isinstance(prediction, (Sequence, np.ndarray)):
         raise TypeError(f"prediction should be a list or tuple or numpy.ndarray of floats, had type {type(prediction)}")
     _check_iterable(metrics, "metrics", "metric names")
-    if sum(response) == 0:
+    if np.sum(response) == 0:
         raise NoTrueSamplesError(
             "There are no true samples in response. aupr, auroc and pearson correlation coëfficient are undefined."
         )
     output: dict[EvalMetric, float] = {}
+    # the curve of AUPR, corrected AUPR and AUROC is computed once for the three (the error it raises, if any, is raised
+    # by each of them, as when they were computed separately)
+    curve: tuple | ValueError | None = None
     # silence the warnings of the metric functions (e.g. undefined metrics) in this block only, catch_warnings restores
     # the caller's warning filters afterwards, also when an error is raised
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         for metric in metrics:
             try:
-                output[metric] = _metric_dct[metric](response, prediction)
+                if metric in _curve_metric_dct:
+                    if curve is None:
+                        try:
+                            curve = _binary_curve(response, prediction)
+                        except ValueError as ex:
+                            curve = ex
+                    if isinstance(curve, ValueError):
+                        raise curve
+                    output[metric] = _curve_metric_dct[metric](response, curve)
+                else:
+                    output[metric] = _metric_dct[metric](response, prediction)
             except ValueError as ex:
                 if allow_nan:
                     output[metric] = np.nan

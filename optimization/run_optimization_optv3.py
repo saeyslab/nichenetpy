@@ -1,0 +1,1071 @@
+"""
+optv3: the source weight optimization with nested cross-validation, as planned in version 3.1 of the optv3 proposal
+(§9.1 of nichenetpy_optimization_optv2.md in NicheNetPy-notebooks/maintainer_handover_documentation).
+
+The script has four subcommands, run in this order:
+
+split
+    Pool the ligand treatment datasets (NicheNet v2 and Lignature), set aside a grouped part as evaluation data and
+    split the rest (the training data) into grouped folds. Datasets are grouped by ligand: all datasets of a ligand
+    end up in the same part (`--group_by ligand_and_series` also keeps the datasets of a GEO series together, which
+    on the pooled data chains most ligands into one group). Writes the split (json) and a compact copy of the
+    datasets (pkl) that the other subcommands read.
+search
+    One search: the outer fold k is held out and the other folds are the scoring units (nested cross-validation), or
+    all folds are scoring units (`--outer final`, the final run). Scoring unit j is scored with only the direct
+    links of its own ligands removed from the GRN; all units are combined into one objective vector, so every
+    dataset is scored once per trial. Two objectives: target AUPR (corrected) and ligand NDCG, each the median per
+    ligand and then the mean over the ligands. One weight per database and the 4 hyperparameters, GPSampler with a
+    seed, the reference model (all weights 1, NicheNet v2's hyperparameters) as the first trial, one coordinator
+    (ask-and-tell, one GP) with worker processes, and the stopping rule on the hypervolume.
+select
+    Choose the solution of a search from the pooled logs of its seeds (a trial's score doesn't depend on the seed;
+    the logs are checked to have the same setup and the same reference model scores): the front solutions that beat
+    the reference model on both objectives, normalized against the reference model, the weighted stress function
+    (0.25 / 0.75) for the reference solution, the near-optimal trials within one bootstrap standard error, their
+    scored average, otherwise the near-optimal trial closest to all weights 1. Each seed's own choice is reported too.
+score
+    Score a solution (from select) or a baseline (all weights 1, or a file of source weights such as nichenetr's) on
+    one outer fold (validation data) or on the evaluation data. The evaluation data is evaluated once, at the end,
+    with the final model.
+
+Example (one outer fold; every seed of every outer fold is a separate search job):
+
+    python run_optimization_optv3.py split --pool all_evaluation_data.pkl --metadata GS_metadata.csv \
+        --origin_column database --out split/optv3
+    python run_optimization_optv3.py search optv3 gr.pkl lr.pkl sig.pkl --split split/optv3.json --outer 0 --seed 0
+    (and --seed 1, --seed 2)
+    python run_optimization_optv3.py select log/_optv3_outer0_seed0.log log/_optv3_outer0_seed1.log \
+        log/_optv3_outer0_seed2.log --out outer0.json
+    python run_optimization_optv3.py score gr.pkl lr.pkl sig.pkl --split split/optv3.json --on fold:0 \
+        --params outer0.json --out outer0_scores.json
+"""
+
+import argparse
+import json
+import os
+import pickle
+import time
+import zlib
+from collections import defaultdict
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from itertools import chain
+from multiprocessing import get_context
+
+import numpy as np
+import pandas as pd
+from optuna import create_study, load_study
+from optuna.distributions import FloatDistribution
+from optuna.samplers import GPSampler
+from optuna.storages import JournalStorage
+from optuna.storages.journal import JournalFileBackend, JournalFileOpenLock
+from optuna.trial import TrialState
+
+from nichenetpy.evaluation import EvaluationData
+from nichenetpy.metrics import calculate_evaluation_metrics, ndcg_at_k
+from nichenetpy.model_construction import construct_model_from_source_weights
+from nichenetpy.parameter_optimization import choose_pareto_optimal_solution
+from nichenetpy.prediction import LigandActivityPredictor
+from nichenetpy.utils import _ligand_sort_key, read_csv_rows, read_network_file
+
+# the search ranges of the hyperparameters (as in optv2)
+HYPERPARAMETER_RANGES = {
+    "lr_sig_hub": (0.0, 1.0),
+    "gr_hub": (0.0, 1.0),
+    "ltf_cutoff": (0.9, 0.999),
+    "damping_factor": (0.01, 0.99),
+}
+# NicheNet v2's hyperparameters, used by the reference model and the baselines
+NNV2_HYPERPARAMETERS = {"lr_sig_hub": 0.115, "gr_hub": 0.0803, "ltf_cutoff": 0.926, "damping_factor": 0.789}
+# the databases of the GRN whose links come from the ligand treatment datasets themselves
+DIRECT_DATABASES = ("NicheNet_LT", "CytoSig", "Lignature")
+OBJECTIVES = ("target_aupr_corrected", "ligand_ndcg")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# split
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+def read_settings_file(path):
+    """The datasets of a settings file as (name, ligand, response) tuples: a json file with a "settings" list (the
+    format of the NicheNet v2 training files), or a pickle with an EvaluationData or a dict with an EvaluationData
+    under "data" (the format of the optv2 training files)."""
+    ext = path.rsplit(".", 1)[-1]
+    if ext == "json":
+        with open(path, "rb") as file:
+            data = EvaluationData(json.loads(file.read())["settings"])
+    elif ext in ("pkl", "pickle"):
+        with open(path, "rb") as file:
+            obj = pickle.load(file)
+        data = obj["data"] if isinstance(obj, dict) else obj
+        if type(data) is not EvaluationData:
+            raise TypeError(f"{path} should hold an EvaluationData, held {type(data)}")
+    else:
+        raise ValueError(f"{path}: the settings files should be json (.json) or pickle (.pkl) files")
+    for name, setting in data.items():
+        yield name, setting[data.ligand_name], setting[data.de_genes_name]
+
+
+def ligand_members(ligand):
+    """The single ligands of a ligand (a gene or a combination of genes)."""
+    return (ligand,) if isinstance(ligand, (str, int, np.integer)) else tuple(ligand)
+
+
+def compact_pool(pool_files, origins):
+    """
+    Read the datasets of all pool files into a compact form: the genes as ids into one sorted gene vocabulary, the
+    background (all measured genes) of every dataset as a shared array (datasets of one series usually share it) and
+    the positives (the regulated genes) as an array per dataset.
+    """
+    gene_id = {}  # gene -> id in the order of appearance; renumbered in name order at the end
+    backgrounds = {}  # the bytes of a background -> its index
+    background_list = []
+    datasets = {}
+    for path, origin in zip(pool_files, origins, strict=True):
+        n = 0
+        for name, ligand, response in read_settings_file(path):
+            if name in datasets:
+                raise ValueError(f"dataset {name} is in more than one pool file")
+            ids = np.fromiter((gene_id.setdefault(g, len(gene_id)) for g in response), dtype=np.int64)
+            positives = np.fromiter(
+                (gene_id[g] for g, v in response.items() if v), dtype=np.int64
+            )  # a positive is a gene with a truthy response
+            key = np.sort(ids).tobytes()
+            b = backgrounds.get(key)
+            if b is None:
+                b = backgrounds[key] = len(background_list)
+                background_list.append(np.sort(ids))
+            datasets[name] = {
+                "ligand": ligand if isinstance(ligand, str) else tuple(ligand),
+                "origin": origin,
+                "background": b,
+                "positives": positives,
+            }
+            n += 1
+        print(f"{path}: {n} datasets ({origin})", flush=True)
+    # renumber the genes in name order, so that sorting gene ids sorts gene symbols (the order the package uses to
+    # match predictions and responses)
+    genes = np.array(list(gene_id.keys()), dtype=object)
+    order = np.argsort(genes, kind="stable")
+    new_id = np.empty(len(order), dtype=np.int64)
+    new_id[order] = np.arange(len(order))
+    background_list = [np.sort(new_id[bg]) for bg in background_list]
+    for d in datasets.values():
+        d["positives"] = np.sort(new_id[d["positives"]])
+    return {"genes": genes[order].tolist(), "backgrounds": background_list, "datasets": datasets}
+
+
+def read_metadata(path):
+    """A table with metadata of the datasets, from a csv, tsv or pandas pickle file."""
+    ext = path.rsplit(".", 1)[-1]
+    if ext == "csv":
+        df = pd.read_csv(path, dtype=str)
+    elif ext == "tsv":
+        df = pd.read_csv(path, sep="\t", dtype=str)
+    elif ext in ("pkl", "pickle"):
+        df = pd.read_pickle(path)
+    else:
+        raise ValueError(f"{path}: the metadata file should be a csv, tsv or pickle file")
+    return df
+
+
+def metadata_column(df, name_column, column):
+    """A column of the metadata as a dict: dataset name -> value (missing values left out)."""
+    df = df[[name_column, column]].dropna()
+    return dict(zip(df[name_column].astype(str).tolist(), df[column].astype(str).tolist(), strict=True))
+
+
+def grouped_components(datasets, groups):
+    """
+    The datasets in connected groups: two datasets are in the same group if they share a ligand (also a member of a
+    combination) or a group (series). Returns a list of (dataset names, single ligands) per component.
+    """
+    parent = {}
+
+    def find(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+
+    for name, d in datasets.items():
+        nodes = [("ligand", m) for m in ligand_members(d["ligand"])]
+        nodes.append(("group", groups.get(name, f"dataset:{name}")))
+        for node in nodes[1:]:
+            union(nodes[0], node)
+    names = defaultdict(list)
+    for name in sorted(datasets):
+        names[find(("ligand", ligand_members(datasets[name]["ligand"])[0]))].append(name)
+    return [
+        (ns, sorted({m for n in ns for m in ligand_members(datasets[n]["ligand"])}))
+        for ns in sorted(names.values(), key=lambda x: x[0])
+    ]
+
+
+def run_split(args):
+    origins = args.origin if len(args.origin) > 0 else [os.path.splitext(os.path.basename(p))[0] for p in args.pool]
+    if len(origins) != len(args.pool):
+        raise ValueError("give one --origin per --pool file, or none")
+    data = compact_pool(args.pool, origins)
+    datasets = data["datasets"]
+    metadata = read_metadata(args.metadata) if args.metadata is not None else None
+    if args.origin_column is not None:
+        # the data source of every dataset from the metadata (e.g. when one pool file holds several sources)
+        if metadata is None:
+            raise ValueError("--origin_column needs --metadata")
+        origin_of = metadata_column(metadata, args.name_column, args.origin_column)
+        missing = [name for name in datasets if name not in origin_of]
+        if len(missing) > 0:
+            raise ValueError(f"{len(missing)} datasets have no {args.origin_column} in the metadata, e.g. {missing[:3]}")
+        for name, d in datasets.items():
+            d["origin"] = origin_of[name]
+        origins = sorted(set(origin_of[name] for name in datasets))
+    if args.group_by == "ligand_and_series":
+        if metadata is None:
+            raise ValueError("--group_by ligand_and_series needs --metadata")
+        groups = metadata_column(metadata, args.name_column, args.group_column)
+    else:
+        groups = {}  # every dataset is its own series: grouped by ligand only
+    n_without = sum(name not in groups for name in datasets)
+    if args.group_by == "ligand_and_series" and n_without > 0:
+        print(f"warning: {n_without} datasets have no group, each of them is its own group", flush=True)
+    components = grouped_components(datasets, groups)
+    n_ligands = sum(len(ligs) for _, ligs in components)
+    largest = max(len(ligs) for _, ligs in components)
+    print(f"{len(datasets)} datasets, {n_ligands} ligands, {len(components)} groups", flush=True)
+    if largest > n_ligands / args.n_folds:
+        print(
+            f"warning: the largest group has {largest} ligands, more than a fold should hold "
+            f"({n_ligands / args.n_folds:.0f}); series with many ligands join them, check the grouping "
+            "(and consider --group_by ligand)",
+            flush=True,
+        )
+    rng = np.random.default_rng(args.seed)
+    order = rng.permutation(len(components))
+    # the evaluation data: groups in random order until about eval_fraction of the ligands; a group is only taken if it
+    # overshoots the target by at most half its size
+    target = args.eval_fraction * n_ligands
+    evaluation, n_eval = [], 0
+    rest = []
+    for i in order:
+        ns, ligs = components[i]
+        if n_eval < target and n_eval + len(ligs) <= target + len(ligs) / 2:
+            evaluation.append(i)
+            n_eval += len(ligs)
+        else:
+            rest.append(i)
+    # the folds: the largest groups first, each to the fold with the fewest ligands (ties: random order of the groups)
+    rest.sort(key=lambda i: -len(components[i][1]))
+    folds = [[] for _ in range(args.n_folds)]
+    fold_ligands = [0] * args.n_folds
+    for i in rest:
+        k = int(np.argmin(fold_ligands))
+        folds[k].append(i)
+        fold_ligands[k] += len(components[i][1])
+
+    def names_of(idxs):
+        return sorted(chain.from_iterable(components[i][0] for i in idxs))
+
+    def describe(names):
+        ligs = {m for n in names for m in ligand_members(datasets[n]["ligand"])}
+        per_origin = defaultdict(set)
+        for n in names:
+            per_origin[datasets[n]["origin"]].update(ligand_members(datasets[n]["ligand"]))
+        return {
+            "datasets": len(names),
+            "ligands": len(ligs),
+            "ligands_per_origin": {o: len(s) for o, s in sorted(per_origin.items())},
+        }
+
+    split = {
+        "pool": [os.path.abspath(p) for p in args.pool],
+        "origins": origins,
+        "group_by": args.group_by,
+        "metadata": None if args.metadata is None else os.path.abspath(args.metadata),
+        "origin_column": args.origin_column,
+        "group_column": args.group_column,
+        "seed": args.seed,
+        "eval_fraction": args.eval_fraction,
+        "n_folds": args.n_folds,
+        "data_file": os.path.abspath(args.out + "_data.pkl"),
+        "evaluation": names_of(evaluation),
+        "folds": [names_of(f) for f in folds],
+    }
+    split["summary"] = {
+        "evaluation": describe(split["evaluation"]),
+        "folds": [describe(f) for f in split["folds"]],
+        "largest_group_ligands": largest,
+    }
+    for origin in sorted(set(origins)):
+        if split["summary"]["evaluation"]["ligands_per_origin"].get(origin, 0) == 0:
+            print(f"warning: the evaluation data has no ligands from {origin}; try another --seed", flush=True)
+    out_dir = os.path.dirname(os.path.abspath(args.out))
+    os.makedirs(out_dir, exist_ok=True)
+    with open(args.out + "_data.pkl", "wb") as file:
+        pickle.dump(data, file, protocol=pickle.HIGHEST_PROTOCOL)
+    with open(args.out + ".json", "w") as file:
+        json.dump(split, file, indent=1)
+    print(json.dumps(split["summary"], indent=1), flush=True)
+
+
+def load_split(path):
+    with open(path) as file:
+        return json.load(file)
+
+
+def units_of(split, on):
+    """
+    The scoring units as (label, dataset names): "outer:k" -> the folds other than k (a search in the outer loop),
+    "final" -> all folds (the final run), "fold:k" -> fold k alone (scoring the outer fold k), "evaluation" -> the
+    evaluation data.
+    """
+    folds = split["folds"]
+    if on == "final":
+        return [(f"fold{j}", folds[j]) for j in range(len(folds))]
+    if on == "evaluation":
+        return [("evaluation", split["evaluation"])]
+    kind, k = on.split(":")
+    k = int(k)
+    if not 0 <= k < len(folds):
+        raise ValueError(f"fold {k} doesn't exist, the split has {len(folds)} folds")
+    if kind == "outer":
+        return [(f"fold{j}", folds[j]) for j in range(len(folds)) if j != k]
+    if kind == "fold":
+        return [(f"fold{k}", folds[k])]
+    raise ValueError(f"unknown scoring units {on}")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# scoring
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+class Scorer:
+    """
+    Builds the models of a trial (one per scoring unit) and scores them.
+
+    The networks are loaded once. Genes are mapped to int ids (in name order, so sorting ids sorts symbols) to save
+    memory, as in optv2. The GRN is stored once, with a mask per scoring unit that removes the direct links
+    (`direct_databases`) of the unit's own ligands; a filtered copy exists only while its model is built.
+
+    Ligand prediction uses a fixed set of candidate ligands per dataset: the true ligand and a random sample of the
+    other ligands of the same scoring unit (n_candidates in total), drawn with a seed from the dataset's name, so the
+    set is the same in every trial and every search. The candidates come from the same unit, so all of them have
+    their direct links removed, as the true ligand has (candidates from other units would keep theirs and outrank
+    the true ligand for that reason alone).
+
+    The ligand importance measure is AUPR (corrected), fixed. Per dataset: the target score is the AUPR (corrected)
+    of the true ligand, the ligand score is the NDCG of the ranking of the candidates. Per ligand: the median over
+    its datasets. Objective: the mean over the ligands.
+    """
+
+    def __init__(self, config):
+        self.config = config
+        with open(config["data_file"], "rb") as file:
+            data = pickle.load(file)
+        lr_network = read_network_file(config["lr_network_file"])
+        sig_network = read_network_file(config["sig_network_file"])
+        gr_network = read_network_file(config["gr_network_file"])
+        # one weight per database: the database of every source
+        self.database_of = {}
+        for network in (lr_network, sig_network, gr_network):
+            pairs = network[["source", "database"]].drop_duplicates()
+            for source, database in zip(pairs["source"].tolist(), pairs["database"].tolist(), strict=True):
+                if self.database_of.setdefault(source, database) != database:
+                    raise ValueError(f"source {source} belongs to databases {self.database_of[source]} and {database}")
+        self.databases = sorted(set(self.database_of.values()))
+        self.lr_sig_sources = set(lr_network["source"].tolist()) | set(sig_network["source"].tolist())
+        # the gene vocabulary: the genes of the datasets and of the networks, in name order
+        units = config["units"]
+        needed = set(chain.from_iterable(names for _, names in units))
+        missing = needed.difference(data["datasets"])
+        if len(missing) > 0:
+            raise ValueError(f"{len(missing)} datasets of the split aren't in the data file, e.g. {sorted(missing)[:3]}")
+        ligand_genes = {m for n in needed for m in ligand_members(data["datasets"][n]["ligand"])}
+        network_genes = set()
+        for network in (lr_network, sig_network, gr_network):
+            network_genes.update(network["from"].unique().tolist())
+            network_genes.update(network["to"].unique().tolist())
+        self.genes = sorted(set(data["genes"]) | network_genes | ligand_genes)
+        gene_id = {g: i for i, g in enumerate(self.genes)}
+        data_to_id = np.array([gene_id[g] for g in data["genes"]], dtype=np.int64)
+        self.backgrounds = [data_to_id[bg] for bg in data["backgrounds"]]  # still sorted: both vocabularies sorted
+
+        def to_ids(network, keep_database=False):
+            columns = ["from", "to", "source"] + (["database"] if keep_database else [])
+            network = network[columns].copy()
+            for col in ("from", "to"):
+                network[col] = pd.Categorical(network[col], categories=self.genes).codes.astype(np.int64)
+            return network
+
+        self.lr_network = to_ids(lr_network)
+        self.sig_network = to_ids(sig_network)
+        del lr_network, sig_network
+        gr_network = to_ids(gr_network, keep_database=True)
+        is_direct = gr_network["database"].isin(config["direct_databases"]).to_numpy()
+        self.gr_network = gr_network[["from", "to", "source"]]
+        gr_from = self.gr_network["from"].to_numpy()
+        del gr_network
+
+        def ligand_key(ligand):
+            # the ligand as the predictor names it: an id, or the tuple of ids of a combination
+            members = tuple(gene_id[m] for m in ligand_members(ligand))
+            return members[0] if isinstance(ligand, str) else members
+
+        self.units = []
+        for label, names in units:
+            ds = [(n, data["datasets"][n]) for n in names]
+            single = sorted({gene_id[m] for _, d in ds for m in ligand_members(d["ligand"])})
+            mask = ~(is_direct & np.isin(gr_from, single))
+            model_ligands = sorted({ligand_key(d["ligand"]) for _, d in ds} | set(single), key=_ligand_sort_key)
+            entries = []
+            for name, d in ds:
+                true_key = ligand_key(d["ligand"])
+                members = set(ligand_members(true_key))
+                pool = [lig for lig in single if lig not in members]
+                rng = np.random.default_rng([config["candidate_seed"], zlib.crc32(name.encode())])
+                k = min(config["n_candidates"] - 1, len(pool))
+                decoys = [pool[i] for i in sorted(rng.choice(len(pool), size=k, replace=False).tolist())]
+                entries.append(
+                    {
+                        "name": name,
+                        "ligand": "-".join(ligand_members(d["ligand"])),
+                        "origin": d["origin"],
+                        "true": true_key,
+                        "candidates": [true_key, *decoys],
+                        "background": d["background"],
+                        "positives": data_to_id[d["positives"]],
+                    }
+                )
+            self.units.append({"label": label, "mask": mask, "ligands": model_ligands, "datasets": entries})
+        del data
+
+    def source_weights(self, params):
+        """The source weights of a trial's parameters (one weight per database)."""
+        return {source: float(params[database]) for source, database in self.database_of.items()}
+
+    def score(self, source_weights, hyperparameters):
+        """Score a model given by its source weights and hyperparameters on all scoring units."""
+        start = time.time()
+        records = []
+        for unit in self.units:
+            unit_records = self._score_unit(unit, source_weights, hyperparameters)
+            if unit_records is None:
+                # an empty model (e.g. no ligand-signaling links): all scores 0, as in construct_and_evaluate
+                return {
+                    "values": [0.0, 0.0],
+                    "ligand_scores": {},
+                    "origin_values": {},
+                    "n_datasets": 0,
+                    "seconds": time.time() - start,
+                }
+            records.extend(unit_records)
+        res = summarize(records)
+        res["seconds"] = time.time() - start
+        return res
+
+    def _score_unit(self, unit, source_weights, hp):
+        if sum(source_weights.values()) == 0 or all(source_weights.get(s, 0) == 0 for s in self.lr_sig_sources):
+            return None
+        model = construct_model_from_source_weights(
+            source_weights,
+            hp["lr_sig_hub"],
+            hp["gr_hub"],
+            hp["ltf_cutoff"],
+            hp["damping_factor"],
+            self.lr_network,
+            self.gr_network[unit["mask"]],
+            self.sig_network,
+            ligands=unit["ligands"],
+            return_all_matrices=False,
+            return_weighted_networks=False,
+        )
+        matrix, row_names, col_names = model["ligand-target matrix"]
+        if matrix.flags.c_contiguous:
+            matrix = np.array(matrix, order="F")  # column-major: the scoring takes columns
+        if np.sum(matrix) == 0:
+            return None
+        predictor = LigandActivityPredictor(matrix, row_names, col_names)
+        predictor.replace_zero_col_by_noisy_scores(random_state=self.config["random_state"])
+        # the row of every gene id in the matrix (-1: not in the model), and per background the rows of its genes
+        gene_rows = np.full(len(self.genes), -1, dtype=np.int64)
+        for gene in predictor.get_genes():
+            gene_rows[gene] = predictor.gene2index(gene)
+        model_ligands = predictor.get_ligands()
+        background_rows = {}
+        records = []
+        for d in unit["datasets"]:
+            if d["true"] not in model_ligands:
+                continue  # as get_applicable_evaluation_datasets: the ligand isn't in the model
+            b = d["background"]
+            if b not in background_rows:
+                rows = gene_rows[self.backgrounds[b]]
+                keep = rows >= 0
+                background_rows[b] = (self.backgrounds[b][keep], rows[keep])
+            genes, rows = background_rows[b]
+            response = np.isin(genes, d["positives"]).astype(np.float64)
+            if response.sum() == 0:
+                continue  # no regulated gene in the model
+            candidates = [c for c in d["candidates"] if c in model_ligands]
+            scores = np.array(
+                [
+                    calculate_evaluation_metrics(
+                        predictor.get_col(c, is_index=False)[rows], response, ("aupr_corrected",), allow_nan=True
+                    )["aupr_corrected"]
+                    for c in candidates
+                ]
+            )
+            active = np.zeros(len(candidates))
+            active[0] = 1  # the true ligand is the first candidate
+            ndcg = ndcg_at_k(active, np.nan_to_num(scores, nan=-np.inf))
+            records.append((d["ligand"], d["origin"], float(scores[0]), float(ndcg)))
+        return records
+
+
+def summarize(records):
+    """The objectives from the per-dataset scores: the median per ligand, then the mean over the ligands (NaN left
+    out); also per origin (data source), and the per-ligand medians (for the bootstrap)."""
+    if len(records) == 0:
+        return {"values": [0.0, 0.0], "ligand_scores": {}, "origin_values": {}, "n_datasets": 0}
+    df = pd.DataFrame(records, columns=["ligand", "origin", "target", "ligand_score"])
+
+    def objectives(frame):
+        medians = frame.groupby("ligand")[["target", "ligand_score"]].median()
+        return [float(np.nan_to_num(medians[c].mean(), nan=0.0)) for c in ("target", "ligand_score")], medians
+
+    values, medians = objectives(df)
+    origin_values = {}
+    for origin in sorted(set(df["origin"].tolist())):
+        origin_values[origin] = objectives(df[df["origin"] == origin])[0]
+    ligand_scores = {
+        lig: [t, n]
+        for lig, t, n in zip(
+            medians.index.tolist(), medians["target"].tolist(), medians["ligand_score"].tolist(), strict=True
+        )
+    }
+    return {"values": values, "ligand_scores": ligand_scores, "origin_values": origin_values, "n_datasets": len(df)}
+
+
+def bootstrap(ligand_scores, n_bootstrap, seed):
+    """Bootstrap over the ligands (whole ligands are resampled): the standard error and the 95% interval of both
+    objectives."""
+    arr = np.array(list(ligand_scores.values()), dtype=np.float64)
+    if len(arr) == 0:
+        return {"se": [np.nan, np.nan], "ci95": [[np.nan, np.nan], [np.nan, np.nan]]}
+    rng = np.random.default_rng(seed)
+    means = np.array([np.nanmean(arr[rng.integers(0, len(arr), len(arr))], axis=0) for _ in range(n_bootstrap)])
+    return {
+        "se": np.std(means, axis=0, ddof=1).tolist(),
+        "ci95": np.percentile(means, [2.5, 97.5], axis=0).T.tolist(),
+    }
+
+
+# the scorer of a worker process, built once per process
+_SCORER = None
+
+
+def _init_worker(config):
+    global _SCORER
+    _SCORER = Scorer(config)
+
+
+def _worker_databases():
+    return _SCORER.databases
+
+
+def _score_params(params):
+    hp = {k: params[k] for k in HYPERPARAMETER_RANGES}
+    return _SCORER.score(_SCORER.source_weights(params), hp)
+
+
+def scorer_config(args, units):
+    return {
+        "gr_network_file": os.path.abspath(args.gr_network_file),
+        "lr_network_file": os.path.abspath(args.lr_network_file),
+        "sig_network_file": os.path.abspath(args.sig_network_file),
+        "data_file": os.path.abspath(args.data_file),
+        "units": units,
+        "direct_databases": list(args.direct_database) if len(args.direct_database) > 0 else list(DIRECT_DATABASES),
+        "n_candidates": args.n_candidates,
+        "candidate_seed": args.candidate_seed,
+        "random_state": args.random_state,
+    }
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# search
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+def pareto_front(values):
+    """The indices of the non-dominated rows of values (all objectives maximized)."""
+    values = np.asarray(values, dtype=np.float64)
+    return [
+        i
+        for i in range(len(values))
+        if not np.any(np.all(values >= values[i], axis=1) & np.any(values > values[i], axis=1))
+    ]
+
+
+def hypervolume_2d(values, reference):
+    """The area dominated by the points (both objectives maximized) and bounded by the reference point."""
+    points = sorted((p for p in values if p[0] > reference[0] and p[1] > reference[1]), key=lambda p: -p[0])
+    hv, best_y = 0.0, reference[1]
+    for x, y in points:
+        if y > best_y:
+            hv += (x - reference[0]) * (y - best_y)
+            best_y = y
+    return hv
+
+
+def completed_trials(study):
+    trials = study.get_trials(deepcopy=False, states=(TrialState.COMPLETE,))
+    return sorted(trials, key=lambda t: (t.datetime_complete, t.number))
+
+
+def reference_trial(trials):
+    for t in trials:
+        if t.user_attrs.get("reference", False):
+            return t
+    return None
+
+
+def convergence(study, args):
+    """None while the search goes on; otherwise the reason to stop: the hypervolume (from the reference model's
+    scores) grew less than min_growth over the last `window` trials, after at least min_trials trials."""
+    trials = completed_trials(study)
+    ref = reference_trial(trials)
+    n = len(trials)
+    if ref is None or n < args.min_trials or n <= args.window:
+        return None
+    hv_now = hypervolume_2d([t.values for t in trials], ref.values)
+    hv_before = hypervolume_2d([t.values for t in trials[: n - args.window]], ref.values)
+    print(f"hypervolume {hv_now:.6g} ({n} trials), {hv_before:.6g} {args.window} trials ago", flush=True)
+    if hv_before > 0 and hv_now < hv_before * (1 + args.min_growth):
+        return f"converged: the hypervolume grew {hv_now / hv_before - 1:.2%} over the last {args.window} trials"
+    return None
+
+
+def run_search(args):
+    split = load_split(args.split)
+    if args.data_file is None:
+        args.data_file = split["data_file"]
+    outer = "final" if args.outer == "final" else f"outer:{int(args.outer)}"
+    units = units_of(split, outer)
+    config = scorer_config(args, units)
+    os.makedirs(args.log_dir, exist_ok=True)
+    label = "final" if args.outer == "final" else f"outer{int(args.outer)}"
+    log_file = os.path.join(args.log_dir, f"{args.id}_{args.name}_{label}_seed{args.seed}.log")
+    with open(log_file, "a" if args.c else "w"):
+        pass  # the file is created, if not args.c the file is emptied if it already existed
+    storage = JournalStorage(JournalFileBackend(log_file, JournalFileOpenLock(log_file, grace_period=120)))
+    # a continued search gets another seed (the seed plus the number of trials so far), otherwise its first random
+    # trials would repeat those of the earlier run
+    n_existing = 0
+    if args.c and any(s.study_name == args.name for s in storage.get_all_studies()):
+        n_existing = len(load_study(study_name=args.name, storage=storage).trials)
+    sampler = GPSampler(
+        seed=args.seed + n_existing,
+        n_startup_trials=args.n_startup_trials,
+        deterministic_objective=args.deterministic_objective,
+    )
+    study = create_study(
+        sampler=sampler,
+        directions=["maximize"] * len(OBJECTIVES),
+        study_name=args.name,
+        storage=storage,
+        load_if_exists=args.c,
+    )
+    study.set_metric_names(list(OBJECTIVES))
+    n_workers = args.n_process if args.n_process > 0 else os.cpu_count()
+    # spawn: every worker loads the networks itself (the same on Linux and Windows)
+    with ProcessPoolExecutor(
+        max_workers=n_workers, mp_context=get_context("spawn"), initializer=_init_worker, initargs=(config,)
+    ) as executor:
+        databases = executor.submit(_worker_databases).result()
+        distributions = {db: FloatDistribution(0.0, 1.0) for db in databases}
+        for hp, (low, high) in HYPERPARAMETER_RANGES.items():
+            if hp in distributions:
+                raise ValueError(f"a database is called {hp}, like a hyperparameter")
+            distributions[hp] = FloatDistribution(low, high)
+        reference_params = {**dict.fromkeys(databases, 1.0), **NNV2_HYPERPARAMETERS}
+        if len(study.trials) == 0:
+            # the arguments of the run, so the log is enough to rebuild and score its models
+            study.set_user_attr("args", {k: v for k, v in vars(args).items() if k != "func"})
+            study.set_user_attr("scorer_config", {k: v for k, v in config.items() if k != "units"})
+            study.set_user_attr("units", [[lab, len(names)] for lab, names in units])
+            study.set_user_attr("scoring", outer)
+            study.set_user_attr("databases", databases)
+            study.set_user_attr("reference_params", reference_params)
+            # the reference model is the first trial
+            study.enqueue_trial(reference_params, user_attrs={"reference": True})
+        else:
+            # trials that were running when an earlier run stopped are lost
+            for t in study.get_trials(deepcopy=False, states=(TrialState.RUNNING,)):
+                study.tell(t.number, state=TrialState.FAIL)
+        print(f"{len(databases)} databases, {len(distributions)} parameters, {n_workers} workers, log {log_file}")
+        running = {}
+        stop = convergence(study, args)
+        while True:
+            n_complete = len(study.get_trials(deepcopy=False, states=(TrialState.COMPLETE,)))
+            while (
+                stop is None
+                and len(running) < n_workers
+                and (args.max_trials is None or n_complete + len(running) < args.max_trials)
+            ):
+                trial = study.ask(distributions)
+                running[executor.submit(_score_params, trial.params)] = trial
+            if len(running) == 0:
+                break
+            done, _ = wait(running, return_when=FIRST_COMPLETED)
+            for future in done:
+                trial = running.pop(future)
+                try:
+                    res = future.result()
+                except Exception as ex:  # a failed trial is logged as failed, the search goes on
+                    print(f"trial {trial.number} failed: {ex!r}", flush=True)
+                    study.tell(trial, state=TrialState.FAIL)
+                    continue
+                trial.set_user_attr("ligand_scores", res["ligand_scores"])
+                trial.set_user_attr("origin_values", res["origin_values"])
+                trial.set_user_attr("n_datasets", res["n_datasets"])
+                trial.set_user_attr("seconds", res["seconds"])
+                study.tell(trial, res["values"])
+                print(
+                    f"trial {trial.number}: {OBJECTIVES[0]} {res['values'][0]:.4f}, {OBJECTIVES[1]} "
+                    f"{res['values'][1]:.4f} ({res['seconds']:.0f} s)",
+                    flush=True,
+                )
+            if stop is None:
+                stop = convergence(study, args)
+                if stop is not None:
+                    print(f"{stop}; waiting for the {len(running)} running trials", flush=True)
+    print(stop or "stopped: --max_trials reached", flush=True)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# select
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+def load_log(path, name, max_trials):
+    """The study of a log and its completed trials (in order of completion, the first max_trials if given)."""
+    storage = JournalStorage(JournalFileBackend(path, JournalFileOpenLock(path, grace_period=120)))
+    names = [s.study_name for s in storage.get_all_studies()]
+    study = load_study(study_name=name or names[0], storage=storage)
+    trials = completed_trials(study)
+    if max_trials is not None:
+        trials = trials[:max_trials]  # truncated, to compare runs at a common number of trials
+    if reference_trial(trials) is None:
+        raise ValueError(f"{path} has no completed reference trial")
+    return study, trials
+
+
+def check_poolable(logs):
+    """
+    The logs of the seeds of one search can be pooled if a trial's score doesn't depend on the log: the same scoring
+    setup (split, networks, data, scoring settings, scoring units, databases), and the same scores for the reference
+    model, which every log scores as its first trial.
+    """
+    (path0, study0, trials0), *rest = logs
+    ref0 = reference_trial(trials0).values
+    for path, study, trials in rest:
+        for key in ("scorer_config", "scoring", "units", "databases"):
+            if study.user_attrs[key] != study0.user_attrs[key]:
+                raise ValueError(f"{path} and {path0} can't be pooled: their {key} differ")
+        if study.user_attrs["args"]["split"] != study0.user_attrs["args"]["split"]:
+            raise ValueError(f"{path} and {path0} can't be pooled: their splits differ")
+        if reference_trial(trials).values != ref0:
+            raise ValueError(
+                f"{path} and {path0} can't be pooled: the reference model scores differently "
+                f"({reference_trial(trials).values} and {ref0})"
+            )
+
+
+def choose(trials, labels, ref_values, databases, scorer, args):
+    """
+    The selection steps on a set of trials (one log, or the pooled trials of several logs); labels name the trials in
+    the output. Returns the output dict; its "final" is the chosen solution, if any solution beats the reference model.
+    """
+    values = np.array([t.values for t in trials], dtype=np.float64)
+    out = {"n_trials": len(trials)}
+    # step 1: the front solutions that beat the reference model on both objectives, normalized against it
+    front = pareto_front(values)
+    better = [i for i in front if np.all(values[i] > ref_values)]
+    out["front_size"] = len(front)
+    out["front_beating_reference"] = len(better)
+    if len(better) == 0:
+        out["result"] = "no solution beats the reference model on both objectives"
+        return out
+    best = values[better].max(axis=0)
+    normalized = (values[better] - ref_values) / (best - ref_values)
+    chosen = better[choose_pareto_optimal_solution(normalized.tolist(), args.wsf_weights)]
+    equal = better[choose_pareto_optimal_solution(normalized.tolist(), (1.0, 1.0))]
+    reference_solution = trials[chosen]
+    out["reference_solution"] = {"trial": labels[chosen], "values": values[chosen].tolist()}
+    out["equal_weights_solution"] = {"trial": labels[equal], "values": values[equal].tolist()}
+    # step 2: the near-optimal trials, within one bootstrap standard error of the reference solution on both
+    se = np.array(
+        bootstrap(reference_solution.user_attrs["ligand_scores"], args.n_bootstrap, args.bootstrap_seed)["se"]
+    )
+    out["standard_error"] = se.tolist()
+    near = [i for i in range(len(trials)) if np.all(values[i] >= values[chosen] - se)]
+    out["near_optimal_trials"] = [labels[i] for i in near]
+    params = list(reference_solution.params.keys())
+    average = {p: float(np.mean([trials[i].params[p] for i in near])) for p in params}
+    # the scored average, with the scoring units and settings of the search
+    hp = {k: average[k] for k in HYPERPARAMETER_RANGES}
+    average_score = scorer.score(scorer.source_weights(average), hp)
+    out["average"] = {"params": average, "values": average_score["values"]}
+    # step 3: the average if it isn't distinguishably worse, otherwise the near-optimal trial closest to all weights 1
+    if np.all(np.array(average_score["values"]) >= values[chosen] - se):
+        final = {"choice": "scored average", "params": average, **average_score}
+    else:
+        closest = min(near, key=lambda i: sum((trials[i].params[db] - 1) ** 2 for db in databases))
+        t = trials[closest]
+        final = {
+            "choice": f"near-optimal trial closest to all weights 1 ({labels[closest]})",
+            "params": dict(t.params),
+            "values": list(t.values),
+            "ligand_scores": t.user_attrs["ligand_scores"],
+            "origin_values": t.user_attrs["origin_values"],
+        }
+    # step 4: the check against the reference model
+    final["beats_reference_model"] = bool(np.all(np.array(final["values"]) > ref_values))
+    out["final"] = final
+    return out
+
+
+def run_select(args):
+    # the seeds of one search (one outer fold, or the final run) are pooled: the solution is chosen once from all their
+    # trials (a trial's score doesn't depend on the seed); each seed's own choice is reported as well
+    logs = [(path, *load_log(path, args.name, args.max_trials)) for path in args.log]
+    check_poolable(logs)
+    study0, trials0 = logs[0][1], logs[0][2]
+    ref_values = np.array(reference_trial(trials0).values, dtype=np.float64)
+    databases = study0.user_attrs["databases"]
+    # one scorer for all scored averages, with the scoring units and settings of the searches
+    stored = study0.user_attrs["scorer_config"]
+    config = {
+        **stored,
+        **{k: os.path.abspath(v) for k, v in vars(args).items() if k in stored and k.endswith("_file") and v},
+    }
+    split = load_split(args.split or study0.user_attrs["args"]["split"])
+    config["units"] = units_of(split, study0.user_attrs["scoring"])
+    scorer = Scorer(config)
+    # the pooled trials, with the reference model once (it is the same trial in every log)
+    pooled, labels = [], []
+    for j, (path, _, trials) in enumerate(logs):
+        for t in trials:
+            if j > 0 and t.user_attrs.get("reference", False):
+                continue
+            pooled.append(t)
+            labels.append(f"log {j} trial {t.number}")
+    out = {
+        "logs": [os.path.abspath(path) for path, _, _ in logs],
+        "reference_model": ref_values.tolist(),
+        **choose(pooled, labels, ref_values, databases, scorer, args),
+    }
+    if len(logs) > 1:
+        out["per_seed"] = [
+            {"log": os.path.abspath(path), **choose(trials, [f"trial {t.number}" for t in trials], ref_values, databases, scorer, args)}
+            for path, _, trials in logs
+        ]
+    if "final" in out:
+        final = out["final"]
+        print(
+            f"{final['choice']}: {final['values']} (reference model {ref_values.tolist()}, "
+            f"beats it on both: {final['beats_reference_model']})",
+            flush=True,
+        )
+    else:
+        print(out["result"], flush=True)
+    for seed in out.get("per_seed", []):
+        print(f"  {seed['log']}: {seed['final']['choice'] + ' ' + str(seed['final']['values']) if 'final' in seed else seed['result']}")
+    write_json(out, args.out)
+
+
+def write_json(obj, path):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w") as file:
+        json.dump(obj, file, indent=1)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# score
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+def run_score(args):
+    split = load_split(args.split)
+    if args.data_file is None:
+        args.data_file = split["data_file"]
+    if args.on == "evaluation":
+        print("note: the evaluation data is used once, to evaluate the final model (and the baselines)", flush=True)
+    elif not args.on.startswith("fold:"):
+        raise ValueError("--on should be fold:k or evaluation")
+    scorer = Scorer(scorer_config(args, units_of(split, args.on)))
+    hp = dict(NNV2_HYPERPARAMETERS)
+    if args.params is not None:
+        with open(args.params) as file:
+            obj = json.load(file)
+        if "result" in obj and "final" not in obj:
+            raise ValueError(f"{args.params} has no final solution: {obj['result']}")
+        params = obj["final"]["params"] if "final" in obj else obj
+        source_weights = scorer.source_weights(params)
+        hp = {k: params[k] for k in HYPERPARAMETER_RANGES}
+        what = os.path.abspath(args.params)
+    elif args.source_weights is not None:
+        rows = read_csv_rows(args.source_weights)[1]
+        source_weights = {row[0]: float(row[1]) for row in rows}
+        unknown = sorted(set(scorer.database_of).difference(source_weights))
+        if len(unknown) > 0:
+            print(f"warning: {len(unknown)} sources of the networks have no weight (left out): {unknown}", flush=True)
+        what = os.path.abspath(args.source_weights)
+    else:
+        source_weights = scorer.source_weights(dict.fromkeys(scorer.databases, 1.0))
+        what = "all weights 1"
+    if args.hyperparameters is not None:
+        hp = dict(zip(HYPERPARAMETER_RANGES, args.hyperparameters, strict=True))
+    res = scorer.score(source_weights, hp)
+    res["bootstrap"] = bootstrap(res["ligand_scores"], args.n_bootstrap, args.bootstrap_seed)
+    res["model"] = what
+    res["hyperparameters"] = hp
+    res["on"] = args.on
+    print(
+        f"{what} on {args.on}: {OBJECTIVES[0]} {res['values'][0]:.4f}, {OBJECTIVES[1]} {res['values'][1]:.4f}; "
+        f"per origin {res['origin_values']}",
+        flush=True,
+    )
+    write_json(res, args.out)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# arguments
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+def add_scoring_arguments(parser):
+    parser.add_argument("--data_file", help="the compact datasets written by split (default: the one in the split)")
+    parser.add_argument(
+        "--direct_database",
+        help=f"databases of the GRN with direct ligand-target links, removed per scoring unit (default: {DIRECT_DATABASES})",
+        action="append",
+        default=[],
+    )
+    parser.add_argument(
+        "--n_candidates",
+        help="the number of candidate ligands per dataset for ligand prediction, the true ligand included (fixed "
+        "before the first run, after timing a trial)",
+        type=int,
+        default=30,
+    )
+    parser.add_argument("--candidate_seed", help="the seed of the candidate ligands", type=int, default=0)
+    parser.add_argument(
+        "--random_state", help="the seed of the noise in the all-zero columns (fixed)", type=int, default=0
+    )
+
+
+def add_network_arguments(parser):
+    parser.add_argument("gr_network_file", help="path to the gr_network file")
+    parser.add_argument("lr_network_file", help="path to the lr_network file")
+    parser.add_argument("sig_network_file", help="path to the sig_network file")
+    parser.add_argument("--split", help="the split (json) written by split", required=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="optv3: nested cross-validation of the source weight optimization")
+    sub = parser.add_subparsers(required=True)
+
+    p = sub.add_parser("split", help="set aside the evaluation data and split the rest into grouped folds")
+    p.add_argument("--pool", help="a settings file (json or pkl) of the pool", action="append", required=True)
+    p.add_argument("--origin", help="the data source of each --pool file (e.g. NicheNetV2, Lignature)", action="append", default=[])
+    p.add_argument(
+        "--group_by",
+        help="ligand_and_series: datasets that share a ligand or a series (--group_column) are kept together; "
+        "ligand: only datasets that share a ligand",
+        choices=("ligand_and_series", "ligand"),
+        default="ligand",
+    )
+    p.add_argument("--metadata", help="a csv, tsv or pandas pickle with metadata of the datasets (series, source)")
+    p.add_argument("--name_column", help="the column with the dataset names in --metadata", default="name")
+    p.add_argument("--group_column", help="the column with the series in --metadata", default="dataAcc")
+    p.add_argument(
+        "--origin_column",
+        help="the column with the data source in --metadata (overrides --origin), e.g. database",
+        default=None,
+    )
+    p.add_argument("--eval_fraction", help="the share of the ligands in the evaluation data", type=float, default=0.2)
+    p.add_argument("--n_folds", help="the number of (outer) folds", type=int, default=5)
+    p.add_argument("--seed", help="the seed of the split", type=int, default=0)
+    p.add_argument("--out", help="the output prefix: <out>.json and <out>_data.pkl", required=True)
+    p.set_defaults(func=run_split)
+
+    p = sub.add_parser("search", help="one search of the nested cross-validation, or the final run")
+    p.add_argument("name", help="name of the study (used by optuna and part of the log filename)")
+    add_network_arguments(p)
+    add_scoring_arguments(p)
+    p.add_argument("--outer", help="the held-out outer fold (0, 1, ...), or 'final' for the final run", required=True)
+    p.add_argument("--seed", help="the seed of the GPSampler", type=int, default=0)
+    p.add_argument("--n_process", help="the number of worker processes (-1: all cores)", type=int, default=-1)
+    p.add_argument("-c", help="continue from an existing log", action=argparse.BooleanOptionalAction)
+    p.add_argument("--log_dir", help="directory of the log", default="./log")
+    p.add_argument("--id", help="identifier of the log", default="")
+    p.add_argument("--n_startup_trials", help="random trials before the GP is used", type=int, default=10)
+    p.add_argument(
+        "--deterministic_objective",
+        help="tell the GP that the scores have no noise (they don't, with a fixed --random_state)",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+    )
+    p.add_argument("--min_trials", help="stopping: the minimum number of trials", type=int, default=100)
+    p.add_argument("--window", help="stopping: the number of trials over which the growth is measured", type=int, default=100)
+    p.add_argument("--min_growth", help="stopping: the minimum relative growth of the hypervolume", type=float, default=0.01)
+    p.add_argument(
+        "--max_trials", help="stop after this many completed trials (for tests; default: no maximum)", type=int, default=None
+    )
+    p.set_defaults(func=run_search)
+
+    p = sub.add_parser(
+        "select", help="choose the solution of a search from the pooled logs of its seeds (one outer fold or the final run)"
+    )
+    p.add_argument("log", help="the logs of the seeds of one search (pooled; each seed is also reported)", nargs="+")
+    p.add_argument("--name", help="the study name (default: the first study in the log)", default=None)
+    p.add_argument("--out", help="the output json", required=True)
+    p.add_argument("--wsf_weights", help="the weights (target, ligand) of the weighted stress function", type=float, nargs=2, default=(0.25, 0.75))
+    p.add_argument("--n_bootstrap", help="bootstrap samples for the standard error", type=int, default=1000)
+    p.add_argument("--bootstrap_seed", type=int, default=0)
+    p.add_argument(
+        "--max_trials", help="use only the first n completed trials of each log (to compare runs)", type=int, default=None
+    )
+    p.add_argument("--split", help="the split (default: the one of the search)", default=None)
+    for f in ("gr_network_file", "lr_network_file", "sig_network_file", "data_file"):
+        p.add_argument(f"--{f}", help=f"override the {f} of the search (e.g. another machine)", default=None)
+    p.set_defaults(func=run_select)
+
+    p = sub.add_parser("score", help="score a solution or a baseline on an outer fold or the evaluation data")
+    add_network_arguments(p)
+    add_scoring_arguments(p)
+    p.add_argument("--on", help="fold:k (the outer fold k) or evaluation", required=True)
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--params", help="the output of select (or a json of parameters)")
+    group.add_argument("--source_weights", help="a csv of source weights (e.g. nichenetr's optimized_source_weights.csv)")
+    p.add_argument("--hyperparameters", help="lr_sig_hub gr_hub ltf_cutoff damping_factor (default: NicheNet v2's)", type=float, nargs=4, default=None)
+    p.add_argument("--n_bootstrap", type=int, default=1000)
+    p.add_argument("--bootstrap_seed", type=int, default=0)
+    p.add_argument("--out", help="the output json", required=True)
+    p.set_defaults(func=run_score)
+
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

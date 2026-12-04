@@ -1,0 +1,47 @@
+#!/bin/bash -l
+#PBS -l nodes=1:ppn=16
+#PBS -l walltime=72:00:00
+#PBS -l mem=230gb
+
+# One search of optv3 (run_optimization_optv3.py) with the standard networks of NicheNet v2 (as in run_optv2.pbs), so
+# the result is comparable to nichenetr's model. Pass the cluster, the held-out outer fold (0-4, or final for the final
+# run on all training data) and the seed of the sampler using -v, for example:
+# qsub run_optv3.pbs -v cluster=doduo,outer=0,seed=0
+# The split (split/optv3.json and split/optv3_data.pkl) has to exist, see README.md.
+# Resubmitting the same job continues the search from its log (-c).
+
+module load Python/3.12.3-GCCcore-13.3.0
+
+# Navigate to source dir
+pushd $VSC_HOME/nichenetpy
+
+# Check the arguments
+if [ -z $cluster ] || [ -z $outer ] || [ -z $seed ]; then
+	echo "Provide a cluster, an outer fold and a seed using -v."
+	exit 1
+fi
+
+# Name of virtual environment directory
+VENV_NAME="venv_$cluster"
+
+# Activate virtual environment
+source $VSC_DATA/$VENV_NAME/bin/activate
+
+# One thread per worker process
+unset OMP_PROC_BIND
+export OMP_NUM_THREADS=1
+
+DATA=$VSC_SCRATCH_VO_USER/nichenetpy
+
+# Run the script (15 workers, and the coordinator with the GP on the 16th core)
+python run_optimization_optv3.py search -c \
+    "standard" \
+    $DATA/model_construction/gr_human_optimization.csv \
+    $DATA/model_construction/lr_network_human.csv \
+    $DATA/model_construction/lr_sig_human.csv \
+    --split $DATA/optv3/split/optv3.json \
+    --data_file $DATA/optv3/split/optv3_data.pkl \
+    --outer $outer \
+    --seed $seed \
+    --n_process 15 \
+    --log_dir $VSC_SCRATCH_VO_USER/log/optv3

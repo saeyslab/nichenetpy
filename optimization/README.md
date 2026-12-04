@@ -11,6 +11,74 @@ qsub nichenetpy/install_venv.pbs -v cluster=doduo
 qsub nichenetpy/run_optimization.pbs -v cluster=doduo
 ```
 
+# optv3: nested cross-validation
+
+`run_optimization_optv3.py` implements the optv3 plan (version 3.1, §9.1 of the optv2 document in the handover
+documentation of NicheNetPy-notebooks): NicheNet v2 and Lignature pooled, a grouped part set aside as evaluation data,
+nested cross-validation on the rest, one weight per database, two objectives (target AUPR (corrected) and ligand
+NDCG), the GP sampler with one coordinator, and a stopping rule on the hypervolume. `run_optv3.pbs` runs one search
+with the standard networks of NicheNet v2, so the result is comparable to nichenetr's model.
+
+Before the first run: the faster scoring in the package (optv2 document, §9.1 point 9) is still to be done, time one
+trial and fix `--n_candidates` (the number of candidate ligands per dataset, default 30), and the folds are to be
+checked with la Dani.
+
+1. Split the data, once. The metadata csv holds the columns `name`, `dataAcc` (GEO series) and `database` of
+   `GS_metadata_lignature_added.pkl` (that pickle needs pyarrow). Grouping by ligand and series puts 166 of the 389
+   ligands in one group (series with many ligands join them), so the folds are grouped by ligand only:
+
+   ```
+   python run_optimization_optv3.py split \
+       --pool D:/Data/nichenetpy/v3/golden_standard/evaluation/datasets/all_evaluation_data.pkl \
+       --metadata D:/Data/nichenetpy/v3/golden_standard/GS_metadata_lignature_added.csv \
+       --origin_column database --group_by ligand --out split/optv3
+   ```
+
+   Copy `split/optv3.json` and `split/optv3_data.pkl` to `$VSC_SCRATCH_VO_USER/nichenetpy/optv3/split/` and the
+   script to `$VSC_HOME/nichenetpy`.
+2. Run the searches: 5 outer folds × 3 seeds, and the final run on all training data with 3 seeds. Every search
+   stops when it has converged; a search that hits the walltime continues from its log when the same job is submitted
+   again.
+
+   ```
+   for outer in 0 1 2 3 4 final; do
+       for seed in 0 1 2; do
+           qsub run_optv3.pbs -v cluster=doduo,outer=$outer,seed=$seed
+       done
+   done
+   ```
+
+3. Choose one solution per outer fold (and one for the final run) from the pooled trials of its 3 seeds. `select`
+   checks that the logs can be pooled (the same setup and the same scores for the reference model) and also reports
+   each seed's own choice. Add `--max_trials n` to use the first n trials of each log, to compare runs at a common
+   number of trials:
+
+   ```
+   LOG=$VSC_SCRATCH_VO_USER/log/optv3
+   python run_optimization_optv3.py select $LOG/_standard_outer0_seed0.log $LOG/_standard_outer0_seed1.log \
+       $LOG/_standard_outer0_seed2.log --out results/outer0.json
+   ```
+
+4. Score the solution of every outer search on its held-out fold, and the baselines (all weights 1, nichenetr's
+   weights) on the same fold; these scores are validation data and decide between variants of the procedure:
+
+   ```
+   NETWORKS="gr_human_optimization.csv lr_network_human.csv lr_sig_human.csv"
+   python run_optimization_optv3.py score $NETWORKS --split split/optv3.json --on fold:0 \
+       --params results/outer0.json --out results/outer0_fold0.json
+   python run_optimization_optv3.py score $NETWORKS --split split/optv3.json --on fold:0 \
+       --out results/all_ones_fold0.json
+   python run_optimization_optv3.py score $NETWORKS --split split/optv3.json --on fold:0 \
+       --source_weights optimized_source_weights.csv --out results/nichenetr_fold0.json
+   ```
+
+5. Evaluate the final model (the solution of the final run) and the baselines once on the evaluation data
+   (`--on evaluation`), at the very end.
+
+The scores are reported in total and per data source (`database` of the metadata: NicheNet, CytoSig, Lignature),
+with a bootstrap over the ligands. With the networks of NicheNet v2, about 86% of the ligands are in the
+ligand-receptor network; datasets of the other ligands are not scored.
+
 # Construct model after optimization
 
 The optimization will have one log per fold as a result. `construct_final_model_from_logs.py` processes these log files into a nichenet model. A shell script is provided as an example of how to use this script, see `construct_model_from_logs/construct_v2.sh`. You can build a mouse model using the same source weights if you convert the networks using `../scripts/networks_human2mouse.py`. Note that the substring "human" will be replaced by "mouse" in the filename.

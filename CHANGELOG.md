@@ -343,6 +343,13 @@ and this project adheres to [Semantic Versioning][].
 
 - Fixed `visualization.get_ligand_signaling_path` choosing the path with a link that occurs more than once in `lr_sig` by the sum of the costs (1 / weight) of its copies, so a duplicated link was less likely to be on the path; the weights of a duplicated link are now summed before the path search, as in the returned signaling network. Networks made by `model_construction.construct_weighted_networks` have no duplicated links.
 
+## [Unreleased]
+
+### Changed
+
+- Faster evaluation of ligand-target matrices, with the same results: `parameter_optimization.evaluate_model` (and so `parameter_optimization.construct_and_evaluate`) is about 12 times faster, `evaluation.get_single_ligand_importances` about 13 times (measured on a NicheNet v2 training file). The genes of a dataset's response are matched to the ligand-target matrix once for all ligands instead of once per ligand, and `metrics.calculate_aupr`, `metrics.calculate_auroc` and `metrics.calculate_evaluation_metrics` compute the precision-recall and ROC curves themselves, once for AUPR, corrected AUPR and AUROC together, instead of with scikit-learn's `precision_recall_curve` and `roc_curve`. The values, the inputs that raise a `ValueError` and the NaN for an undefined AUROC are the same as with scikit-learn.
+
+[Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.0.0...HEAD
 [2.0.0]: https://github.com/saeyslab/nichenetpy/compare/v1.0.4...v2.0.0
 [1.0.4]: https://github.com/saeyslab/nichenetpy/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/saeyslab/nichenetpy/compare/v1.0.2...v1.0.3

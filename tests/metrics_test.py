@@ -11,8 +11,15 @@ import pandas as pd
 import pytest
 from anndata import AnnData
 from common import equals
+from sklearn.metrics import precision_recall_curve, roc_curve
 
-from nichenetpy.metrics import calculate_aupr, group_metrics
+from nichenetpy.metrics import (
+    _auc_reverse,
+    calculate_aupr,
+    calculate_auroc,
+    calculate_evaluation_metrics,
+    group_metrics,
+)
 
 
 def test_calculate_aupr_0():
@@ -55,6 +62,65 @@ def test_calculate_aupr_invalid_0():
 def test_calculate_aupr_invalid_1():
     with pytest.raises(ValueError):
         calculate_aupr((1.0, 0.0, 1.0, 0.0, 0.0), (0.5, 0.12, 0.47, 0.36, 0.0, 1.0, 0.78, 0.66))
+
+
+def _sklearn_aupr(response, prediction):
+    # the earlier implementation of calculate_aupr: scikit-learn's curve and the trapezoid rule
+    precision, recall, _ = precision_recall_curve(response, prediction)
+    return _auc_reverse(recall, precision)
+
+
+def _sklearn_auroc(response, prediction):
+    # the earlier implementation of calculate_auroc
+    fp, tp, _ = roc_curve(response, prediction)
+    fp, tp = zip(*sorted(zip(fp, tp, strict=True), key=lambda x: x[0]), strict=True)
+    return -_auc_reverse(fp, tp)
+
+
+@pytest.mark.parametrize("n", [2, 3, 10, 100, 5000])
+@pytest.mark.parametrize("ties", [False, True])
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_aupr_auroc_equal_sklearn(n, ties, seed):
+    # AUPR and AUROC are computed without scikit-learn, from one curve for both; the results are exactly those of
+    # scikit-learn's precision_recall_curve and roc_curve (also with tied predictions, and in calculate_evaluation_metrics)
+    rng = np.random.default_rng(seed)
+    prediction = rng.integers(0, 4, n).astype(float) if ties else rng.random(n)
+    response = (rng.random(n) < 0.2).astype(float)
+    response[0], response[-1] = 1.0, 0.0
+    assert calculate_aupr(response, prediction) == _sklearn_aupr(response, prediction)
+    assert calculate_auroc(response, prediction) == _sklearn_auroc(response, prediction)
+    metrics = calculate_evaluation_metrics(prediction, response, ("aupr", "aupr_corrected", "auroc"))
+    assert metrics["aupr"] == _sklearn_aupr(response, prediction)
+    assert metrics["aupr_corrected"] == _sklearn_aupr(response, prediction) - sum(response) / len(response)
+    assert metrics["auroc"] == _sklearn_auroc(response, prediction)
+
+
+@pytest.mark.parametrize(
+    "response, prediction",
+    [
+        ([1, 0, 2], [0.1, 0.2, 0.3]),  # not binary
+        ([1, 0, 0.5], [0.1, 0.2, 0.3]),  # not binary
+        ([1, 0, 1], [0.1, np.nan, 0.3]),  # NaN prediction
+        ([1, 0, 1], [0.1, np.inf, 0.3]),  # infinite prediction
+        ([1, 0, 1], [0.1, 0.2]),  # different lengths
+    ],
+)
+def test_aupr_auroc_invalid_as_sklearn(response, prediction):
+    # the inputs that scikit-learn rejects with a ValueError are rejected in the same way
+    for f in (_sklearn_aupr, _sklearn_auroc, calculate_aupr, calculate_auroc):
+        with pytest.raises(ValueError):
+            f(response, prediction)
+    # with allow_nan, such a metric is NaN
+    metrics = calculate_evaluation_metrics(prediction, response, ("aupr", "auroc"), allow_nan=True)
+    assert np.isnan(metrics["aupr"]) and np.isnan(metrics["auroc"])
+
+
+def test_auroc_without_negatives_nan():
+    # without negatives the AUROC is undefined (NaN), as with scikit-learn
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert np.isnan(calculate_auroc([1, 1, 1], [0.1, 0.2, 0.3]))
+        assert np.isnan(_sklearn_auroc([1, 1, 1], [0.1, 0.2, 0.3]))
 
 
 def _group_metrics(mat, groups, **kwargs):

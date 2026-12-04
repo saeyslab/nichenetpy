@@ -407,8 +407,12 @@ def get_single_ligand_importances(
     # one row per (setting, test ligand): the metrics, the setting, the test ligand and the true ligand
     rows = []
     for setting in evaluation_data:
-        for ligand in all_ligands:
-            metrics = predictor.evaluate_target_prediction(ligand, setting[de_genes_name], target_evaluation_metrics)
+        # the genes of the setting's response are matched to the model once for all ligands
+        for ligand, metrics in zip(
+            all_ligands,
+            predictor._evaluate_target_predictions(all_ligands, setting[de_genes_name], target_evaluation_metrics),
+            strict=True,
+        ):
             rows.append(
                 [metrics[m] for m in target_evaluation_metrics] + [setting[key_name], ligand, setting[ligand_name]]
             )
