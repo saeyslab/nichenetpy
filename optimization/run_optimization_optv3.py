@@ -1,15 +1,18 @@
 """
-optv3: the source weight optimization with nested cross-validation, as planned in version 3.1 of the optv3 proposal
+optv3: the source weight optimization with nested cross-validation, as planned in version 3.2 of the optv3 proposal
 (§9.1 of nichenetpy_optimization_optv2.md in NicheNetPy-notebooks/maintainer_handover_documentation).
 
 The script has four subcommands, run in this order:
 
 split
-    Pool the ligand treatment datasets (NicheNet v2 and Lignature), set aside a grouped part as evaluation data and
-    split the rest (the training data) into grouped folds. Datasets are grouped by ligand: all datasets of a ligand
-    end up in the same part (`--group_by ligand_and_series` also keeps the datasets of a GEO series together, which
-    on the pooled data chains most ligands into one group). Writes the split (json) and a compact copy of the
-    datasets (pkl) that the other subcommands read.
+    Pool the ligand treatment datasets (NicheNet v2 and Lignature) and split them into evaluation data and folds. The
+    split is designed, not random: `--assignment` reads a file that assigns every dataset to the evaluation data, a
+    fold or "excluded" (designed and checked by la Dani), and checks it (every dataset once, all datasets of a ligand
+    in the same part, a summary per part). `--draft` draws a random split grouped by ligand as a first draft for the
+    review and writes it as an assignment file (`--group_by ligand_and_series` also keeps the datasets of a GEO
+    series together, which on the pooled data chains most ligands into one group). Writes the split (json) and a
+    compact copy of the datasets (pkl) that the other subcommands read; the final split is frozen and used unchanged
+    by every run.
 search
     One search: the outer fold k is held out and the other folds are the scoring units (nested cross-validation), or
     all folds are scoring units (`--outer final`, the final run). Scoring unit j is scored with only the direct
@@ -21,18 +24,25 @@ search
 select
     Choose the solution of a search from the pooled logs of its seeds (a trial's score doesn't depend on the seed;
     the logs are checked to have the same setup and the same reference model scores): the front solutions that beat
-    the reference model on both objectives, normalized against the reference model, the weighted stress function
-    (0.25 / 0.75) for the reference solution, the near-optimal trials within one bootstrap standard error, their
-    scored average, otherwise the near-optimal trial closest to all weights 1. Each seed's own choice is reported too.
+    the reference model on both objectives (if none does, the reference model is the solution), normalized against
+    the reference model, the weighted stress function (0.25 / 0.75) for the reference solution, the near-optimal
+    trials within one bootstrap standard error that also beat the reference model, their scored average, otherwise
+    the near-optimal trial closest to all weights 1. The solution is always one of these three models. Database
+    weights are averaged and compared to 1 after normalizing them by their maximum (the model doesn't change when
+    all weights are multiplied by the same factor; the ligand-signaling and the GRN weights are normalized separately
+    if no database has sources in both networks). Each seed's own choice is reported too.
 score
-    Score a solution (from select) or a baseline (all weights 1, or a file of source weights such as nichenetr's) on
-    one outer fold (validation data) or on the evaluation data. The evaluation data is evaluated once, at the end,
-    with the final model.
+    Score a solution (from select) or the reference model (all weights 1) on one outer fold (validation data) or on
+    the evaluation data. The evaluation data is evaluated once, at the end, with the final model. A file of source
+    weights (`--source_weights`, e.g. nichenetr's) can be scored afterwards with the same setup, as a report only.
 
 Example (one outer fold; every seed of every outer fold is a separate search job):
 
-    python run_optimization_optv3.py split --pool all_evaluation_data.pkl --metadata GS_metadata.csv \
-        --origin_column database --out split/optv3
+    python run_optimization_optv3.py split --draft --pool all_evaluation_data.pkl --metadata GS_metadata.csv \
+        --origin_column database --out split/draft
+    (review and edit split/draft_assignment.csv, e.g. with la Dani, save it as parts.csv)
+    python run_optimization_optv3.py split --assignment parts.csv --pool all_evaluation_data.pkl \
+        --metadata GS_metadata.csv --origin_column database --out split/optv3
     python run_optimization_optv3.py search optv3 gr.pkl lr.pkl sig.pkl --split split/optv3.json --outer 0 --seed 0
     (and --seed 1, --seed 2)
     python run_optimization_optv3.py select log/_optv3_outer0_seed0.log log/_optv3_outer0_seed1.log \
@@ -47,7 +57,7 @@ import os
 import pickle
 import time
 import zlib
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from itertools import chain
 from multiprocessing import get_context
@@ -231,6 +241,89 @@ def run_split(args):
         for name, d in datasets.items():
             d["origin"] = origin_of[name]
         origins = sorted(set(origin_of[name] for name in datasets))
+    if args.assignment is not None:
+        evaluation, folds, excluded = read_assignment(args.assignment, args.name_column, args.part_column, datasets)
+        largest = None
+    else:
+        evaluation, folds, largest = draft_split(args, datasets, metadata)
+        excluded = []
+    check_split(datasets, evaluation, folds)
+
+    def describe(names):
+        ligs = {m for n in names for m in ligand_members(datasets[n]["ligand"])}
+        per_origin = defaultdict(set)
+        for n in names:
+            per_origin[datasets[n]["origin"]].update(ligand_members(datasets[n]["ligand"]))
+        return {
+            "datasets": len(names),
+            "ligands": len(ligs),
+            "ligands_per_origin": {o: len(s) for o, s in sorted(per_origin.items())},
+        }
+
+    split = {
+        "pool": [os.path.abspath(p) for p in args.pool],
+        "origins": origins,
+        "metadata": None if args.metadata is None else os.path.abspath(args.metadata),
+        "origin_column": args.origin_column,
+        "n_folds": len(folds),
+        "data_file": os.path.abspath(args.out + "_data.pkl"),
+        "evaluation": evaluation,
+        "folds": folds,
+        "excluded": excluded,
+    }
+    if args.assignment is not None:
+        split["assignment"] = os.path.abspath(args.assignment)
+    else:
+        # a random draft, to be reviewed (by la Dani) and fed back with --assignment
+        split["draft"] = {
+            "group_by": args.group_by,
+            "group_column": args.group_column,
+            "seed": args.seed,
+            "eval_fraction": args.eval_fraction,
+        }
+    split["summary"] = {
+        "evaluation": describe(evaluation),
+        "folds": [describe(f) for f in folds],
+        "excluded": len(excluded),
+    }
+    if largest is not None:
+        split["summary"]["largest_group_ligands"] = largest
+    for origin in sorted(set(origins)):
+        if split["summary"]["evaluation"]["ligands_per_origin"].get(origin, 0) == 0:
+            print(f"warning: the evaluation data has no ligands from {origin}", flush=True)
+    fold_ligands = [s["ligands"] for s in split["summary"]["folds"]]
+    if max(fold_ligands) > 1.5 * min(fold_ligands):
+        print(f"warning: the folds are unbalanced, ligands per fold: {fold_ligands}", flush=True)
+    out_dir = os.path.dirname(os.path.abspath(args.out))
+    os.makedirs(out_dir, exist_ok=True)
+    with open(args.out + "_data.pkl", "wb") as file:
+        pickle.dump(data, file, protocol=pickle.HIGHEST_PROTOCOL)
+    with open(args.out + ".json", "w") as file:
+        json.dump(split, file, indent=1)
+    if args.assignment is None:
+        # the draft as an assignment file, for the review: one row per dataset, edit the part and pass it to
+        # --assignment
+        parts = [(n, "evaluation") for n in evaluation] + [(n, str(k)) for k, f in enumerate(folds) for n in f]
+        rows = [
+            {
+                args.name_column: n,
+                args.part_column: part,
+                "ligand": "-".join(ligand_members(datasets[n]["ligand"])),
+                "origin": datasets[n]["origin"],
+            }
+            for n, part in sorted(parts)
+        ]
+        pd.DataFrame(rows).to_csv(args.out + "_assignment.csv", index=False)
+        print(f"draft written; review {args.out}_assignment.csv and pass it to split --assignment", flush=True)
+    print(json.dumps(split["summary"], indent=1), flush=True)
+
+
+def draft_split(args, datasets, metadata):
+    """
+    A random split, grouped (by ligand, or by ligand and series), as a first draft for the review: the evaluation data
+    first (groups in random order until about eval_fraction of the ligands), then the folds balanced by number of
+    ligands. Returns (evaluation names, fold names per fold, ligands of the largest group).
+    """
     if args.group_by == "ligand_and_series":
         if metadata is None:
             raise ValueError("--group_by ligand_and_series needs --metadata")
@@ -277,46 +370,71 @@ def run_split(args):
     def names_of(idxs):
         return sorted(chain.from_iterable(components[i][0] for i in idxs))
 
-    def describe(names):
-        ligs = {m for n in names for m in ligand_members(datasets[n]["ligand"])}
-        per_origin = defaultdict(set)
-        for n in names:
-            per_origin[datasets[n]["origin"]].update(ligand_members(datasets[n]["ligand"]))
-        return {
-            "datasets": len(names),
-            "ligands": len(ligs),
-            "ligands_per_origin": {o: len(s) for o, s in sorted(per_origin.items())},
-        }
+    return names_of(evaluation), [names_of(f) for f in folds], largest
 
-    split = {
-        "pool": [os.path.abspath(p) for p in args.pool],
-        "origins": origins,
-        "group_by": args.group_by,
-        "metadata": None if args.metadata is None else os.path.abspath(args.metadata),
-        "origin_column": args.origin_column,
-        "group_column": args.group_column,
-        "seed": args.seed,
-        "eval_fraction": args.eval_fraction,
-        "n_folds": args.n_folds,
-        "data_file": os.path.abspath(args.out + "_data.pkl"),
-        "evaluation": names_of(evaluation),
-        "folds": [names_of(f) for f in folds],
-    }
-    split["summary"] = {
-        "evaluation": describe(split["evaluation"]),
-        "folds": [describe(f) for f in split["folds"]],
-        "largest_group_ligands": largest,
-    }
-    for origin in sorted(set(origins)):
-        if split["summary"]["evaluation"]["ligands_per_origin"].get(origin, 0) == 0:
-            print(f"warning: the evaluation data has no ligands from {origin}; try another --seed", flush=True)
-    out_dir = os.path.dirname(os.path.abspath(args.out))
-    os.makedirs(out_dir, exist_ok=True)
-    with open(args.out + "_data.pkl", "wb") as file:
-        pickle.dump(data, file, protocol=pickle.HIGHEST_PROTOCOL)
-    with open(args.out + ".json", "w") as file:
-        json.dump(split, file, indent=1)
-    print(json.dumps(split["summary"], indent=1), flush=True)
+
+def read_assignment(path, name_column, part_column, datasets):
+    """
+    A designed split: a table (csv, tsv or pandas pickle) with a dataset name and a part per row; the part is
+    "evaluation", a fold number (0, 1, ..., K - 1) or "excluded" (left out of the optimization and the evaluation).
+    Every dataset of the pool must be assigned exactly once. Returns (evaluation names, fold names per fold, excluded
+    names).
+    """
+    df = read_metadata(path)
+    for col in (name_column, part_column):
+        if col not in df.columns:
+            raise ValueError(f"{path} has no column {col}")
+    names = df[name_column].astype(str).tolist()
+    parts = df[part_column].astype(str).str.strip().tolist()
+    duplicates = sorted(n for n, c in Counter(names).items() if c > 1)
+    if len(duplicates) > 0:
+        raise ValueError(f"{len(duplicates)} datasets are assigned more than once, e.g. {duplicates[:3]}")
+    unknown = sorted(set(names).difference(datasets))
+    if len(unknown) > 0:
+        raise ValueError(f"{len(unknown)} assigned datasets aren't in the pool, e.g. {unknown[:3]}")
+    unassigned = sorted(set(datasets).difference(names))
+    if len(unassigned) > 0:
+        raise ValueError(
+            f"{len(unassigned)} datasets of the pool aren't assigned, e.g. {unassigned[:3]} (part 'excluded' leaves a "
+            "dataset out on purpose)"
+        )
+    fold_parts = sorted({p for p in parts if p not in ("evaluation", "excluded")})
+    if not all(p.isdigit() for p in fold_parts):
+        bad = [p for p in fold_parts if not p.isdigit()]
+        raise ValueError(f"parts should be 'evaluation', 'excluded' or a fold number, found {bad[:3]}")
+    n_folds = len(fold_parts)
+    if sorted(int(p) for p in fold_parts) != list(range(n_folds)) or n_folds < 2:
+        raise ValueError(f"the folds should be numbered 0, 1, ..., K - 1 with K >= 2, found {fold_parts}")
+    by_part = defaultdict(list)
+    for name, part in zip(names, parts, strict=True):
+        by_part[part].append(name)
+    return (
+        sorted(by_part["evaluation"]),
+        [sorted(by_part[str(k)]) for k in range(n_folds)],
+        sorted(by_part["excluded"]),
+    )
+
+
+def check_split(datasets, evaluation, folds):
+    """Every ligand (also a member of a combination) is in one part only, and every part has datasets."""
+    if len(evaluation) == 0:
+        raise ValueError("the evaluation data is empty")
+    part_of = {}
+    conflicts = defaultdict(set)
+    for part, names in [("evaluation", evaluation)] + [(f"fold {k}", f) for k, f in enumerate(folds)]:
+        if len(names) == 0:
+            raise ValueError(f"{part} is empty")
+        for n in names:
+            for m in ligand_members(datasets[n]["ligand"]):
+                first = part_of.setdefault(m, part)
+                if first != part:
+                    conflicts[m].update((first, part))
+    if len(conflicts) > 0:
+        examples = [f"{m} ({', '.join(sorted(p))})" for m, p in sorted(conflicts.items())[:5]]
+        raise ValueError(
+            f"{len(conflicts)} ligands are in more than one part (all datasets of a ligand, also of the combinations "
+            f"it is in, must be in the same part), e.g. {examples}"
+        )
 
 
 def load_split(path):
@@ -804,20 +922,84 @@ def check_poolable(logs):
             )
 
 
+def weight_groups(scorer, databases):
+    """
+    The databases whose weights share a redundant scale: multiplying all ligand-signaling weights by one factor, or
+    all GRN weights by another, gives the same model (personalized PageRank normalizes the outgoing weights, the
+    ligand-target matrix is linear in the GRN weights, and the scores only use rankings). With one weight per
+    database, that holds for the two groups separately only if no database has sources in both networks; otherwise
+    (e.g. omnipath in the NicheNet v2 networks) only a common factor of all weights is redundant, and all databases
+    form one group.
+    """
+    lr_sig = {scorer.database_of[s] for s in scorer.lr_sig_sources}
+    gr = {db for s, db in scorer.database_of.items() if s not in scorer.lr_sig_sources}
+    lr_sig, gr = sorted(lr_sig.intersection(databases)), sorted(gr.intersection(databases))
+    if len(set(lr_sig) & set(gr)) > 0:
+        return [sorted(databases)]
+    return [g for g in (lr_sig, gr) if len(g) > 0]
+
+
+def normalize_weights(params, groups):
+    """The parameters with the database weights of every group divided by their maximum (the same model); the
+    hyperparameters, and a group whose weights are all 0, are left as they are."""
+    out = dict(params)
+    for group in groups:
+        top = max(params[db] for db in group)
+        if top > 0:
+            for db in group:
+                out[db] = params[db] / top
+    return out
+
+
 def choose(trials, labels, ref_values, databases, scorer, args):
     """
     The selection steps on a set of trials (one log, or the pooled trials of several logs); labels name the trials in
-    the output. Returns the output dict; its "final" is the chosen solution, if any solution beats the reference model.
+    the output. Returns the output dict; its "final" is the solution, always one of three models: the scored average,
+    the near-optimal trial closest to all weights 1, or the reference model when no trial beats it ("model" says
+    which). "Beats the reference model" means a higher score on both objectives. Database weights are compared and
+    averaged after normalizing each group of weights that shares a redundant scale (weight_groups).
     """
     values = np.array([t.values for t in trials], dtype=np.float64)
-    out = {"n_trials": len(trials)}
-    # step 1: the front solutions that beat the reference model on both objectives, normalized against it
+    out = {"n_trials": len(trials), "near_optimal_rule": args.near_optimal_rule}
+    groups = weight_groups(scorer, databases)
+    reference = reference_trial(trials)
+
+    def beats_reference(v):
+        return bool(np.all(np.asarray(v) > ref_values))
+
+    def trial_solution(model, i):
+        t = trials[i]
+        return {
+            "model": model,
+            "choice": f"{model} ({labels[i]})",
+            "params": dict(t.params),
+            "normalized_params": normalize_weights(t.params, groups),
+            "values": list(t.values),
+            "ligand_scores": t.user_attrs["ligand_scores"],
+            "origin_values": t.user_attrs["origin_values"],
+        }
+
+    def reference_model_solution(reason):
+        t = reference
+        return {
+            "model": "reference model",
+            "choice": f"reference model ({reason})",
+            "params": dict(t.params),
+            "normalized_params": normalize_weights(t.params, groups),
+            "values": list(t.values),
+            "ligand_scores": t.user_attrs["ligand_scores"],
+            "origin_values": t.user_attrs["origin_values"],
+            "beats_reference_model": False,
+        }
+
+    # step 0/1: the front solutions that beat the reference model, normalized against it; if there are none, the
+    # reference model is the solution
     front = pareto_front(values)
-    better = [i for i in front if np.all(values[i] > ref_values)]
+    better = [i for i in front if beats_reference(values[i])]
     out["front_size"] = len(front)
     out["front_beating_reference"] = len(better)
     if len(better) == 0:
-        out["result"] = "no solution beats the reference model on both objectives"
+        out["final"] = reference_model_solution("no trial beats it on both objectives")
         return out
     best = values[better].max(axis=0)
     normalized = (values[better] - ref_values) / (best - ref_values)
@@ -827,33 +1009,42 @@ def choose(trials, labels, ref_values, databases, scorer, args):
     out["reference_solution"] = {"trial": labels[chosen], "values": values[chosen].tolist()}
     out["equal_weights_solution"] = {"trial": labels[equal], "values": values[equal].tolist()}
     # step 2: the near-optimal trials, within one bootstrap standard error of the reference solution on both
+    # objectives; with the rule "beat_reference" (current plan) they must also beat the reference model
     se = np.array(
         bootstrap(reference_solution.user_attrs["ligand_scores"], args.n_bootstrap, args.bootstrap_seed)["se"]
     )
     out["standard_error"] = se.tolist()
     near = [i for i in range(len(trials)) if np.all(values[i] >= values[chosen] - se)]
+    if args.near_optimal_rule == "beat_reference":
+        near = [i for i in near if beats_reference(values[i])]
     out["near_optimal_trials"] = [labels[i] for i in near]
+    # the average of the normalized parameters, scored with the scoring units and settings of the search
     params = list(reference_solution.params.keys())
-    average = {p: float(np.mean([trials[i].params[p] for i in near])) for p in params}
-    # the scored average, with the scoring units and settings of the search
+    norm = [normalize_weights(trials[i].params, groups) for i in near]
+    average = {p: float(np.mean([n[p] for n in norm])) for p in params}
     hp = {k: average[k] for k in HYPERPARAMETER_RANGES}
     average_score = scorer.score(scorer.source_weights(average), hp)
     out["average"] = {"params": average, "values": average_score["values"]}
-    # step 3: the average if it isn't distinguishably worse, otherwise the near-optimal trial closest to all weights 1
-    if np.all(np.array(average_score["values"]) >= values[chosen] - se):
-        final = {"choice": "scored average", "params": average, **average_score}
-    else:
-        closest = min(near, key=lambda i: sum((trials[i].params[db] - 1) ** 2 for db in databases))
-        t = trials[closest]
+    # step 3: the average if it isn't distinguishably worse than the reference solution (and, with "beat_reference",
+    # beats the reference model), otherwise the near-optimal trial closest to all weights 1 (normalized weights)
+    accept = np.all(np.array(average_score["values"]) >= values[chosen] - se)
+    if args.near_optimal_rule == "beat_reference":
+        accept = accept and beats_reference(average_score["values"])
+    if accept:
         final = {
-            "choice": f"near-optimal trial closest to all weights 1 ({labels[closest]})",
-            "params": dict(t.params),
-            "values": list(t.values),
-            "ligand_scores": t.user_attrs["ligand_scores"],
-            "origin_values": t.user_attrs["origin_values"],
+            "model": "scored average",
+            "choice": "scored average",
+            "params": average,
+            "normalized_params": average,
+            **average_score,
         }
-    # step 4: the check against the reference model
-    final["beats_reference_model"] = bool(np.all(np.array(final["values"]) > ref_values))
+    else:
+        closest = min(range(len(near)), key=lambda j: sum((norm[j][db] - 1) ** 2 for db in databases))
+        final = trial_solution("near-optimal trial closest to all weights 1", near[closest])
+    final["beats_reference_model"] = beats_reference(final["values"])
+    if not final["beats_reference_model"]:
+        # only possible with the rule "fallback_to_reference": the reference model is the solution then
+        final = reference_model_solution("the chosen model doesn't beat it on both objectives")
     out["final"] = final
     return out
 
@@ -893,17 +1084,10 @@ def run_select(args):
             {"log": os.path.abspath(path), **choose(trials, [f"trial {t.number}" for t in trials], ref_values, databases, scorer, args)}
             for path, _, trials in logs
         ]
-    if "final" in out:
-        final = out["final"]
-        print(
-            f"{final['choice']}: {final['values']} (reference model {ref_values.tolist()}, "
-            f"beats it on both: {final['beats_reference_model']})",
-            flush=True,
-        )
-    else:
-        print(out["result"], flush=True)
+    final = out["final"]
+    print(f"{final['choice']}: {final['values']} (reference model {ref_values.tolist()})", flush=True)
     for seed in out.get("per_seed", []):
-        print(f"  {seed['log']}: {seed['final']['choice'] + ' ' + str(seed['final']['values']) if 'final' in seed else seed['result']}")
+        print(f"  {seed['log']}: {seed['final']['choice']} {seed['final']['values']}", flush=True)
     write_json(out, args.out)
 
 
@@ -923,7 +1107,7 @@ def run_score(args):
     if args.data_file is None:
         args.data_file = split["data_file"]
     if args.on == "evaluation":
-        print("note: the evaluation data is used once, to evaluate the final model (and the baselines)", flush=True)
+        print("note: the evaluation data is used once, to evaluate the final model (and the reference model)", flush=True)
     elif not args.on.startswith("fold:"):
         raise ValueError("--on should be fold:k or evaluation")
     scorer = Scorer(scorer_config(args, units_of(split, args.on)))
@@ -999,28 +1183,48 @@ def main():
     parser = argparse.ArgumentParser(description="optv3: nested cross-validation of the source weight optimization")
     sub = parser.add_subparsers(required=True)
 
-    p = sub.add_parser("split", help="set aside the evaluation data and split the rest into grouped folds")
+    p = sub.add_parser(
+        "split",
+        help="the split into evaluation data and folds: check a designed assignment (--assignment), or draw a random "
+        "grouped draft for the review (--draft)",
+    )
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
+        "--assignment",
+        help="a designed split: a csv, tsv or pandas pickle with a dataset name (--name_column) and a part "
+        "(--part_column: evaluation, a fold number 0..K-1, or excluded) per dataset",
+    )
+    mode.add_argument(
+        "--draft",
+        help="draw a random grouped split as a first draft; also writes <out>_assignment.csv for the review",
+        action="store_true",
+    )
+    p.add_argument("--part_column", help="the column with the part in --assignment", default="part")
     p.add_argument("--pool", help="a settings file (json or pkl) of the pool", action="append", required=True)
     p.add_argument("--origin", help="the data source of each --pool file (e.g. NicheNetV2, Lignature)", action="append", default=[])
     p.add_argument(
         "--group_by",
-        help="ligand_and_series: datasets that share a ligand or a series (--group_column) are kept together; "
-        "ligand: only datasets that share a ligand",
+        help="--draft only. ligand_and_series: datasets that share a ligand or a series (--group_column) are kept "
+        "together; ligand: only datasets that share a ligand",
         choices=("ligand_and_series", "ligand"),
         default="ligand",
     )
     p.add_argument("--metadata", help="a csv, tsv or pandas pickle with metadata of the datasets (series, source)")
-    p.add_argument("--name_column", help="the column with the dataset names in --metadata", default="name")
-    p.add_argument("--group_column", help="the column with the series in --metadata", default="dataAcc")
+    p.add_argument("--name_column", help="the column with the dataset names in --metadata and --assignment", default="name")
+    p.add_argument("--group_column", help="--draft only: the column with the series in --metadata", default="dataAcc")
     p.add_argument(
         "--origin_column",
         help="the column with the data source in --metadata (overrides --origin), e.g. database",
         default=None,
     )
-    p.add_argument("--eval_fraction", help="the share of the ligands in the evaluation data", type=float, default=0.2)
-    p.add_argument("--n_folds", help="the number of (outer) folds", type=int, default=5)
-    p.add_argument("--seed", help="the seed of the split", type=int, default=0)
-    p.add_argument("--out", help="the output prefix: <out>.json and <out>_data.pkl", required=True)
+    p.add_argument("--eval_fraction", help="--draft only: the share of the ligands in the evaluation data", type=float, default=0.2)
+    p.add_argument("--n_folds", help="--draft only: the number of (outer) folds", type=int, default=5)
+    p.add_argument("--seed", help="--draft only: the seed of the draft", type=int, default=0)
+    p.add_argument(
+        "--out",
+        help="the output prefix: <out>.json and <out>_data.pkl (and <out>_assignment.csv with --draft)",
+        required=True,
+    )
     p.set_defaults(func=run_split)
 
     p = sub.add_parser("search", help="one search of the nested cross-validation, or the final run")
@@ -1057,6 +1261,14 @@ def main():
     p.add_argument("--wsf_weights", help="the weights (target, ligand) of the weighted stress function", type=float, nargs=2, default=(0.25, 0.75))
     p.add_argument("--n_bootstrap", help="bootstrap samples for the standard error", type=int, default=1000)
     p.add_argument("--bootstrap_seed", type=int, default=0)
+    p.add_argument(
+        "--near_optimal_rule",
+        help="beat_reference (current plan): the near-optimal trials, and an accepted average, must also beat the "
+        "reference model; fallback_to_reference (a variant to compare in the outer folds): they needn't, and the "
+        "reference model is the solution if the chosen model doesn't beat it",
+        choices=("beat_reference", "fallback_to_reference"),
+        default="beat_reference",
+    )
     p.add_argument(
         "--max_trials", help="use only the first n completed trials of each log (to compare runs)", type=int, default=None
     )

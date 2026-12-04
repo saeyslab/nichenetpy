@@ -13,26 +13,41 @@ qsub nichenetpy/run_optimization.pbs -v cluster=doduo
 
 # optv3: nested cross-validation
 
-`run_optimization_optv3.py` implements the optv3 plan (version 3.1, §9.1 of the optv2 document in the handover
+`run_optimization_optv3.py` implements the optv3 plan (version 3.2, §9.1 of the optv2 document in the handover
 documentation of NicheNetPy-notebooks): NicheNet v2 and Lignature pooled, a grouped part set aside as evaluation data,
 nested cross-validation on the rest, one weight per database, two objectives (target AUPR (corrected) and ligand
 NDCG), the GP sampler with one coordinator, and a stopping rule on the hypervolume. `run_optv3.pbs` runs one search
-with the standard networks of NicheNet v2, so the result is comparable to nichenetr's model.
+with the standard networks of NicheNet v2 (none of the experimental options).
 
 Before the first run: fix `--n_candidates` (the number of candidate ligands per dataset, default 30), and the folds
-are to be checked with la Dani. A trial of an outer search (4 scoring units, NicheNet v2 networks) takes about 20–50 s
+are to be designed and checked with la Dani (step 1). A trial of an outer search (4 scoring units, NicheNet v2 networks) takes about 20–50 s
 on one core, depending on the parameters (measured on a PC, not on the HPC).
 
-1. Split the data, once. The metadata csv holds the columns `name`, `dataAcc` (GEO series) and `database` of
-   `GS_metadata_lignature_added.pkl` (that pickle needs pyarrow). Grouping by ligand and series puts 166 of the 389
-   ligands in one group (series with many ligands join them), so the folds are grouped by ligand only:
+1. Split the data, once. The split is designed, not random: every dataset is assigned to the evaluation data, a fold
+   or `excluded`, and the assignment is checked by la Dani, then frozen; every run uses the same split. The metadata
+   csv holds the columns `name`, `dataAcc` (GEO series) and `database` of `GS_metadata_lignature_added.pkl` (that
+   pickle needs pyarrow).
 
-   ```
-   python run_optimization_optv3.py split \
-       --pool D:/Data/nichenetpy/v3/golden_standard/evaluation/datasets/all_evaluation_data.pkl \
-       --metadata D:/Data/nichenetpy/v3/golden_standard/GS_metadata_lignature_added.csv \
-       --origin_column database --group_by ligand --out split/optv3
-   ```
+   a. Draw a random draft, grouped by ligand (grouping by ligand and series puts 166 of the 389 ligands in one group),
+      as a starting point. It writes `split/draft_assignment.csv` (`name`, `part`, `ligand`, `origin`):
+
+      ```
+      POOL="--pool D:/Data/nichenetpy/v3/golden_standard/evaluation/datasets/all_evaluation_data.pkl \
+          --metadata D:/Data/nichenetpy/v3/golden_standard/GS_metadata_lignature_added.csv --origin_column database"
+      python run_optimization_optv3.py split --draft $POOL --out split/draft
+      ```
+
+   b. Review and edit the `part` column with la Dani (`evaluation`, a fold number `0`…`4`, or `excluded`), e.g. put
+      related ligands (one family, shared receptors) in the same part, and save it as `split/parts.csv`. Keep this
+      file under version control.
+   c. Check it and write the split that the searches read:
+
+      ```
+      python run_optimization_optv3.py split --assignment split/parts.csv $POOL --out split/optv3
+      ```
+
+      This stops with an error if a dataset is assigned twice or not at all, or if the datasets of a ligand are in
+      more than one part. It warns if a data source is missing from the evaluation data or if the folds are unbalanced.
 
    Copy `split/optv3.json` and `split/optv3_data.pkl` to `$VSC_SCRATCH_VO_USER/nichenetpy/optv3/split/` and the
    script to `$VSC_HOME/nichenetpy`.
@@ -59,8 +74,8 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
        $LOG/_standard_outer0_seed2.log --out results/outer0.json
    ```
 
-4. Score the solution of every outer search on its held-out fold, and the baselines (all weights 1, nichenetr's
-   weights) on the same fold; these scores are validation data and decide between variants of the procedure:
+4. Score the solution of every outer search on its held-out fold, and the reference model (all weights 1) on the same
+   fold; these scores are validation data and decide between variants of the procedure:
 
    ```
    NETWORKS="gr_human_optimization.csv lr_network_human.csv lr_sig_human.csv"
@@ -68,12 +83,19 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
        --params results/outer0.json --out results/outer0_fold0.json
    python run_optimization_optv3.py score $NETWORKS --split split/optv3.json --on fold:0 \
        --out results/all_ones_fold0.json
-   python run_optimization_optv3.py score $NETWORKS --split split/optv3.json --on fold:0 \
-       --source_weights optimized_source_weights.csv --out results/nichenetr_fold0.json
    ```
 
-5. Evaluate the final model (the solution of the final run) and the baselines once on the evaluation data
+5. Evaluate the final model (the solution of the final run) and the reference model once on the evaluation data
    (`--on evaluation`), at the very end.
+
+nichenetr's model is not part of the procedure. Its scores can be computed afterwards with the same split, networks
+and settings, as a report only (they must not change which model is shipped; its scores on the NicheNet v2 ligands
+are optimistic, since it was fitted on those datasets):
+
+```
+python run_optimization_optv3.py score $NETWORKS --split split/optv3.json --on fold:0 \
+    --source_weights optimized_source_weights.csv --out results/nichenetr_fold0.json
+```
 
 The scores are reported in total and per data source (`database` of the metadata: NicheNet, CytoSig, Lignature),
 with a bootstrap over the ligands. With the networks of NicheNet v2, about 86% of the ligands are in the
