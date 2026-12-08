@@ -555,6 +555,7 @@ def _sub_log_fold_change(
 ) -> np.ndarray[Any, np.dtype[np.floating]]:
     if denormalize is not None:
         data = denormalize(data)
+        validate_matrix_type(data, f"denormalize should return a nichenet_matrix, returned {type(data)}")
     if data.shape is None:
         raise ValueError("data.shape is None")
     return np.log2((data.sum(axis=0) + pseudocount) / data.shape[0])
@@ -589,7 +590,7 @@ def log_fold_change(
     Raises
     ------
     TypeError
-        if the arguments have the wrong type
+        if the arguments have the wrong type or denormalize doesn't return a nichenet_matrix
     """
     validate_matrix_type(mat1, f"mat1 should have type nichenet_matrix, was {type(mat1)}")
     validate_matrix_type(mat2, f"mat2 should have type nichenet_matrix, was {type(mat2)}")

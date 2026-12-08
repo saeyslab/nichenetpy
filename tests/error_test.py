@@ -132,3 +132,16 @@ def test_average_expression_keys_error():
         average_expression(ann, "celltype", keys=["Z"], layer="counts")
     with pytest.raises(ValueError, match="no column 'MIA'"):
         average_expression(ann, "MIA", keys=["A"], layer="counts")
+
+
+def test_average_expression_norm_f_error():
+    obs = pd.DataFrame({"celltype": ["A", "A", "B"]}, index=["c0", "c1", "c2"])
+    mat = np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])
+    ann = AnnData(X=mat, obs=obs, var=pd.DataFrame(index=["g0", "g1"]))
+    ann.layers["counts"] = mat
+    # norm_f should return a nichenet_matrix
+    with pytest.raises(TypeError, match="norm_f should return a nichenet_matrix"):
+        average_expression(ann, "celltype", layer="counts", norm_f=pd.DataFrame)
+    # a norm_f that returns a nichenet_matrix is applied before averaging
+    result = average_expression(ann, "celltype", layer="counts", norm_f=lambda m: 2 * m)
+    np.testing.assert_allclose(result["A"], [4.0, 6.0])

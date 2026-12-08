@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 from anndata import AnnData
 from common import equals
+from scipy.sparse import csc_array, csc_matrix, csr_array, csr_matrix
 from sklearn.metrics import precision_recall_curve, roc_curve
 
 from nichenetpy.metrics import (
@@ -19,6 +20,7 @@ from nichenetpy.metrics import (
     calculate_auroc,
     calculate_evaluation_metrics,
     group_metrics,
+    log_fold_change,
 )
 
 
@@ -146,3 +148,15 @@ def test_group_metrics_cells_without_group(kwargs):
         with pytest.warns(UserWarning, match="1 cells without a value in the column 'g' are left out"):
             result = _group_metrics(mat, groups, **kwargs)
     pd.testing.assert_frame_equal(result.reset_index(drop=True), expected.reset_index(drop=True))
+
+
+def test_log_fold_change_denormalize():
+    mat1 = np.log1p(np.array([[1.0, 0.0], [2.0, 1.0]]))
+    mat2 = np.log1p(np.array([[0.0, 3.0], [4.0, 0.0], [5.0, 2.0]]))
+    expected = log_fold_change(mat1, mat2)
+    # the default denormalize (np.expm1) returns a matrix of the same type for every nichenet_matrix type
+    for to_type in (csr_matrix, csc_matrix, csr_array, csc_array):
+        np.testing.assert_allclose(log_fold_change(to_type(mat1), to_type(mat2)), expected)
+    # denormalize should return a nichenet_matrix
+    with pytest.raises(TypeError, match="denormalize should return a nichenet_matrix"):
+        log_fold_change(mat1, mat2, denormalize=pd.DataFrame)

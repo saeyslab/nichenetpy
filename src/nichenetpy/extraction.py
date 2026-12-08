@@ -273,7 +273,7 @@ def average_expression(
     Raises
     ------
     TypeError
-        if the arguments have the wrong type
+        if the arguments have the wrong type or norm_f doesn't return a nichenet_matrix
     ValueError
         if the arguments are invalid, e.g. there is no groupby column or none of the keys are values of it
     """
@@ -291,6 +291,7 @@ def average_expression(
         if not isinstance(norm_f, Callable):  # type: ignore
             raise TypeError(f"norm_f should be of type Callable, was {type(norm_f)}")
         data = norm_f(data)  # type: ignore # data is type checked
+        validate_matrix_type(data, f"norm_f should return a nichenet_matrix, returned {type(data)}")
     if keys is not None:
         _check_iterable(keys, "keys", "values of the groupby column")
     try:
@@ -306,7 +307,10 @@ def average_expression(
     # the rows of each group are found with one comparison per group (instead of looking up each cell's group with
     # ann.obs.loc for every group); np.asarray(...).ravel() works for dense and sparse means
     col_names, cols = zip(
-        *((key, np.asarray(data[np.flatnonzero(groups == key), :].mean(axis=0)).ravel()) for key in keys),
+        *(
+            (key, np.asarray(data[np.flatnonzero(groups == key), :].mean(axis=0)).ravel())  # type: ignore # data is type checked
+            for key in keys
+        ),
         strict=True,
     )
     df = pd.DataFrame(np.column_stack(cols))
