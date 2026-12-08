@@ -1,8 +1,8 @@
 """
-optv3: the source weight optimization with nested cross-validation, as planned in version 3.2 of the optv3 proposal
+optv3: the source weight optimization with nested cross-validation, as planned in version 3.3 of the optv3 proposal
 (§9.1 of nichenetpy_optimization_optv2.md in NicheNetPy-notebooks/maintainer_handover_documentation).
 
-The script has four subcommands, run in this order:
+The script has five subcommands, run in this order:
 
 split
     Pool the ligand treatment datasets (NicheNet v2 and Lignature) and split them into evaluation data and folds. The
@@ -14,29 +14,35 @@ split
     compact copy of the datasets (pkl) that the other subcommands read; the final split is frozen and used unchanged
     by every run.
 search
-    One search: the outer fold k is held out and the other folds are the scoring units (nested cross-validation), or
-    all folds are scoring units (`--outer final`, the final run). Scoring unit j is scored with only the direct
+    One search: fold k is held out and the other folds are the training folds, each one a scoring unit (the outer
+    loop of the nested cross-validation), or all folds are training folds (`--outer final`, the final run). Scoring
+    unit j is scored with only the direct
     links of its own ligands removed from the GRN; all units are combined into one objective vector, so every
     dataset is scored once per trial. Two objectives: target AUPR (corrected) and ligand NDCG, each the median per
     ligand and then the mean over the ligands. One weight per database and the 4 hyperparameters, GPSampler with a
-    seed, the reference model (all weights 1, NicheNet v2's hyperparameters) as the first trial, one coordinator
+    seed, the baseline model (all weights 1, NicheNet v2's hyperparameters) as the first trial, one coordinator
     (ask-and-tell, one GP) with worker processes, and the stopping rule on the hypervolume.
 select
     Choose the solution of a search from the pooled logs of its seeds (a trial's score doesn't depend on the seed;
-    the logs are checked to have the same setup and the same reference model scores): the front solutions that beat
-    the reference model on both objectives (if none does, the reference model is the solution), normalized against
-    the reference model, the weighted stress function (0.25 / 0.75) for the reference solution, the near-optimal
-    trials within one bootstrap standard error that also beat the reference model, their scored average, otherwise
+    the logs are checked to have the same setup and the same baseline model scores): the front solutions that beat
+    the baseline model on both objectives (if none does, the baseline model is the solution), normalized against
+    the baseline model, the weighted stress function (0.25 / 0.75) for the compromise solution, the near-optimal
+    trials within one bootstrap standard error that also beat the baseline model, their scored average, otherwise
     the near-optimal trial closest to all weights 1. The solution is always one of these three models. Database
     weights are averaged and compared to 1 after normalizing them by their maximum (the model doesn't change when
     all weights are multiplied by the same factor; the ligand-signaling and the GRN weights are normalized separately
     if no database has sources in both networks). Each seed's own choice is reported too.
 score
-    Score a solution (from select) or the reference model (all weights 1) on one outer fold (validation data) or on
+    Score a solution (from select) or the baseline model (all weights 1) on one held-out fold (validation data) or on
     the evaluation data. The evaluation data is evaluated once, at the end, with the final model. A file of source
     weights (`--source_weights`, e.g. nichenetr's) can be scored afterwards with the same setup, as a report only.
+compare
+    The decision after the outer loop, from the score files of the solutions and of the baseline model on the
+    held-out folds: per ligand the paired difference (solution minus baseline model); if the 95% bootstrap interval
+    (resampling ligands) of the mean difference is above 0 on both objectives, the final run follows, otherwise the
+    baseline model is shipped.
 
-Example (one outer fold; every seed of every outer fold is a separate search job):
+Example (held-out fold 0; every seed of every held-out fold is a separate search job):
 
     python run_optimization_optv3.py split --draft --pool all_evaluation_data.pkl --metadata GS_metadata.csv \
         --origin_column database --out split/draft
@@ -49,6 +55,11 @@ Example (one outer fold; every seed of every outer fold is a separate search job
         log/_optv3_outer0_seed2.log --out outer0.json
     python run_optimization_optv3.py score gr.pkl lr.pkl sig.pkl --split split/optv3.json --on fold:0 \
         --params outer0.json --out outer0_scores.json
+    python run_optimization_optv3.py score gr.pkl lr.pkl sig.pkl --split split/optv3.json --on fold:0 \
+        --out baseline_fold0_scores.json
+    (the same for the held-out folds 1 to 4, then)
+    python run_optimization_optv3.py compare --solution outer*_scores.json --baseline baseline_fold*_scores.json \
+        --out compare.json
 """
 
 import argparse
@@ -89,7 +100,7 @@ HYPERPARAMETER_RANGES = {
     "ltf_cutoff": (0.9, 0.999),
     "damping_factor": (0.01, 0.99),
 }
-# NicheNet v2's hyperparameters, used by the reference model and the baselines
+# NicheNet v2's hyperparameters, used by the baseline model
 NNV2_HYPERPARAMETERS = {"lr_sig_hub": 0.115, "gr_hub": 0.0803, "ltf_cutoff": 0.926, "damping_factor": 0.789}
 # the databases of the GRN whose links come from the ligand treatment datasets themselves
 DIRECT_DATABASES = ("NicheNet_LT", "CytoSig", "Lignature")
@@ -444,8 +455,8 @@ def load_split(path):
 
 def units_of(split, on):
     """
-    The scoring units as (label, dataset names): "outer:k" -> the folds other than k (a search in the outer loop),
-    "final" -> all folds (the final run), "fold:k" -> fold k alone (scoring the outer fold k), "evaluation" -> the
+    The scoring units as (label, dataset names): "outer:k" -> the folds other than k (the training folds of a search
+    in the outer loop), "final" -> all folds (the final run), "fold:k" -> fold k alone (scoring the held-out fold k), "evaluation" -> the
     evaluation data.
     """
     folds = split["folds"]
@@ -763,18 +774,18 @@ def completed_trials(study):
     return sorted(trials, key=lambda t: (t.datetime_complete, t.number))
 
 
-def reference_trial(trials):
+def baseline_trial(trials):
     for t in trials:
-        if t.user_attrs.get("reference", False):
+        if t.user_attrs.get("baseline", False):
             return t
     return None
 
 
 def convergence(study, args):
-    """None while the search goes on; otherwise the reason to stop: the hypervolume (from the reference model's
+    """None while the search goes on; otherwise the reason to stop: the hypervolume (from the baseline model's
     scores) grew less than min_growth over the last `window` trials, after at least min_trials trials."""
     trials = completed_trials(study)
-    ref = reference_trial(trials)
+    ref = baseline_trial(trials)
     n = len(trials)
     if ref is None or n < args.min_trials or n <= args.window:
         return None
@@ -828,7 +839,7 @@ def run_search(args):
             if hp in distributions:
                 raise ValueError(f"a database is called {hp}, like a hyperparameter")
             distributions[hp] = FloatDistribution(low, high)
-        reference_params = {**dict.fromkeys(databases, 1.0), **NNV2_HYPERPARAMETERS}
+        baseline_params = {**dict.fromkeys(databases, 1.0), **NNV2_HYPERPARAMETERS}
         if len(study.trials) == 0:
             # the arguments of the run, so the log is enough to rebuild and score its models
             study.set_user_attr("args", {k: v for k, v in vars(args).items() if k != "func"})
@@ -836,9 +847,9 @@ def run_search(args):
             study.set_user_attr("units", [[lab, len(names)] for lab, names in units])
             study.set_user_attr("scoring", outer)
             study.set_user_attr("databases", databases)
-            study.set_user_attr("reference_params", reference_params)
-            # the reference model is the first trial
-            study.enqueue_trial(reference_params, user_attrs={"reference": True})
+            study.set_user_attr("baseline_params", baseline_params)
+            # the baseline model is the first trial
+            study.enqueue_trial(baseline_params, user_attrs={"baseline": True})
         else:
             # trials that were running when an earlier run stopped are lost
             for t in study.get_trials(deepcopy=False, states=(TrialState.RUNNING,)):
@@ -896,29 +907,29 @@ def load_log(path, name, max_trials):
     trials = completed_trials(study)
     if max_trials is not None:
         trials = trials[:max_trials]  # truncated, to compare runs at a common number of trials
-    if reference_trial(trials) is None:
-        raise ValueError(f"{path} has no completed reference trial")
+    if baseline_trial(trials) is None:
+        raise ValueError(f"{path} has no completed baseline trial")
     return study, trials
 
 
 def check_poolable(logs):
     """
     The logs of the seeds of one search can be pooled if a trial's score doesn't depend on the log: the same scoring
-    setup (split, networks, data, scoring settings, scoring units, databases), and the same scores for the reference
+    setup (split, networks, data, scoring settings, scoring units, databases), and the same scores for the baseline
     model, which every log scores as its first trial.
     """
     (path0, study0, trials0), *rest = logs
-    ref0 = reference_trial(trials0).values
+    ref0 = baseline_trial(trials0).values
     for path, study, trials in rest:
         for key in ("scorer_config", "scoring", "units", "databases"):
             if study.user_attrs[key] != study0.user_attrs[key]:
                 raise ValueError(f"{path} and {path0} can't be pooled: their {key} differ")
         if study.user_attrs["args"]["split"] != study0.user_attrs["args"]["split"]:
             raise ValueError(f"{path} and {path0} can't be pooled: their splits differ")
-        if reference_trial(trials).values != ref0:
+        if baseline_trial(trials).values != ref0:
             raise ValueError(
-                f"{path} and {path0} can't be pooled: the reference model scores differently "
-                f"({reference_trial(trials).values} and {ref0})"
+                f"{path} and {path0} can't be pooled: the baseline model scores differently "
+                f"({baseline_trial(trials).values} and {ref0})"
             )
 
 
@@ -951,21 +962,21 @@ def normalize_weights(params, groups):
     return out
 
 
-def choose(trials, labels, ref_values, databases, scorer, args):
+def choose(trials, labels, baseline_values, databases, scorer, args):
     """
     The selection steps on a set of trials (one log, or the pooled trials of several logs); labels name the trials in
     the output. Returns the output dict; its "final" is the solution, always one of three models: the scored average,
-    the near-optimal trial closest to all weights 1, or the reference model when no trial beats it ("model" says
-    which). "Beats the reference model" means a higher score on both objectives. Database weights are compared and
+    the near-optimal trial closest to all weights 1, or the baseline model when no trial beats it ("model" says
+    which). "Beats the baseline model" means a higher score on both objectives. Database weights are compared and
     averaged after normalizing each group of weights that shares a redundant scale (weight_groups).
     """
     values = np.array([t.values for t in trials], dtype=np.float64)
     out = {"n_trials": len(trials), "near_optimal_rule": args.near_optimal_rule}
     groups = weight_groups(scorer, databases)
-    reference = reference_trial(trials)
+    baseline = baseline_trial(trials)
 
-    def beats_reference(v):
-        return bool(np.all(np.asarray(v) > ref_values))
+    def beats_baseline(v):
+        return bool(np.all(np.asarray(v) > baseline_values))
 
     def trial_solution(model, i):
         t = trials[i]
@@ -979,57 +990,57 @@ def choose(trials, labels, ref_values, databases, scorer, args):
             "origin_values": t.user_attrs["origin_values"],
         }
 
-    def reference_model_solution(reason):
-        t = reference
+    def baseline_model_solution(reason):
+        t = baseline
         return {
-            "model": "reference model",
-            "choice": f"reference model ({reason})",
+            "model": "baseline model",
+            "choice": f"baseline model ({reason})",
             "params": dict(t.params),
             "normalized_params": normalize_weights(t.params, groups),
             "values": list(t.values),
             "ligand_scores": t.user_attrs["ligand_scores"],
             "origin_values": t.user_attrs["origin_values"],
-            "beats_reference_model": False,
+            "beats_baseline_model": False,
         }
 
-    # step 0/1: the front solutions that beat the reference model, normalized against it; if there are none, the
-    # reference model is the solution
+    # step 0/1: the front solutions that beat the baseline model, normalized against it; if there are none, the
+    # baseline model is the solution
     front = pareto_front(values)
-    better = [i for i in front if beats_reference(values[i])]
+    better = [i for i in front if beats_baseline(values[i])]
     out["front_size"] = len(front)
-    out["front_beating_reference"] = len(better)
+    out["front_beating_baseline"] = len(better)
     if len(better) == 0:
-        out["final"] = reference_model_solution("no trial beats it on both objectives")
+        out["final"] = baseline_model_solution("no trial beats it on both objectives")
         return out
     best = values[better].max(axis=0)
-    normalized = (values[better] - ref_values) / (best - ref_values)
+    normalized = (values[better] - baseline_values) / (best - baseline_values)
     chosen = better[choose_pareto_optimal_solution(normalized.tolist(), args.wsf_weights)]
     equal = better[choose_pareto_optimal_solution(normalized.tolist(), (1.0, 1.0))]
-    reference_solution = trials[chosen]
-    out["reference_solution"] = {"trial": labels[chosen], "values": values[chosen].tolist()}
-    out["equal_weights_solution"] = {"trial": labels[equal], "values": values[equal].tolist()}
-    # step 2: the near-optimal trials, within one bootstrap standard error of the reference solution on both
-    # objectives; with the rule "beat_reference" (current plan) they must also beat the reference model
+    compromise = trials[chosen]
+    out["compromise_solution"] = {"trial": labels[chosen], "values": values[chosen].tolist()}
+    out["equal_weights_compromise"] = {"trial": labels[equal], "values": values[equal].tolist()}
+    # step 2: the near-optimal trials, within one bootstrap standard error of the compromise solution on both
+    # objectives; with the rule "beat_baseline" (current plan) they must also beat the baseline model
     se = np.array(
-        bootstrap(reference_solution.user_attrs["ligand_scores"], args.n_bootstrap, args.bootstrap_seed)["se"]
+        bootstrap(compromise.user_attrs["ligand_scores"], args.n_bootstrap, args.bootstrap_seed)["se"]
     )
     out["standard_error"] = se.tolist()
     near = [i for i in range(len(trials)) if np.all(values[i] >= values[chosen] - se)]
-    if args.near_optimal_rule == "beat_reference":
-        near = [i for i in near if beats_reference(values[i])]
+    if args.near_optimal_rule == "beat_baseline":
+        near = [i for i in near if beats_baseline(values[i])]
     out["near_optimal_trials"] = [labels[i] for i in near]
     # the average of the normalized parameters, scored with the scoring units and settings of the search
-    params = list(reference_solution.params.keys())
+    params = list(compromise.params.keys())
     norm = [normalize_weights(trials[i].params, groups) for i in near]
     average = {p: float(np.mean([n[p] for n in norm])) for p in params}
     hp = {k: average[k] for k in HYPERPARAMETER_RANGES}
     average_score = scorer.score(scorer.source_weights(average), hp)
     out["average"] = {"params": average, "values": average_score["values"]}
-    # step 3: the average if it isn't distinguishably worse than the reference solution (and, with "beat_reference",
-    # beats the reference model), otherwise the near-optimal trial closest to all weights 1 (normalized weights)
+    # step 3: the average if it isn't distinguishably worse than the compromise solution (and, with "beat_baseline",
+    # beats the baseline model), otherwise the near-optimal trial closest to all weights 1 (normalized weights)
     accept = np.all(np.array(average_score["values"]) >= values[chosen] - se)
-    if args.near_optimal_rule == "beat_reference":
-        accept = accept and beats_reference(average_score["values"])
+    if args.near_optimal_rule == "beat_baseline":
+        accept = accept and beats_baseline(average_score["values"])
     if accept:
         final = {
             "model": "scored average",
@@ -1041,21 +1052,21 @@ def choose(trials, labels, ref_values, databases, scorer, args):
     else:
         closest = min(range(len(near)), key=lambda j: sum((norm[j][db] - 1) ** 2 for db in databases))
         final = trial_solution("near-optimal trial closest to all weights 1", near[closest])
-    final["beats_reference_model"] = beats_reference(final["values"])
-    if not final["beats_reference_model"]:
-        # only possible with the rule "fallback_to_reference": the reference model is the solution then
-        final = reference_model_solution("the chosen model doesn't beat it on both objectives")
+    final["beats_baseline_model"] = beats_baseline(final["values"])
+    if not final["beats_baseline_model"]:
+        # only possible with the rule "fallback_to_baseline": the baseline model is the solution then
+        final = baseline_model_solution("the chosen model doesn't beat it on both objectives")
     out["final"] = final
     return out
 
 
 def run_select(args):
-    # the seeds of one search (one outer fold, or the final run) are pooled: the solution is chosen once from all their
+    # the seeds of one search (one held-out fold, or the final run) are pooled: the solution is chosen once from all their
     # trials (a trial's score doesn't depend on the seed); each seed's own choice is reported as well
     logs = [(path, *load_log(path, args.name, args.max_trials)) for path in args.log]
     check_poolable(logs)
     study0, trials0 = logs[0][1], logs[0][2]
-    ref_values = np.array(reference_trial(trials0).values, dtype=np.float64)
+    baseline_values = np.array(baseline_trial(trials0).values, dtype=np.float64)
     databases = study0.user_attrs["databases"]
     # one scorer for all scored averages, with the scoring units and settings of the searches
     stored = study0.user_attrs["scorer_config"]
@@ -1066,26 +1077,26 @@ def run_select(args):
     split = load_split(args.split or study0.user_attrs["args"]["split"])
     config["units"] = units_of(split, study0.user_attrs["scoring"])
     scorer = Scorer(config)
-    # the pooled trials, with the reference model once (it is the same trial in every log)
+    # the pooled trials, with the baseline model once (it is the same trial in every log)
     pooled, labels = [], []
     for j, (path, _, trials) in enumerate(logs):
         for t in trials:
-            if j > 0 and t.user_attrs.get("reference", False):
+            if j > 0 and t.user_attrs.get("baseline", False):
                 continue
             pooled.append(t)
             labels.append(f"log {j} trial {t.number}")
     out = {
         "logs": [os.path.abspath(path) for path, _, _ in logs],
-        "reference_model": ref_values.tolist(),
-        **choose(pooled, labels, ref_values, databases, scorer, args),
+        "baseline_model": baseline_values.tolist(),
+        **choose(pooled, labels, baseline_values, databases, scorer, args),
     }
     if len(logs) > 1:
         out["per_seed"] = [
-            {"log": os.path.abspath(path), **choose(trials, [f"trial {t.number}" for t in trials], ref_values, databases, scorer, args)}
+            {"log": os.path.abspath(path), **choose(trials, [f"trial {t.number}" for t in trials], baseline_values, databases, scorer, args)}
             for path, _, trials in logs
         ]
     final = out["final"]
-    print(f"{final['choice']}: {final['values']} (reference model {ref_values.tolist()})", flush=True)
+    print(f"{final['choice']}: {final['values']} (baseline model {baseline_values.tolist()})", flush=True)
     for seed in out.get("per_seed", []):
         print(f"  {seed['log']}: {seed['final']['choice']} {seed['final']['values']}", flush=True)
     write_json(out, args.out)
@@ -1107,7 +1118,7 @@ def run_score(args):
     if args.data_file is None:
         args.data_file = split["data_file"]
     if args.on == "evaluation":
-        print("note: the evaluation data is used once, to evaluate the final model (and the reference model)", flush=True)
+        print("note: the evaluation data is used once, to evaluate the final model (and the baseline model)", flush=True)
     elif not args.on.startswith("fold:"):
         raise ValueError("--on should be fold:k or evaluation")
     scorer = Scorer(scorer_config(args, units_of(split, args.on)))
@@ -1144,6 +1155,85 @@ def run_score(args):
         flush=True,
     )
     write_json(res, args.out)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# compare
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+def run_compare(args):
+    """
+    The decision after the outer loop: per ligand, the paired difference between the score of the solution of its
+    held-out fold's search and the score of the baseline model on that fold. If the 95% bootstrap interval
+    (resampling ligands) of the mean difference is above 0 on both objectives, the final run follows; otherwise the
+    baseline model is shipped.
+    """
+
+    def load(paths, kind):
+        by_part = {}
+        for path in paths:
+            with open(path) as file:
+                res = json.load(file)
+            if res["on"] in by_part:
+                raise ValueError(f"two {kind} files on {res['on']}: {by_part[res['on']][0]} and {path}")
+            by_part[res["on"]] = (path, res)
+        return by_part
+
+    solutions = load(args.solution, "solution")
+    baselines = load(args.baseline, "baseline model")
+    if set(solutions) != set(baselines):
+        raise ValueError(
+            f"the solution files are on {sorted(solutions)}, the baseline model files on {sorted(baselines)}"
+        )
+    for path, res in baselines.values():
+        if res["model"] != "all weights 1" or res["hyperparameters"] != NNV2_HYPERPARAMETERS:
+            print(f"warning: {path} is not the baseline model ({res['model']}, {res['hyperparameters']})", flush=True)
+
+    differences = {}
+    per_part = {}
+    for part in sorted(solutions):
+        solution_scores = solutions[part][1]["ligand_scores"]
+        baseline_scores = baselines[part][1]["ligand_scores"]
+        if set(solution_scores) != set(baseline_scores):
+            raise ValueError(f"the solution and the baseline model on {part} have different ligands")
+        overlap = set(differences).intersection(solution_scores)
+        if len(overlap) > 0:
+            raise ValueError(f"ligands in more than one part (the parts must be different folds): {sorted(overlap)}")
+        part_differences = {
+            lig: (np.array(solution_scores[lig], dtype=np.float64) - np.array(baseline_scores[lig], dtype=np.float64))
+            for lig in solution_scores
+        }
+        differences.update(part_differences)
+        per_part[part] = {
+            "solution": os.path.abspath(solutions[part][0]),
+            "baseline_model": os.path.abspath(baselines[part][0]),
+            "n_ligands": len(part_differences),
+            "mean_difference": np.nanmean(np.array(list(part_differences.values())), axis=0).tolist()
+            if len(part_differences) > 0
+            else [np.nan, np.nan],
+        }
+
+    mean = np.nanmean(np.array(list(differences.values())), axis=0).tolist()
+    boot = bootstrap(differences, args.n_bootstrap, args.bootstrap_seed)
+    beats = bool(all(boot["ci95"][j][0] > 0 for j in range(len(OBJECTIVES))))
+    decision = "final run" if beats else "ship the baseline model"
+    out = {
+        "objectives": list(OBJECTIVES),
+        "n_ligands": len(differences),
+        "mean_difference": mean,
+        "bootstrap": boot,
+        "beats_baseline_model": beats,
+        "decision": decision,
+        "parts": per_part,
+    }
+    for j, objective in enumerate(OBJECTIVES):
+        low, high = boot["ci95"][j]
+        print(f"{objective}: mean paired difference {mean[j]:.4f}, 95% interval [{low:.4f}, {high:.4f}]", flush=True)
+    if not all(part.startswith("fold:") for part in solutions):
+        print("note: the decision is meant for the held-out folds (fold:k), not for the evaluation data", flush=True)
+    print(f"{len(differences)} ligands in {len(solutions)} parts; decision: {decision}", flush=True)
+    write_json(out, args.out)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1218,7 +1308,7 @@ def main():
         default=None,
     )
     p.add_argument("--eval_fraction", help="--draft only: the share of the ligands in the evaluation data", type=float, default=0.2)
-    p.add_argument("--n_folds", help="--draft only: the number of (outer) folds", type=int, default=5)
+    p.add_argument("--n_folds", help="--draft only: the number of folds", type=int, default=5)
     p.add_argument("--seed", help="--draft only: the seed of the draft", type=int, default=0)
     p.add_argument(
         "--out",
@@ -1231,7 +1321,7 @@ def main():
     p.add_argument("name", help="name of the study (used by optuna and part of the log filename)")
     add_network_arguments(p)
     add_scoring_arguments(p)
-    p.add_argument("--outer", help="the held-out outer fold (0, 1, ...), or 'final' for the final run", required=True)
+    p.add_argument("--outer", help="the held-out fold (0, 1, ...), or 'final' for the final run", required=True)
     p.add_argument("--seed", help="the seed of the GPSampler", type=int, default=0)
     p.add_argument("--n_process", help="the number of worker processes (-1: all cores)", type=int, default=-1)
     p.add_argument("-c", help="continue from an existing log", action=argparse.BooleanOptionalAction)
@@ -1253,7 +1343,7 @@ def main():
     p.set_defaults(func=run_search)
 
     p = sub.add_parser(
-        "select", help="choose the solution of a search from the pooled logs of its seeds (one outer fold or the final run)"
+        "select", help="choose the solution of a search from the pooled logs of its seeds (one held-out fold or the final run)"
     )
     p.add_argument("log", help="the logs of the seeds of one search (pooled; each seed is also reported)", nargs="+")
     p.add_argument("--name", help="the study name (default: the first study in the log)", default=None)
@@ -1263,11 +1353,11 @@ def main():
     p.add_argument("--bootstrap_seed", type=int, default=0)
     p.add_argument(
         "--near_optimal_rule",
-        help="beat_reference (current plan): the near-optimal trials, and an accepted average, must also beat the "
-        "reference model; fallback_to_reference (a variant to compare in the outer folds): they needn't, and the "
-        "reference model is the solution if the chosen model doesn't beat it",
-        choices=("beat_reference", "fallback_to_reference"),
-        default="beat_reference",
+        help="beat_baseline (current plan): the near-optimal trials, and an accepted average, must also beat the "
+        "baseline model; fallback_to_baseline (a variant to compare on the held-out folds): they needn't, and the "
+        "baseline model is the solution if the chosen model doesn't beat it",
+        choices=("beat_baseline", "fallback_to_baseline"),
+        default="beat_baseline",
     )
     p.add_argument(
         "--max_trials", help="use only the first n completed trials of each log (to compare runs)", type=int, default=None
@@ -1277,10 +1367,10 @@ def main():
         p.add_argument(f"--{f}", help=f"override the {f} of the search (e.g. another machine)", default=None)
     p.set_defaults(func=run_select)
 
-    p = sub.add_parser("score", help="score a solution or a baseline on an outer fold or the evaluation data")
+    p = sub.add_parser("score", help="score a solution or a baseline on a held-out fold or the evaluation data")
     add_network_arguments(p)
     add_scoring_arguments(p)
-    p.add_argument("--on", help="fold:k (the outer fold k) or evaluation", required=True)
+    p.add_argument("--on", help="fold:k (the held-out fold k) or evaluation", required=True)
     group = p.add_mutually_exclusive_group()
     group.add_argument("--params", help="the output of select (or a json of parameters)")
     group.add_argument("--source_weights", help="a csv of source weights (e.g. nichenetr's optimized_source_weights.csv)")
@@ -1289,6 +1379,20 @@ def main():
     p.add_argument("--bootstrap_seed", type=int, default=0)
     p.add_argument("--out", help="the output json", required=True)
     p.set_defaults(func=run_score)
+
+    p = sub.add_parser(
+        "compare",
+        help="the decision after the outer loop: do the solutions beat the baseline model on the held-out folds "
+        "(paired per ligand)?",
+    )
+    p.add_argument("--solution", help="the score files of the solutions, one per held-out fold", nargs="+", required=True)
+    p.add_argument(
+        "--baseline", help="the score files of the baseline model, one per held-out fold", nargs="+", required=True
+    )
+    p.add_argument("--n_bootstrap", type=int, default=1000)
+    p.add_argument("--bootstrap_seed", type=int, default=0)
+    p.add_argument("--out", help="the output json", required=True)
+    p.set_defaults(func=run_compare)
 
     args = parser.parse_args()
     args.func(args)

@@ -4,7 +4,7 @@
 #PBS -l mem=230gb
 
 # One search of optv3 (run_optimization_optv3.py) with the standard networks of NicheNet v2 (as in run_optv2.pbs), so
-# the result is comparable to nichenetr's model. Pass the cluster, the held-out outer fold (0-4, or final for the final
+# the result is comparable to nichenetr's model. Pass the cluster, the held-out fold (0-4, or final for the final
 # run on all training data) and the seed of the sampler using -v, for example:
 # qsub run_optv3.pbs -v cluster=doduo,outer=0,seed=0
 # The split (split/optv3.json and split/optv3_data.pkl) has to exist, see README.md.
@@ -17,7 +17,7 @@ pushd $VSC_HOME/nichenetpy
 
 # Check the arguments
 if [ -z $cluster ] || [ -z $outer ] || [ -z $seed ]; then
-	echo "Provide a cluster, an outer fold and a seed using -v."
+	echo "Provide a cluster, a held-out fold (outer) and a seed using -v."
 	exit 1
 fi
 

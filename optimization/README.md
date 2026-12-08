@@ -13,14 +13,14 @@ qsub nichenetpy/run_optimization.pbs -v cluster=doduo
 
 # optv3: nested cross-validation
 
-`run_optimization_optv3.py` implements the optv3 plan (version 3.2, §9.1 of the optv2 document in the handover
+`run_optimization_optv3.py` implements the optv3 plan (version 3.3, §9.1 of the optv2 document in the handover
 documentation of NicheNetPy-notebooks): NicheNet v2 and Lignature pooled, a grouped part set aside as evaluation data,
 nested cross-validation on the rest, one weight per database, two objectives (target AUPR (corrected) and ligand
 NDCG), the GP sampler with one coordinator, and a stopping rule on the hypervolume. `run_optv3.pbs` runs one search
 with the standard networks of NicheNet v2 (none of the experimental options).
 
 Before the first run: fix `--n_candidates` (the number of candidate ligands per dataset, default 30), and the folds
-are to be designed and checked with la Dani (step 1). A trial of an outer search (4 scoring units, NicheNet v2 networks) takes about 20–50 s
+are to be designed and checked with la Dani (step 1). A trial of a search in the outer loop (4 training folds, NicheNet v2 networks) takes about 20–50 s
 on one core, depending on the parameters (measured on a PC, not on the HPC).
 
 1. Split the data, once. The split is designed, not random: every dataset is assigned to the evaluation data, a fold
@@ -51,8 +51,9 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
 
    Copy `split/optv3.json` and `split/optv3_data.pkl` to `$VSC_SCRATCH_VO_USER/nichenetpy/optv3/split/` and the
    script to `$VSC_HOME/nichenetpy`.
-2. Run the searches: 5 outer folds × 3 seeds, and the final run on all training data with 3 seeds. Every search
-   stops when it has converged; a search that hits the walltime continues from its log when the same job is submitted
+2. Run the searches: 5 held-out folds × 3 seeds (`outer` is the held-out fold; the other 4 are the training folds),
+   and the final run on all training data with 3 seeds (it can run at the same time; it is only used if step 5
+   decides so). Every search stops when it has converged; a search that hits the walltime continues from its log when the same job is submitted
    again.
 
    ```
@@ -63,8 +64,8 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
    done
    ```
 
-3. Choose one solution per outer fold (and one for the final run) from the pooled trials of its 3 seeds. `select`
-   checks that the logs can be pooled (the same setup and the same scores for the reference model) and also reports
+3. Choose one solution per held-out fold (and one for the final run) from the pooled trials of its 3 seeds. `select`
+   checks that the logs can be pooled (the same setup and the same scores for the baseline model) and also reports
    each seed's own choice. Add `--max_trials n` to use the first n trials of each log, to compare runs at a common
    number of trials:
 
@@ -74,7 +75,7 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
        $LOG/_standard_outer0_seed2.log --out results/outer0.json
    ```
 
-4. Score the solution of every outer search on its held-out fold, and the reference model (all weights 1) on the same
+4. Score the solution of every search of the outer loop on its held-out fold, and the baseline model (all weights 1) on the same
    fold; these scores are validation data and decide between variants of the procedure:
 
    ```
@@ -85,8 +86,17 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
        --out results/all_ones_fold0.json
    ```
 
-5. Evaluate the final model (the solution of the final run) and the reference model once on the evaluation data
-   (`--on evaluation`), at the very end.
+5. Decide whether the optimization holds up on the held-out folds, with the score files of all 5 held-out folds (the
+   decision is fixed in advance: §9.1, point 2). Per ligand, `compare` takes the paired difference between the
+   solution and the baseline model; if the 95% bootstrap interval (resampling ligands) of the mean difference is above
+   0 on both objectives, the final model is the solution of the final run, otherwise the baseline model is shipped:
+
+   ```
+   python run_optimization_optv3.py compare --solution results/outer?_fold?.json \
+       --baseline results/all_ones_fold?.json --out results/compare.json
+   ```
+
+6. Evaluate the final model and the baseline model once on the evaluation data (`--on evaluation`), at the very end.
 
 nichenetr's model is not part of the procedure. Its scores can be computed afterwards with the same split, networks
 and settings, as a report only (they must not change which model is shipped; its scores on the NicheNet v2 ligands
