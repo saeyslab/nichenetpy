@@ -53,8 +53,10 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
    script to `$VSC_HOME/nichenetpy`.
 2. Run the searches: 5 held-out folds × 3 seeds (`outer` is the held-out fold; the other 4 are the training folds),
    and the final run on all training data with 3 seeds (it can run at the same time; it is only used if step 5
-   decides so). Every search stops when it has converged; a search that hits the walltime continues from its log when the same job is submitted
-   again.
+   decides so). Every search stops when it has converged (at least 500 trials, then less than 1% growth of the
+   hypervolume over the last 100); a search that hits the walltime continues from its log when the same job is
+   submitted again. A search in which no trial beats the baseline model stops after 500 trials ("no trial beats the
+   baseline model"): it has finished, with the baseline model as its solution, and isn't submitted again.
 
    ```
    for outer in 0 1 2 3 4 final; do

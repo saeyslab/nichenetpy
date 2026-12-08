@@ -781,9 +781,18 @@ def baseline_trial(trials):
     return None
 
 
+def hypervolume_growth(hv_before, hv_now):
+    """The relative growth of the hypervolume: from 0 to 0 no growth (no trial beats the baseline model, the front
+    doesn't change), from 0 to a positive hypervolume infinite growth."""
+    if hv_before > 0:
+        return hv_now / hv_before - 1
+    return 0.0 if hv_now == 0 else float("inf")
+
+
 def convergence(study, args):
     """None while the search goes on; otherwise the reason to stop: the hypervolume (from the baseline model's
-    scores) grew less than min_growth over the last `window` trials, after at least min_trials trials."""
+    scores) grew less than min_growth over the last `window` trials, after at least min_trials trials. A
+    hypervolume that stays 0 (no trial beats the baseline model) counts as no growth."""
     trials = completed_trials(study)
     ref = baseline_trial(trials)
     n = len(trials)
@@ -791,10 +800,16 @@ def convergence(study, args):
         return None
     hv_now = hypervolume_2d([t.values for t in trials], ref.values)
     hv_before = hypervolume_2d([t.values for t in trials[: n - args.window]], ref.values)
-    print(f"hypervolume {hv_now:.6g} ({n} trials), {hv_before:.6g} {args.window} trials ago", flush=True)
-    if hv_before > 0 and hv_now < hv_before * (1 + args.min_growth):
-        return f"converged: the hypervolume grew {hv_now / hv_before - 1:.2%} over the last {args.window} trials"
-    return None
+    growth = hypervolume_growth(hv_before, hv_now)
+    print(
+        f"hypervolume {hv_now:.6g} ({n} trials), {hv_before:.6g} {args.window} trials ago (growth {growth:.2%})",
+        flush=True,
+    )
+    if growth >= args.min_growth:
+        return None
+    if hv_now == 0:
+        return f"converged: no trial beats the baseline model after {n} trials (the hypervolume stayed 0)"
+    return f"converged: the hypervolume grew {growth:.2%} over the last {args.window} trials"
 
 
 def run_search(args):
@@ -1334,7 +1349,7 @@ def main():
         action=argparse.BooleanOptionalAction,
         default=True,
     )
-    p.add_argument("--min_trials", help="stopping: the minimum number of trials", type=int, default=100)
+    p.add_argument("--min_trials", help="stopping: the minimum number of trials", type=int, default=500)
     p.add_argument("--window", help="stopping: the number of trials over which the growth is measured", type=int, default=100)
     p.add_argument("--min_growth", help="stopping: the minimum relative growth of the hypervolume", type=float, default=0.01)
     p.add_argument(
