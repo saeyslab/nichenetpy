@@ -343,15 +343,19 @@ and this project adheres to [Semantic Versioning][].
 
 - Fixed `visualization.get_ligand_signaling_path` choosing the path with a link that occurs more than once in `lr_sig` by the sum of the costs (1 / weight) of its copies, so a duplicated link was less likely to be on the path; the weights of a duplicated link are now summed before the path search, as in the returned signaling network. Networks made by `model_construction.construct_weighted_networks` have no duplicated links.
 
-## [Unreleased]
+## [2.0.1] - 2026-12-10
 
 ### Changed
 
 - Faster evaluation of ligand-target matrices, with the same results: `parameter_optimization.evaluate_model` (and so `parameter_optimization.construct_and_evaluate`) is about 12 times faster, `evaluation.get_single_ligand_importances` about 13 times (measured on a NicheNet v2 training file). The genes of a dataset's response are matched to the ligand-target matrix once for all ligands instead of once per ligand, and `metrics.calculate_aupr`, `metrics.calculate_auroc` and `metrics.calculate_evaluation_metrics` compute the precision-recall and ROC curves themselves, once for AUPR, corrected AUPR and AUROC together, instead of with scikit-learn's `precision_recall_curve` and `roc_curve`. The values, the inputs that raise a `ValueError` and the NaN for an undefined AUROC are the same as with scikit-learn.
+
 - Faster model construction, with the same results: the genes of the networks are mapped to matrix rows and columns with vectorized pandas operations instead of a Python lookup per link (`model_construction.construct_ligand_tf_matrix`, `construct_tf_target_matrix`, and `remove_direct_links` and `split_direct` of `construct_ligand_target_matrix`). `construct_tf_target_matrix` is about 8 times faster, `construct_model_from_source_weights` about 1.2 times on the NicheNet v2 networks (1.3 times with gene symbols), `construct_ligand_target_matrix` with `remove_direct_links` about 4 times, with `algorithm="SPL"` 4 times and with `algorithm="direct"` 10 times.
+
+### Fixed
+
 - `extraction.average_expression` raises a `TypeError` when `norm_f` doesn't return a `nichenet_matrix`, instead of an unclear error (or a wrong result) during averaging. In the same way, `metrics.log_fold_change` (and so `metrics.group_metrics` and the wrappers with `lfc_denormalize`) raises a `TypeError` when `denormalize` doesn't return a `nichenet_matrix`.
 
-[Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.0.0...HEAD
+[2.0.1]: https://github.com/saeyslab/nichenetpy/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/saeyslab/nichenetpy/compare/v1.0.4...v2.0.0
 [1.0.4]: https://github.com/saeyslab/nichenetpy/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/saeyslab/nichenetpy/compare/v1.0.2...v1.0.3

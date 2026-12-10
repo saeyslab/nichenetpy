@@ -19,7 +19,8 @@ nested cross-validation on the rest, one weight per database, two objectives (ta
 NDCG), the GP sampler with one coordinator, and a stopping rule on the hypervolume. `run_optv3.pbs` runs one search
 with the standard networks of NicheNet v2 (none of the experimental options).
 
-Before the first run: fix `--n_candidates` (the number of candidate ligands per dataset, default 30), and the folds
+Before the first run: fix `--n_candidates` (the number of candidate ligands per dataset, default 30) and the
+non-inferiority margins of `compare` (step 5); the test of step 5 is to be checked by Ruth; and the folds
 are to be designed and checked with la Dani (step 1). A trial of a search in the outer loop (4 training folds, NicheNet v2 networks) takes about 20–50 s
 on one core, depending on the parameters (measured on a PC, not on the HPC).
 
@@ -55,8 +56,9 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
    and the final run on all training data with 3 seeds (it can run at the same time; it is only used if step 5
    decides so). Every search stops when it has converged (at least 500 trials, then less than 1% growth of the
    hypervolume over the last 100); a search that hits the walltime continues from its log when the same job is
-   submitted again. A search in which no trial beats the baseline model stops after 500 trials ("no trial beats the
-   baseline model"): it has finished, with the baseline model as its solution, and isn't submitted again.
+   submitted again. A search whose hypervolume stays 0 (no trial better than the baseline model on both objectives)
+   stops after 500 trials ("the hypervolume stayed 0"): it has finished and isn't submitted again; `select` then
+   usually gives the baseline model as its solution.
 
    ```
    for outer in 0 1 2 3 4 final; do
@@ -90,12 +92,15 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
 
 5. Decide whether the optimization holds up on the held-out folds, with the score files of all 5 held-out folds (the
    decision is fixed in advance: §9.1, point 2). Per ligand, `compare` takes the paired difference between the
-   solution and the baseline model; if the 95% bootstrap interval (resampling ligands) of the mean difference is above
-   0 on both objectives, the final model is the solution of the final run, otherwise the baseline model is shipped:
+   solution and the baseline model, and tests the mean difference per objective (bootstrap intervals, resampling
+   ligands). The final model is the solution of the final run if the solutions are superior on at least one
+   objective (97.5% interval above 0) and non-inferior on both (95% interval above −margin); otherwise the baseline
+   model is shipped. The margins (`--margin target ligand`, in score units or, with `--relative_margin`, as a fraction
+   of the baseline model's mean score) must be fixed before the results are seen; they are not decided yet:
 
    ```
    python run_optimization_optv3.py compare --solution results/outer?_fold?.json \
-       --baseline results/all_ones_fold?.json --out results/compare.json
+       --baseline results/all_ones_fold?.json --margin 0.02 0.02 --relative_margin --out results/compare.json
    ```
 
 6. Evaluate the final model and the baseline model once on the evaluation data (`--on evaluation`), at the very end.

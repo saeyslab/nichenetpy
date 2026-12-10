@@ -24,10 +24,11 @@ search
     (ask-and-tell, one GP) with worker processes, and the stopping rule on the hypervolume.
 select
     Choose the solution of a search from the pooled logs of its seeds (a trial's score doesn't depend on the seed;
-    the logs are checked to have the same setup and the same baseline model scores): the front solutions that beat
-    the baseline model on both objectives (if none does, the baseline model is the solution), normalized against
-    the baseline model, the weighted stress function (0.25 / 0.75) for the compromise solution, the near-optimal
-    trials within one bootstrap standard error that also beat the baseline model, their scored average, otherwise
+    the logs are checked to have the same setup and the same baseline model scores): the front solutions that
+    dominate the baseline model (Pareto dominance; if none does, the baseline model is the solution), normalized
+    against the baseline model, the weighted stress function (0.25 / 0.75) for the compromise solution, the
+    near-optimal trials within one bootstrap standard error that also dominate the baseline model, their scored
+    average, otherwise
     the near-optimal trial closest to all weights 1. The solution is always one of these three models. Database
     weights are averaged and compared to 1 after normalizing them by their maximum (the model doesn't change when
     all weights are multiplied by the same factor; the ligand-signaling and the GRN weights are normalized separately
@@ -38,9 +39,10 @@ score
     weights (`--source_weights`, e.g. nichenetr's) can be scored afterwards with the same setup, as a report only.
 compare
     The decision after the outer loop, from the score files of the solutions and of the baseline model on the
-    held-out folds: per ligand the paired difference (solution minus baseline model); if the 95% bootstrap interval
-    (resampling ligands) of the mean difference is above 0 on both objectives, the final run follows, otherwise the
-    baseline model is shipped.
+    held-out folds: per ligand the paired difference (solution minus baseline model), and a test on the mean
+    difference (bootstrap intervals, resampling ligands). The final run follows if the solutions are superior on at
+    least one objective (97.5% interval above 0) and non-inferior on both (95% interval above -margin, the margins
+    fixed before the results are seen); otherwise the baseline model is shipped.
 
 Example (held-out fold 0; every seed of every held-out fold is a separate search job):
 
@@ -59,7 +61,8 @@ Example (held-out fold 0; every seed of every held-out fold is a separate search
         --out baseline_fold0_scores.json
     (the same for the held-out folds 1 to 4, then)
     python run_optimization_optv3.py compare --solution outer*_scores.json --baseline baseline_fold*_scores.json \
-        --out compare.json
+        --margin 0.02 0.02 --relative_margin --out compare.json
+    (the margins here are an example: they are not decided yet)
 """
 
 import argparse
@@ -698,16 +701,18 @@ def summarize(records):
 
 
 def bootstrap(ligand_scores, n_bootstrap, seed):
-    """Bootstrap over the ligands (whole ligands are resampled): the standard error and the 95% interval of both
-    objectives."""
+    """Bootstrap over the ligands (whole ligands are resampled): the standard error and the 95% and 97.5% intervals
+    (percentile intervals) of both objectives."""
     arr = np.array(list(ligand_scores.values()), dtype=np.float64)
     if len(arr) == 0:
-        return {"se": [np.nan, np.nan], "ci95": [[np.nan, np.nan], [np.nan, np.nan]]}
+        nan_interval = [[np.nan, np.nan], [np.nan, np.nan]]
+        return {"se": [np.nan, np.nan], "ci95": nan_interval, "ci97_5": nan_interval}
     rng = np.random.default_rng(seed)
     means = np.array([np.nanmean(arr[rng.integers(0, len(arr), len(arr))], axis=0) for _ in range(n_bootstrap)])
     return {
         "se": np.std(means, axis=0, ddof=1).tolist(),
         "ci95": np.percentile(means, [2.5, 97.5], axis=0).T.tolist(),
+        "ci97_5": np.percentile(means, [1.25, 98.75], axis=0).T.tolist(),
     }
 
 
@@ -782,8 +787,8 @@ def baseline_trial(trials):
 
 
 def hypervolume_growth(hv_before, hv_now):
-    """The relative growth of the hypervolume: from 0 to 0 no growth (no trial beats the baseline model, the front
-    doesn't change), from 0 to a positive hypervolume infinite growth."""
+    """The relative growth of the hypervolume: from 0 to 0 no growth (no trial is better than the baseline model on
+    both objectives, the front doesn't change), from 0 to a positive hypervolume infinite growth."""
     if hv_before > 0:
         return hv_now / hv_before - 1
     return 0.0 if hv_now == 0 else float("inf")
@@ -792,7 +797,7 @@ def hypervolume_growth(hv_before, hv_now):
 def convergence(study, args):
     """None while the search goes on; otherwise the reason to stop: the hypervolume (from the baseline model's
     scores) grew less than min_growth over the last `window` trials, after at least min_trials trials. A
-    hypervolume that stays 0 (no trial beats the baseline model) counts as no growth."""
+    hypervolume that stays 0 (no trial is better than the baseline model on both objectives) counts as no growth."""
     trials = completed_trials(study)
     ref = baseline_trial(trials)
     n = len(trials)
@@ -808,7 +813,10 @@ def convergence(study, args):
     if growth >= args.min_growth:
         return None
     if hv_now == 0:
-        return f"converged: no trial beats the baseline model after {n} trials (the hypervolume stayed 0)"
+        return (
+            f"converged: the hypervolume stayed 0 after {n} trials "
+            "(no trial is better than the baseline model on both objectives)"
+        )
     return f"converged: the hypervolume grew {growth:.2%} over the last {args.window} trials"
 
 
@@ -981,8 +989,9 @@ def choose(trials, labels, baseline_values, databases, scorer, args):
     """
     The selection steps on a set of trials (one log, or the pooled trials of several logs); labels name the trials in
     the output. Returns the output dict; its "final" is the solution, always one of three models: the scored average,
-    the near-optimal trial closest to all weights 1, or the baseline model when no trial beats it ("model" says
-    which). "Beats the baseline model" means a higher score on both objectives. Database weights are compared and
+    the near-optimal trial closest to all weights 1, or the baseline model when no trial dominates it ("model" says
+    which). "Dominates" is Pareto dominance: at least as good on both objectives and better on one. Database weights
+    are compared and
     averaged after normalizing each group of weights that shares a redundant scale (weight_groups).
     """
     values = np.array([t.values for t in trials], dtype=np.float64)
@@ -990,8 +999,9 @@ def choose(trials, labels, baseline_values, databases, scorer, args):
     groups = weight_groups(scorer, databases)
     baseline = baseline_trial(trials)
 
-    def beats_baseline(v):
-        return bool(np.all(np.asarray(v) > baseline_values))
+    def dominates_baseline(v):
+        v = np.asarray(v)
+        return bool(np.all(v >= baseline_values) and np.any(v > baseline_values))
 
     def trial_solution(model, i):
         t = trials[i]
@@ -1015,34 +1025,45 @@ def choose(trials, labels, baseline_values, databases, scorer, args):
             "values": list(t.values),
             "ligand_scores": t.user_attrs["ligand_scores"],
             "origin_values": t.user_attrs["origin_values"],
-            "beats_baseline_model": False,
+            "dominates_baseline_model": False,
         }
 
-    # step 0/1: the front solutions that beat the baseline model, normalized against it; if there are none, the
-    # baseline model is the solution
+    # step 1: the front solutions that dominate the baseline model; if there are none, the baseline model is the
+    # solution
     front = pareto_front(values)
-    better = [i for i in front if beats_baseline(values[i])]
+    better = [i for i in front if dominates_baseline(values[i])]
     out["front_size"] = len(front)
-    out["front_beating_baseline"] = len(better)
+    out["front_dominating_baseline"] = len(better)
     if len(better) == 0:
-        out["final"] = baseline_model_solution("no trial beats it on both objectives")
+        out["final"] = baseline_model_solution("no trial dominates it")
         return out
+    # step 2: normalized against the baseline model, the weighted stress function picks the compromise solution. An
+    # objective on which no kept solution is better than the baseline model has no spread (possible with dominance:
+    # they all tie the baseline model on it); it is left out, and the best solution on the other objective is taken
     best = values[better].max(axis=0)
-    normalized = (values[better] - baseline_values) / (best - baseline_values)
-    chosen = better[choose_pareto_optimal_solution(normalized.tolist(), args.wsf_weights)]
-    equal = better[choose_pareto_optimal_solution(normalized.tolist(), (1.0, 1.0))]
+    spread = best > baseline_values
+
+    def pick(weights):
+        if np.all(spread):
+            normalized = (values[better] - baseline_values) / (best - baseline_values)
+            return better[choose_pareto_optimal_solution(normalized.tolist(), weights)]
+        k = int(np.flatnonzero(spread)[0])
+        return better[int(np.argmax(values[better][:, k]))]
+
+    chosen = pick(args.wsf_weights)
+    equal = pick((1.0, 1.0))
     compromise = trials[chosen]
     out["compromise_solution"] = {"trial": labels[chosen], "values": values[chosen].tolist()}
     out["equal_weights_compromise"] = {"trial": labels[equal], "values": values[equal].tolist()}
-    # step 2: the near-optimal trials, within one bootstrap standard error of the compromise solution on both
-    # objectives; with the rule "beat_baseline" (current plan) they must also beat the baseline model
+    # step 3: the near-optimal trials, within one bootstrap standard error of the compromise solution on both
+    # objectives; with the rule "dominate_baseline" (current plan) they must also dominate the baseline model
     se = np.array(
         bootstrap(compromise.user_attrs["ligand_scores"], args.n_bootstrap, args.bootstrap_seed)["se"]
     )
     out["standard_error"] = se.tolist()
     near = [i for i in range(len(trials)) if np.all(values[i] >= values[chosen] - se)]
-    if args.near_optimal_rule == "beat_baseline":
-        near = [i for i in near if beats_baseline(values[i])]
+    if args.near_optimal_rule == "dominate_baseline":
+        near = [i for i in near if dominates_baseline(values[i])]
     out["near_optimal_trials"] = [labels[i] for i in near]
     # the average of the normalized parameters, scored with the scoring units and settings of the search
     params = list(compromise.params.keys())
@@ -1051,11 +1072,12 @@ def choose(trials, labels, baseline_values, databases, scorer, args):
     hp = {k: average[k] for k in HYPERPARAMETER_RANGES}
     average_score = scorer.score(scorer.source_weights(average), hp)
     out["average"] = {"params": average, "values": average_score["values"]}
-    # step 3: the average if it isn't distinguishably worse than the compromise solution (and, with "beat_baseline",
-    # beats the baseline model), otherwise the near-optimal trial closest to all weights 1 (normalized weights)
+    # step 4: the average if it isn't distinguishably worse than the compromise solution (and, with
+    # "dominate_baseline", dominates the baseline model), otherwise the near-optimal trial closest to all weights 1
+    # (normalized weights)
     accept = np.all(np.array(average_score["values"]) >= values[chosen] - se)
-    if args.near_optimal_rule == "beat_baseline":
-        accept = accept and beats_baseline(average_score["values"])
+    if args.near_optimal_rule == "dominate_baseline":
+        accept = accept and dominates_baseline(average_score["values"])
     if accept:
         final = {
             "model": "scored average",
@@ -1067,10 +1089,10 @@ def choose(trials, labels, baseline_values, databases, scorer, args):
     else:
         closest = min(range(len(near)), key=lambda j: sum((norm[j][db] - 1) ** 2 for db in databases))
         final = trial_solution("near-optimal trial closest to all weights 1", near[closest])
-    final["beats_baseline_model"] = beats_baseline(final["values"])
-    if not final["beats_baseline_model"]:
+    final["dominates_baseline_model"] = dominates_baseline(final["values"])
+    if not final["dominates_baseline_model"]:
         # only possible with the rule "fallback_to_baseline": the baseline model is the solution then
-        final = baseline_model_solution("the chosen model doesn't beat it on both objectives")
+        final = baseline_model_solution("the chosen model doesn't dominate it")
     out["final"] = final
     return out
 
@@ -1179,10 +1201,17 @@ def run_score(args):
 
 def run_compare(args):
     """
-    The decision after the outer loop: per ligand, the paired difference between the score of the solution of its
-    held-out fold's search and the score of the baseline model on that fold. If the 95% bootstrap interval
-    (resampling ligands) of the mean difference is above 0 on both objectives, the final run follows; otherwise the
-    baseline model is shipped.
+    The decision after the outer loop, a test on the paired differences: per ligand and objective, the score of the
+    solution of its held-out fold's search minus the score of the baseline model on that fold. The test statistic is
+    the mean difference over the ligands, per objective, with bootstrap intervals (resampling ligands).
+
+    - superiority, per objective (null hypothesis: mean difference <= 0): rejected if the lower bound of the 97.5%
+      interval is above 0 (one-sided 1.25%, Bonferroni over the two objectives);
+    - non-inferiority, per objective (null hypothesis: mean difference <= -margin): rejected if the lower bound of the
+      95% interval is above -margin (one-sided 2.5%).
+
+    The final run follows if the solutions are superior on at least one objective and non-inferior on both (the
+    overall level is at most 2.5%); otherwise the baseline model is shipped.
     """
 
     def load(paths, kind):
@@ -1230,21 +1259,41 @@ def run_compare(args):
         }
 
     mean = np.nanmean(np.array(list(differences.values())), axis=0).tolist()
+    baseline_mean = np.nanmean(
+        np.array([score for _, res in baselines.values() for score in res["ligand_scores"].values()], dtype=np.float64),
+        axis=0,
+    ).tolist()
+    # the margins in score units (a fraction of the baseline model's mean score with --relative_margin)
+    margin = [m * b for m, b in zip(args.margin, baseline_mean, strict=True)] if args.relative_margin else args.margin
     boot = bootstrap(differences, args.n_bootstrap, args.bootstrap_seed)
-    beats = bool(all(boot["ci95"][j][0] > 0 for j in range(len(OBJECTIVES))))
-    decision = "final run" if beats else "ship the baseline model"
+    superior = [bool(boot["ci97_5"][j][0] > 0) for j in range(len(OBJECTIVES))]
+    non_inferior = [bool(boot["ci95"][j][0] > -margin[j]) for j in range(len(OBJECTIVES))]
+    # statistical dominance: superior on at least one objective, non-inferior on both
+    statistically_dominates = any(superior) and all(non_inferior)
+    decision = "final run" if statistically_dominates else "ship the baseline model"
     out = {
         "objectives": list(OBJECTIVES),
         "n_ligands": len(differences),
         "mean_difference": mean,
+        "baseline_model_mean": baseline_mean,
+        "margin": margin,
+        "relative_margin": args.margin if args.relative_margin else None,
         "bootstrap": boot,
-        "beats_baseline_model": beats,
+        "superior": superior,
+        "non_inferior": non_inferior,
+        "statistically_dominates_baseline_model": statistically_dominates,
         "decision": decision,
         "parts": per_part,
     }
     for j, objective in enumerate(OBJECTIVES):
         low, high = boot["ci95"][j]
-        print(f"{objective}: mean paired difference {mean[j]:.4f}, 95% interval [{low:.4f}, {high:.4f}]", flush=True)
+        low975, high975 = boot["ci97_5"][j]
+        print(
+            f"{objective}: mean paired difference {mean[j]:.4f}, 97.5% interval [{low975:.4f}, {high975:.4f}] "
+            f"(superior: {superior[j]}), 95% interval [{low:.4f}, {high:.4f}] vs margin -{margin[j]:.4f} "
+            f"(non-inferior: {non_inferior[j]})",
+            flush=True,
+        )
     if not all(part.startswith("fold:") for part in solutions):
         print("note: the decision is meant for the held-out folds (fold:k), not for the evaluation data", flush=True)
     print(f"{len(differences)} ligands in {len(solutions)} parts; decision: {decision}", flush=True)
@@ -1368,11 +1417,11 @@ def main():
     p.add_argument("--bootstrap_seed", type=int, default=0)
     p.add_argument(
         "--near_optimal_rule",
-        help="beat_baseline (current plan): the near-optimal trials, and an accepted average, must also beat the "
-        "baseline model; fallback_to_baseline (a variant to compare on the held-out folds): they needn't, and the "
-        "baseline model is the solution if the chosen model doesn't beat it",
-        choices=("beat_baseline", "fallback_to_baseline"),
-        default="beat_baseline",
+        help="dominate_baseline (current plan): the near-optimal trials, and an accepted average, must also dominate "
+        "the baseline model; fallback_to_baseline (a variant to compare on the held-out folds): they needn't, and "
+        "the baseline model is the solution if the chosen model doesn't dominate it",
+        choices=("dominate_baseline", "fallback_to_baseline"),
+        default="dominate_baseline",
     )
     p.add_argument(
         "--max_trials", help="use only the first n completed trials of each log (to compare runs)", type=int, default=None
@@ -1397,8 +1446,22 @@ def main():
 
     p = sub.add_parser(
         "compare",
-        help="the decision after the outer loop: do the solutions beat the baseline model on the held-out folds "
-        "(paired per ligand)?",
+        help="the decision after the outer loop: do the solutions statistically dominate the baseline model on the held-out "
+        "folds (paired per ligand: superior on at least one objective, non-inferior on both)?",
+    )
+    p.add_argument(
+        "--margin",
+        help="the non-inferiority margins (target, ligand): the largest loss against the baseline model that is "
+        "accepted, in score units (a fraction of the baseline model's mean score with --relative_margin); fixed "
+        "before the results are seen",
+        type=float,
+        nargs=2,
+        required=True,
+    )
+    p.add_argument(
+        "--relative_margin",
+        help="the margins are fractions of the baseline model's mean score on the held-out folds",
+        action="store_true",
     )
     p.add_argument("--solution", help="the score files of the solutions, one per held-out fold", nargs="+", required=True)
     p.add_argument(
