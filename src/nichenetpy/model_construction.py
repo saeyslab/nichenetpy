@@ -583,11 +583,7 @@ def construct_ligand_tf_matrix(
             complete_matrix.append(spl_matrix.mean(axis=0))
     elif algorithm == "direct":
         all_ligands = set(chain(*ligands))
-        lig_lig = (
-            lr_sig[["from", "weight"]][lr_sig["from"].isin(all_ligands)]
-            .groupby("from", as_index=False)
-            .max()
-        )
+        lig_lig = lr_sig[["from", "weight"]][lr_sig["from"].isin(all_ligands)].groupby("from", as_index=False).max()
         lig_lig = lig_lig.drop_duplicates()
         all_ligands_lst = list(all_ligands)
         lig_lig = lig_lig.merge(pd.DataFrame({"from": all_ligands_lst, "to": all_ligands_lst}), on="from", how="inner")

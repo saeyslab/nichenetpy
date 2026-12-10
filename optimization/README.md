@@ -30,25 +30,25 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
    pickle needs pyarrow).
 
    a. Draw a random draft, grouped by ligand (grouping by ligand and series puts 166 of the 389 ligands in one group),
-      as a starting point. It writes `split/draft_assignment.csv` (`name`, `part`, `ligand`, `origin`):
+   as a starting point. It writes `split/draft_assignment.csv` (`name`, `part`, `ligand`, `origin`):
 
-      ```
-      POOL="--pool D:/Data/nichenetpy/v3/golden_standard/evaluation/datasets/all_evaluation_data.pkl \
-          --metadata D:/Data/nichenetpy/v3/golden_standard/GS_metadata_lignature_added.csv --origin_column database"
-      python run_optimization_optv3.py split --draft $POOL --out split/draft
-      ```
+   ```
+   POOL="--pool D:/Data/nichenetpy/v3/golden_standard/evaluation/datasets/all_evaluation_data.pkl \
+       --metadata D:/Data/nichenetpy/v3/golden_standard/GS_metadata_lignature_added.csv --origin_column database"
+   python run_optimization_optv3.py split --draft $POOL --out split/draft
+   ```
 
    b. Review and edit the `part` column with la Dani (`evaluation`, a fold number `0`…`4`, or `excluded`), e.g. put
-      related ligands (one family, shared receptors) in the same part, and save it as `split/parts.csv`. Keep this
-      file under version control.
+   related ligands (one family, shared receptors) in the same part, and save it as `split/parts.csv`. Keep this
+   file under version control.
    c. Check it and write the split that the searches read:
 
-      ```
-      python run_optimization_optv3.py split --assignment split/parts.csv $POOL --out split/optv3
-      ```
+   ```
+   python run_optimization_optv3.py split --assignment split/parts.csv $POOL --out split/optv3
+   ```
 
-      This stops with an error if a dataset is assigned twice or not at all, or if the datasets of a ligand are in
-      more than one part. It warns if a data source is missing from the evaluation data or if the folds are unbalanced.
+   This stops with an error if a dataset is assigned twice or not at all, or if the datasets of a ligand are in
+   more than one part. It warns if a data source is missing from the evaluation data or if the folds are unbalanced.
 
    Copy `split/optv3.json` and `split/optv3_data.pkl` to `$VSC_SCRATCH_VO_USER/nichenetpy/optv3/split/` and the
    script to `$VSC_HOME/nichenetpy`.
