@@ -31,6 +31,20 @@ def _sum_weights(df: pd.DataFrame, source_weights: pd.DataFrame) -> pd.DataFrame
     )
 
 
+def _network_genes(lr_sig: pd.DataFrame, gr: pd.DataFrame) -> list[gene_t]:
+    # the sorted genes of both networks; unique on the arrays (hashing, vectorized), tolist gives Python objects;
+    # empty columns are left out, their dtype (e.g. float64 of an empty frame) would change that of the genes
+    columns = [c.to_numpy() for c in (lr_sig["from"], lr_sig["to"], gr["from"], gr["to"]) if len(c) > 0]
+    if len(columns) == 0:
+        return []
+    return sorted(pd.unique(np.concatenate(columns)).tolist())
+
+
+def _gene_ids(genes: pd.Index, values: pd.Series) -> np.ndarray[Any, np.dtype[np.intp]]:
+    # the position of each value in genes (unique, contains every value), vectorized instead of a dict lookup per edge
+    return genes.get_indexer(pd.Index(values))
+
+
 def construct_weighted_networks(
     lr_network: pd.DataFrame,
     sig_network: pd.DataFrame,
@@ -471,9 +485,9 @@ def construct_ligand_tf_matrix(
     _check_ppr_implementation(ppr_implementation)
     lr_sig = weighted_networks["lr_sig"]
     gr = weighted_networks["gr"]
-    gene2id_keys = set(chain(lr_sig["from"].tolist(), lr_sig["to"].tolist(), gr["from"].tolist(), gr["to"].tolist()))
-    all_genes: list[GeneSymbol] = sorted(gene2id_keys)
+    all_genes: list[GeneSymbol] = _network_genes(lr_sig, gr)
     gene2id = dict(zip(all_genes, range(len(all_genes)), strict=True))
+    gene_index = pd.Index(all_genes)
     requested = []
     for _ligands in ligands:
         # a ligand or combination is an Iterable of genes, a str would be split into its characters
@@ -483,7 +497,7 @@ def construct_ligand_tf_matrix(
     named_ligands = [
         (
             _combination_name(_ligands) if len(_ligands) > 1 else _ligands[0],
-            [e for e in _ligands if e in gene2id_keys],
+            [e for e in _ligands if e in gene2id],
         )
         for _ligands in requested
         if len(_ligands) > 0
@@ -522,7 +536,7 @@ def construct_ligand_tf_matrix(
         lr_sig_mat = csr_array(
             (
                 lr_sig["weight"].to_numpy(dtype=np.float64),
-                (lr_sig["from"].map(gene2id).to_numpy(), lr_sig["to"].map(gene2id).to_numpy()),
+                (_gene_ids(gene_index, lr_sig["from"]), _gene_ids(gene_index, lr_sig["to"])),
             ),
             shape=(len(gene2id), len(gene2id)),
         )
@@ -552,7 +566,7 @@ def construct_ligand_tf_matrix(
         lr_sig_mat = csr_array(
             (
                 [1 / e for e in lr_sig["weight"]],
-                (lr_sig["from"].apply(lambda x: gene2id[x]), lr_sig["to"].apply(lambda x: gene2id[x])),
+                (_gene_ids(gene_index, lr_sig["from"]), _gene_ids(gene_index, lr_sig["to"])),
             ),
             shape=(len(gene2id), len(gene2id)),
         )
@@ -569,18 +583,14 @@ def construct_ligand_tf_matrix(
             complete_matrix.append(spl_matrix.mean(axis=0))
     elif algorithm == "direct":
         all_ligands = set(chain(*ligands))
-        lig_lig = (
-            lr_sig[["from", "weight"]][[fr in all_ligands for fr in lr_sig["from"]]]
-            .groupby("from", as_index=False)
-            .max()
-        )
+        lig_lig = lr_sig[["from", "weight"]][lr_sig["from"].isin(all_ligands)].groupby("from", as_index=False).max()
         lig_lig = lig_lig.drop_duplicates()
         all_ligands_lst = list(all_ligands)
         lig_lig = lig_lig.merge(pd.DataFrame({"from": all_ligands_lst, "to": all_ligands_lst}), on="from", how="inner")
         # a self-link that is already in lr_sig is kept, the sparse matrix sums it with the added one (as in NicheNetR)
         lr_sig = pd.concat((lr_sig, lig_lig))
         lr_sig_mat = csr_array(
-            (lr_sig["weight"], (lr_sig["from"].apply(lambda x: gene2id[x]), lr_sig["to"].apply(lambda x: gene2id[x]))),
+            (lr_sig["weight"], (_gene_ids(gene_index, lr_sig["from"]), _gene_ids(gene_index, lr_sig["to"]))),
             shape=(len(gene2id), len(gene2id)),
         )
         complete_matrix = []
@@ -656,19 +666,17 @@ def construct_tf_target_matrix(
         raise TypeError(f"column_major should have type bool, was {type(column_major)}")
     lr_sig = weighted_networks["lr_sig"]
     gr = weighted_networks["gr"]
-    all_genes = sorted(
-        set(chain(lr_sig["from"].tolist(), lr_sig["to"].tolist(), gr["from"].tolist(), gr["to"].tolist()))
-    )
-    gene2id = dict(zip(all_genes, range(len(all_genes)), strict=True))
-    fr = gr["from"].apply(lambda x: gene2id[x])
+    all_genes = _network_genes(lr_sig, gr)
+    gene_index = pd.Index(all_genes)
+    fr = _gene_ids(gene_index, gr["from"])
     grn_matrix = (csc_array if column_major else csr_array)(
-        (gr["weight"], (fr, gr["to"].apply(lambda x: gene2id[x]))), shape=(len(gene2id), len(gene2id))
+        (gr["weight"], (fr, _gene_ids(gene_index, gr["to"]))), shape=(len(all_genes), len(all_genes))
     )
     row_names = all_genes
     col_names = all_genes
     if standalone_output:
         # keep only regulators with gene regulatory interactions
-        rows = sorted(set(fr))
+        rows = np.unique(fr).tolist()
         grn_matrix = subset_matrix(grn_matrix, rows=rows)
         row_names = [row_names[i] for i in rows]
     return (grn_matrix, row_names, col_names)
@@ -710,13 +718,11 @@ def _split_tft_direct(
     scipy.sparse.csr_array
         the tf-target matrix without the direct links
     """
-    tf2id = dict(zip(grn_rows, range(len(grn_rows)), strict=True))
-    target2id = dict(zip(grn_cols, range(len(grn_cols)), strict=True))
     direct_links = gr_network[gr_network["from"].isin(direct_regulators)]
     mask = csr_array(
         (
             np.ones(len(direct_links), dtype=bool),
-            (direct_links["from"].map(tf2id).to_numpy(), direct_links["to"].map(target2id).to_numpy()),
+            (_gene_ids(pd.Index(grn_rows), direct_links["from"]), _gene_ids(pd.Index(grn_cols), direct_links["to"])),
         ),
         shape=tft_matrix.shape,
     )
@@ -999,16 +1005,12 @@ def construct_ligand_target_matrix(  # type: ignore
         raise ValueError(f"damping_factor should be at least 0 and smaller than 1, was {damping_factor}")
     if remove_direct_links == "ligand":
         weighted_networks = {k: v.copy() for k, v in weighted_networks.items()}
-        rm_set = set(lr_network["from"])
-        weighted_networks["gr"] = weighted_networks["gr"][
-            weighted_networks["gr"]["from"].apply(lambda x: x not in rm_set)
-        ]
+        rm_set = set(lr_network["from"].tolist())
+        weighted_networks["gr"] = weighted_networks["gr"][~weighted_networks["gr"]["from"].isin(rm_set)]
     elif remove_direct_links == "ligand_receptor":
         weighted_networks = {k: v.copy() for k, v in weighted_networks.items()}
-        rm_set = set(chain(lr_network["from"], lr_network["to"]))
-        weighted_networks["gr"] = weighted_networks["gr"][
-            weighted_networks["gr"]["from"].apply(lambda x: x not in rm_set)
-        ]
+        rm_set = set(chain(lr_network["from"].tolist(), lr_network["to"].tolist()))
+        weighted_networks["gr"] = weighted_networks["gr"][~weighted_networks["gr"]["from"].isin(rm_set)]
     elif remove_direct_links != "no":
         raise ValueError(
             f"remove_direct_links should be in ['no', 'ligand', 'ligand_receptor'], was {remove_direct_links}"

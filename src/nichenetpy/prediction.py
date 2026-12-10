@@ -349,11 +349,27 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         """
         _check_iterable(target_evaluation_metrics, "target_evaluation_metrics", "metric names")
         ligand = _as_ligand(ligand, "ligand")
+        return self._evaluate_target_predictions((ligand,), response, target_evaluation_metrics)[0]
+
+    def _evaluate_target_predictions(
+        self,
+        ligands: Iterable[GeneSymbol | GeneCombination[GeneSymbol]],
+        response: dict[GeneSymbol, int],
+        target_evaluation_metrics: Iterable[target_eval_metric_t],
+    ) -> list[dict[target_eval_metric_t, float]]:
+        # evaluate_target_prediction for several ligands and one response: the genes of the response are matched to
+        # the ligand-target matrix once, instead of once per ligand (the results are the same)
         if not isinstance(response, dict):
             raise TypeError(f"response should have type dict, was {type(response)}")
         genes, rows = self._shared_genes(response.keys())
         resp = np.array([response[gene] for gene in genes])
-        return calculate_evaluation_metrics(self.get_col(ligand, is_index=False)[rows], resp, target_evaluation_metrics)
+        rows = np.asarray(rows, dtype=np.intp)
+        return [
+            calculate_evaluation_metrics(
+                self.get_col(_as_ligand(ligand, "ligand"), is_index=False)[rows], resp, target_evaluation_metrics
+            )
+            for ligand in ligands
+        ]
 
     def _shared_genes(self, genes: Iterable[GeneSymbol]) -> tuple[list[GeneSymbol], list[int]]:
         # the genes that are both in genes and in the ligand-target matrix, sorted (predictions and responses are matched

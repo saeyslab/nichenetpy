@@ -172,34 +172,33 @@ def evaluate_model(
         ligand_name=ligand_name,
         de_genes_name=de_genes_name,
     )
-    for setting_id, setting in evaluation_data.items():
-        performances_target_prediction["setting"].append(setting_id)
-        performances_target_prediction["ligand"].append(setting[ligand_name])
-        for k, v in predictor.evaluate_target_prediction(
-            (
-                setting[ligand_name]  # type: ignore
-                if not isinstance(setting[ligand_name], (list, tuple))
-                else _combination_name(setting[ligand_name])
-            ),
-            setting[de_genes_name],
-            target_evaluation_metrics,
-        ).items():
-            performances_target_prediction[k].append(v)
-    performances_target_prediction = pd.DataFrame(performances_target_prediction)
     # sorted, so the rows and the results don't depend on the iteration order of a set
     all_ligands = sorted(evaluation_data.get_ligands(combination=False))
     ligand_importances = {"setting": [], "test_ligand": [], "true_ligand": []}
     for met in target_evaluation_metrics:
         ligand_importances[met] = []
     for setting_id, setting in evaluation_data.items():
-        for ligand in all_ligands:
+        # the true ligand (for the target prediction) and all ligands (the ligand importances) are evaluated on the
+        # response of the setting together, so its genes are matched to the model once
+        true_ligand = (
+            setting[ligand_name]
+            if not isinstance(setting[ligand_name], (list, tuple))
+            else _combination_name(setting[ligand_name])
+        )
+        true_res, *ligand_res = predictor._evaluate_target_predictions(
+            [true_ligand, *all_ligands], setting[de_genes_name], target_evaluation_metrics
+        )
+        performances_target_prediction["setting"].append(setting_id)
+        performances_target_prediction["ligand"].append(setting[ligand_name])
+        for k, v in true_res.items():
+            performances_target_prediction[k].append(v)
+        for ligand, res in zip(all_ligands, ligand_res, strict=True):
             ligand_importances["setting"].append(setting_id)
             ligand_importances["test_ligand"].append(ligand)
             ligand_importances["true_ligand"].append(setting[ligand_name])
-            for k, v in predictor.evaluate_target_prediction(
-                ligand, setting[de_genes_name], target_evaluation_metrics
-            ).items():
+            for k, v in res.items():
                 ligand_importances[k].append(v)
+    performances_target_prediction = pd.DataFrame(performances_target_prediction)
     ligand_importances = pd.DataFrame(ligand_importances)
     performances_ligand_prediction_single = [
         e
