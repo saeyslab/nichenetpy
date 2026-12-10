@@ -140,9 +140,7 @@ def _binary_curve(
     return fps, tps
 
 
-def _aupr_from_curve(
-    fps: np.ndarray[Any, np.dtype[np.float64]], tps: np.ndarray[Any, np.dtype[np.float64]]
-) -> float:
+def _aupr_from_curve(fps: np.ndarray[Any, np.dtype[np.float64]], tps: np.ndarray[Any, np.dtype[np.float64]]) -> float:
     # the area under the precision-recall curve, as scikit-learn's precision_recall_curve (drop_intermediate=False)
     # followed by the trapezoid rule of _auc_reverse
     ps = tps + fps
@@ -151,9 +149,7 @@ def _aupr_from_curve(
     return _auc_reverse(np.concatenate([recall[::-1], [0.0]]), np.concatenate([precision[::-1], [1.0]]))
 
 
-def _auroc_from_curve(
-    fps: np.ndarray[Any, np.dtype[np.float64]], tps: np.ndarray[Any, np.dtype[np.float64]]
-) -> float:
+def _auroc_from_curve(fps: np.ndarray[Any, np.dtype[np.float64]], tps: np.ndarray[Any, np.dtype[np.float64]]) -> float:
     # the area under the roc-curve, as scikit-learn's roc_curve (drop_intermediate=True) followed by the trapezoid rule
     # of _auc_reverse (which adds the terms one by one, as np.cumsum does)
     if len(fps) > 2:

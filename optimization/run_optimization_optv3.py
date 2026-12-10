@@ -118,7 +118,8 @@ OBJECTIVES = ("target_aupr_corrected", "ligand_ndcg")
 def read_settings_file(path):
     """The datasets of a settings file as (name, ligand, response) tuples: a json file with a "settings" list (the
     format of the NicheNet v2 training files), or a pickle with an EvaluationData or a dict with an EvaluationData
-    under "data" (the format of the optv2 training files)."""
+    under "data" (the format of the optv2 training files).
+    """
     ext = path.rsplit(".", 1)[-1]
     if ext == "json":
         with open(path, "rb") as file:
@@ -251,10 +252,12 @@ def run_split(args):
         origin_of = metadata_column(metadata, args.name_column, args.origin_column)
         missing = [name for name in datasets if name not in origin_of]
         if len(missing) > 0:
-            raise ValueError(f"{len(missing)} datasets have no {args.origin_column} in the metadata, e.g. {missing[:3]}")
+            raise ValueError(
+                f"{len(missing)} datasets have no {args.origin_column} in the metadata, e.g. {missing[:3]}"
+            )
         for name, d in datasets.items():
             d["origin"] = origin_of[name]
-        origins = sorted(set(origin_of[name] for name in datasets))
+        origins = sorted({origin_of[name] for name in datasets})
     if args.assignment is not None:
         evaluation, folds, excluded = read_assignment(args.assignment, args.name_column, args.part_column, datasets)
         largest = None
@@ -528,7 +531,9 @@ class Scorer:
         needed = set(chain.from_iterable(names for _, names in units))
         missing = needed.difference(data["datasets"])
         if len(missing) > 0:
-            raise ValueError(f"{len(missing)} datasets of the split aren't in the data file, e.g. {sorted(missing)[:3]}")
+            raise ValueError(
+                f"{len(missing)} datasets of the split aren't in the data file, e.g. {sorted(missing)[:3]}"
+            )
         ligand_genes = {m for n in needed for m in ligand_members(data["datasets"][n]["ligand"])}
         network_genes = set()
         for network in (lr_network, sig_network, gr_network):
@@ -678,7 +683,8 @@ class Scorer:
 
 def summarize(records):
     """The objectives from the per-dataset scores: the median per ligand, then the mean over the ligands (NaN left
-    out); also per origin (data source), and the per-ligand medians (for the bootstrap)."""
+    out); also per origin (data source), and the per-ligand medians (for the bootstrap).
+    """
     if len(records) == 0:
         return {"values": [0.0, 0.0], "ligand_scores": {}, "origin_values": {}, "n_datasets": 0}
     df = pd.DataFrame(records, columns=["ligand", "origin", "target", "ligand_score"])
@@ -702,7 +708,8 @@ def summarize(records):
 
 def bootstrap(ligand_scores, n_bootstrap, seed):
     """Bootstrap over the ligands (whole ligands are resampled): the standard error and the 95% and 97.5% intervals
-    (percentile intervals) of both objectives."""
+    (percentile intervals) of both objectives.
+    """
     arr = np.array(list(ligand_scores.values()), dtype=np.float64)
     if len(arr) == 0:
         nan_interval = [[np.nan, np.nan], [np.nan, np.nan]]
@@ -788,7 +795,8 @@ def baseline_trial(trials):
 
 def hypervolume_growth(hv_before, hv_now):
     """The relative growth of the hypervolume: from 0 to 0 no growth (no trial is better than the baseline model on
-    both objectives, the front doesn't change), from 0 to a positive hypervolume infinite growth."""
+    both objectives, the front doesn't change), from 0 to a positive hypervolume infinite growth.
+    """
     if hv_before > 0:
         return hv_now / hv_before - 1
     return 0.0 if hv_now == 0 else float("inf")
@@ -797,7 +805,8 @@ def hypervolume_growth(hv_before, hv_now):
 def convergence(study, args):
     """None while the search goes on; otherwise the reason to stop: the hypervolume (from the baseline model's
     scores) grew less than min_growth over the last `window` trials, after at least min_trials trials. A
-    hypervolume that stays 0 (no trial is better than the baseline model on both objectives) counts as no growth."""
+    hypervolume that stays 0 (no trial is better than the baseline model on both objectives) counts as no growth.
+    """
     trials = completed_trials(study)
     ref = baseline_trial(trials)
     n = len(trials)
@@ -975,7 +984,8 @@ def weight_groups(scorer, databases):
 
 def normalize_weights(params, groups):
     """The parameters with the database weights of every group divided by their maximum (the same model); the
-    hyperparameters, and a group whose weights are all 0, are left as they are."""
+    hyperparameters, and a group whose weights are all 0, are left as they are.
+    """
     out = dict(params)
     for group in groups:
         top = max(params[db] for db in group)
@@ -1057,9 +1067,7 @@ def choose(trials, labels, baseline_values, databases, scorer, args):
     out["equal_weights_compromise"] = {"trial": labels[equal], "values": values[equal].tolist()}
     # step 3: the near-optimal trials, within one bootstrap standard error of the compromise solution on both
     # objectives; with the rule "dominate_baseline" (current plan) they must also dominate the baseline model
-    se = np.array(
-        bootstrap(compromise.user_attrs["ligand_scores"], args.n_bootstrap, args.bootstrap_seed)["se"]
-    )
+    se = np.array(bootstrap(compromise.user_attrs["ligand_scores"], args.n_bootstrap, args.bootstrap_seed)["se"])
     out["standard_error"] = se.tolist()
     near = [i for i in range(len(trials)) if np.all(values[i] >= values[chosen] - se)]
     if args.near_optimal_rule == "dominate_baseline":
@@ -1116,7 +1124,7 @@ def run_select(args):
     scorer = Scorer(config)
     # the pooled trials, with the baseline model once (it is the same trial in every log)
     pooled, labels = [], []
-    for j, (path, _, trials) in enumerate(logs):
+    for j, (_, _, trials) in enumerate(logs):
         for t in trials:
             if j > 0 and t.user_attrs.get("baseline", False):
                 continue
@@ -1129,7 +1137,10 @@ def run_select(args):
     }
     if len(logs) > 1:
         out["per_seed"] = [
-            {"log": os.path.abspath(path), **choose(trials, [f"trial {t.number}" for t in trials], baseline_values, databases, scorer, args)}
+            {
+                "log": os.path.abspath(path),
+                **choose(trials, [f"trial {t.number}" for t in trials], baseline_values, databases, scorer, args),
+            }
             for path, _, trials in logs
         ]
     final = out["final"]
@@ -1155,7 +1166,9 @@ def run_score(args):
     if args.data_file is None:
         args.data_file = split["data_file"]
     if args.on == "evaluation":
-        print("note: the evaluation data is used once, to evaluate the final model (and the baseline model)", flush=True)
+        print(
+            "note: the evaluation data is used once, to evaluate the final model (and the baseline model)", flush=True
+        )
     elif not args.on.startswith("fold:"):
         raise ValueError("--on should be fold:k or evaluation")
     scorer = Scorer(scorer_config(args, units_of(split, args.on)))
@@ -1355,7 +1368,9 @@ def main():
     )
     p.add_argument("--part_column", help="the column with the part in --assignment", default="part")
     p.add_argument("--pool", help="a settings file (json or pkl) of the pool", action="append", required=True)
-    p.add_argument("--origin", help="the data source of each --pool file (e.g. NicheNetV2, Lignature)", action="append", default=[])
+    p.add_argument(
+        "--origin", help="the data source of each --pool file (e.g. NicheNetV2, Lignature)", action="append", default=[]
+    )
     p.add_argument(
         "--group_by",
         help="--draft only. ligand_and_series: datasets that share a ligand or a series (--group_column) are kept "
@@ -1364,14 +1379,18 @@ def main():
         default="ligand",
     )
     p.add_argument("--metadata", help="a csv, tsv or pandas pickle with metadata of the datasets (series, source)")
-    p.add_argument("--name_column", help="the column with the dataset names in --metadata and --assignment", default="name")
+    p.add_argument(
+        "--name_column", help="the column with the dataset names in --metadata and --assignment", default="name"
+    )
     p.add_argument("--group_column", help="--draft only: the column with the series in --metadata", default="dataAcc")
     p.add_argument(
         "--origin_column",
         help="the column with the data source in --metadata (overrides --origin), e.g. database",
         default=None,
     )
-    p.add_argument("--eval_fraction", help="--draft only: the share of the ligands in the evaluation data", type=float, default=0.2)
+    p.add_argument(
+        "--eval_fraction", help="--draft only: the share of the ligands in the evaluation data", type=float, default=0.2
+    )
     p.add_argument("--n_folds", help="--draft only: the number of folds", type=int, default=5)
     p.add_argument("--seed", help="--draft only: the seed of the draft", type=int, default=0)
     p.add_argument(
@@ -1399,20 +1418,34 @@ def main():
         default=True,
     )
     p.add_argument("--min_trials", help="stopping: the minimum number of trials", type=int, default=500)
-    p.add_argument("--window", help="stopping: the number of trials over which the growth is measured", type=int, default=100)
-    p.add_argument("--min_growth", help="stopping: the minimum relative growth of the hypervolume", type=float, default=0.01)
     p.add_argument(
-        "--max_trials", help="stop after this many completed trials (for tests; default: no maximum)", type=int, default=None
+        "--window", help="stopping: the number of trials over which the growth is measured", type=int, default=100
+    )
+    p.add_argument(
+        "--min_growth", help="stopping: the minimum relative growth of the hypervolume", type=float, default=0.01
+    )
+    p.add_argument(
+        "--max_trials",
+        help="stop after this many completed trials (for tests; default: no maximum)",
+        type=int,
+        default=None,
     )
     p.set_defaults(func=run_search)
 
     p = sub.add_parser(
-        "select", help="choose the solution of a search from the pooled logs of its seeds (one held-out fold or the final run)"
+        "select",
+        help="choose the solution of a search from the pooled logs of its seeds (one held-out fold or the final run)",
     )
     p.add_argument("log", help="the logs of the seeds of one search (pooled; each seed is also reported)", nargs="+")
     p.add_argument("--name", help="the study name (default: the first study in the log)", default=None)
     p.add_argument("--out", help="the output json", required=True)
-    p.add_argument("--wsf_weights", help="the weights (target, ligand) of the weighted stress function", type=float, nargs=2, default=(0.25, 0.75))
+    p.add_argument(
+        "--wsf_weights",
+        help="the weights (target, ligand) of the weighted stress function",
+        type=float,
+        nargs=2,
+        default=(0.25, 0.75),
+    )
     p.add_argument("--n_bootstrap", help="bootstrap samples for the standard error", type=int, default=1000)
     p.add_argument("--bootstrap_seed", type=int, default=0)
     p.add_argument(
@@ -1424,7 +1457,10 @@ def main():
         default="dominate_baseline",
     )
     p.add_argument(
-        "--max_trials", help="use only the first n completed trials of each log (to compare runs)", type=int, default=None
+        "--max_trials",
+        help="use only the first n completed trials of each log (to compare runs)",
+        type=int,
+        default=None,
     )
     p.add_argument("--split", help="the split (default: the one of the search)", default=None)
     for f in ("gr_network_file", "lr_network_file", "sig_network_file", "data_file"):
@@ -1437,8 +1473,16 @@ def main():
     p.add_argument("--on", help="fold:k (the held-out fold k) or evaluation", required=True)
     group = p.add_mutually_exclusive_group()
     group.add_argument("--params", help="the output of select (or a json of parameters)")
-    group.add_argument("--source_weights", help="a csv of source weights (e.g. nichenetr's optimized_source_weights.csv)")
-    p.add_argument("--hyperparameters", help="lr_sig_hub gr_hub ltf_cutoff damping_factor (default: NicheNet v2's)", type=float, nargs=4, default=None)
+    group.add_argument(
+        "--source_weights", help="a csv of source weights (e.g. nichenetr's optimized_source_weights.csv)"
+    )
+    p.add_argument(
+        "--hyperparameters",
+        help="lr_sig_hub gr_hub ltf_cutoff damping_factor (default: NicheNet v2's)",
+        type=float,
+        nargs=4,
+        default=None,
+    )
     p.add_argument("--n_bootstrap", type=int, default=1000)
     p.add_argument("--bootstrap_seed", type=int, default=0)
     p.add_argument("--out", help="the output json", required=True)
@@ -1463,7 +1507,9 @@ def main():
         help="the margins are fractions of the baseline model's mean score on the held-out folds",
         action="store_true",
     )
-    p.add_argument("--solution", help="the score files of the solutions, one per held-out fold", nargs="+", required=True)
+    p.add_argument(
+        "--solution", help="the score files of the solutions, one per held-out fold", nargs="+", required=True
+    )
     p.add_argument(
         "--baseline", help="the score files of the baseline model, one per held-out fold", nargs="+", required=True
     )
