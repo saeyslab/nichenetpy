@@ -19,8 +19,11 @@ nested cross-validation on the rest, one weight per database, two objectives (ta
 NDCG), the GP sampler with one coordinator, and a stopping rule on the hypervolume. `run_optv3.pbs` runs one search
 with the standard networks of NicheNet v2 (none of the experimental options).
 
-Before the first run: fix `--n_candidates` (the number of candidate ligands per dataset, default 30) and the
-non-inferiority margins of `compare` (step 5); the test of step 5 is to be checked by Ruth; and the folds
+Before the first run: implement step 4 of the selection of version 3.4 of the plan in `select` (the medoid of the
+near-optimal trials; `select` still takes their scored average, or else the tie-break, of version 3.3); fix
+`--n_candidates` (the number of candidate ligands per dataset, default 30); add the
+margins relative to the gain over a random ranking to `compare` and compute them, with the check against the standard
+error (step 5); the test of step 5, its margins included, is to be checked by Ruth; and the folds
 are to be designed and checked with la Dani (step 1). A trial of a search in the outer loop (4 training folds, NicheNet v2 networks) takes about 20–50 s
 on one core, depending on the parameters (measured on a PC, not on the HPC).
 
@@ -91,12 +94,15 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
    ```
 
 5. Decide whether the optimization holds up on the held-out folds, with the score files of all 5 held-out folds (the
-   decision is fixed in advance: §9.1, point 2). Per ligand, `compare` takes the paired difference between the
+   decision is fixed in advance: §9.1, point 9). Per ligand, `compare` takes the paired difference between the
    solution and the baseline model, and tests the mean difference per objective (bootstrap intervals, resampling
-   ligands). The final model is the solution of the final run if the solutions are superior on at least one
+   ligands, 10,000 samples by default). The final model is the solution of the final run if the solutions are superior on at least one
    objective (97.5% interval above 0) and non-inferior on both (95% interval above −margin); otherwise the baseline
    model is shipped. The margins (`--margin target ligand`, in score units or, with `--relative_margin`, as a fraction
-   of the baseline model's mean score) must be fixed before the results are seen; they are not decided yet:
+   of the baseline model's mean score) must be fixed before the results are seen. The plan (§9.1, point 9) sets them
+   to 10% of the baseline model's gain over a random ranking (for NDCG: minus the expected NDCG of a random ranking),
+   checked to be at least about 3 standard errors; `compare` doesn't support the gain over random yet, so the example
+   below uses a fraction of the mean score:
 
    ```
    python run_optimization_optv3.py compare --solution results/outer?_fold?.json \
@@ -105,13 +111,26 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
 
 6. Evaluate the final model and the baseline model once on the evaluation data (`--on evaluation`), at the very end.
 
-nichenetr's model is not part of the procedure. Its scores can be computed afterwards with the same split, networks
-and settings, as a report only (they must not change which model is shipped; its scores on the NicheNet v2 ligands
-are optimistic, since it was fitted on those datasets):
+nichenetr's model is not part of the procedure: no choice depends on its scores. It is used twice, with the same
+split, networks and settings:
+- before the run, for the check of the margins of `compare` (step 5): the bootstrap standard error of the mean
+  per-ligand difference between nichenetr's model and the baseline model on the training data (only the spread of
+  the differences is used, not how good the model is);
+- after the run, as a report only (its scores must not change which model is shipped; on the NicheNet v2 ligands
+  they are optimistic, since it was fitted on those datasets):
 
 ```
 python run_optimization_optv3.py score $NETWORKS --split split/optv3.json --on fold:0 \
     --source_weights optimized_source_weights.csv --out results/nichenetr_fold0.json
+```
+
+For the standard error, score nichenetr's model and the baseline model on all 5 folds this way, and run `compare`
+with nichenetr's scores as the solutions; its output has the standard errors under `bootstrap` → `se` (the margins
+and the decision in that output mean nothing here):
+
+```
+python run_optimization_optv3.py compare --solution results/nichenetr_fold?.json \
+    --baseline results/all_ones_fold?.json --margin 0 0 --out results/se_check.json
 ```
 
 The scores are reported in total and per data source (`database` of the metadata: NicheNet, CytoSig, Lignature),
