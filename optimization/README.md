@@ -29,29 +29,29 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
    csv holds the columns `name`, `dataAcc` (GEO series) and `database` of `GS_metadata_lignature_added.pkl` (that
    pickle needs pyarrow).
 
-   a. Draw a random draft, grouped by ligand (grouping by ligand and series puts 166 of the 389 ligands in one group),
-   as a starting point. It writes `split/draft_assignment.csv` (`name`, `part`, `ligand`, `origin`):
+    a. Draw a random draft, grouped by ligand (grouping by ligand and series puts 166 of the 389 ligands in one group),
+    as a starting point. It writes `split/draft_assignment.csv` (`name`, `part`, `ligand`, `origin`):
 
-   ```
-   POOL="--pool D:/Data/nichenetpy/v3/golden_standard/evaluation/datasets/all_evaluation_data.pkl \
-       --metadata D:/Data/nichenetpy/v3/golden_standard/GS_metadata_lignature_added.csv --origin_column database"
-   python run_optimization_optv3.py split --draft $POOL --out split/draft
-   ```
+    ```
+    POOL="--pool D:/Data/nichenetpy/v3/golden_standard/evaluation/datasets/all_evaluation_data.pkl \
+        --metadata D:/Data/nichenetpy/v3/golden_standard/GS_metadata_lignature_added.csv --origin_column database"
+    python run_optimization_optv3.py split --draft $POOL --out split/draft
+    ```
 
-   b. Review and edit the `part` column with la Dani (`evaluation`, a fold number `0`…`4`, or `excluded`), e.g. put
-   related ligands (one family, shared receptors) in the same part, and save it as `split/parts.csv`. Keep this
-   file under version control.
-   c. Check it and write the split that the searches read:
+    b. Review and edit the `part` column with la Dani (`evaluation`, a fold number `0`…`4`, or `excluded`), e.g. put
+    related ligands (one family, shared receptors) in the same part, and save it as `split/parts.csv`. Keep this
+    file under version control.
+    c. Check it and write the split that the searches read:
 
-   ```
-   python run_optimization_optv3.py split --assignment split/parts.csv $POOL --out split/optv3
-   ```
+    ```
+    python run_optimization_optv3.py split --assignment split/parts.csv $POOL --out split/optv3
+    ```
 
-   This stops with an error if a dataset is assigned twice or not at all, or if the datasets of a ligand are in
-   more than one part. It warns if a data source is missing from the evaluation data or if the folds are unbalanced.
+    This stops with an error if a dataset is assigned twice or not at all, or if the datasets of a ligand are in
+    more than one part. It warns if a data source is missing from the evaluation data or if the folds are unbalanced.
 
-   Copy `split/optv3.json` and `split/optv3_data.pkl` to `$VSC_SCRATCH_VO_USER/nichenetpy/optv3/split/` and the
-   script to `$VSC_HOME/nichenetpy`.
+    Copy `split/optv3.json` and `split/optv3_data.pkl` to `$VSC_SCRATCH_VO_USER/nichenetpy/optv3/split/` and the
+    script to `$VSC_HOME/nichenetpy`.
 2. Run the searches: 5 held-out folds × 3 seeds (`outer` is the held-out fold; the other 4 are the training folds),
    and the final run on all training data with 3 seeds (it can run at the same time; it is only used if step 5
    decides so). Every search stops when it has converged (at least 500 trials, then less than 1% growth of the
@@ -60,35 +60,35 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
    stops after 500 trials ("the hypervolume stayed 0"): it has finished and isn't submitted again; `select` then
    usually gives the baseline model as its solution.
 
-   ```
-   for outer in 0 1 2 3 4 final; do
-       for seed in 0 1 2; do
-           qsub run_optv3.pbs -v cluster=doduo,outer=$outer,seed=$seed
-       done
-   done
-   ```
+    ```
+    for outer in 0 1 2 3 4 final; do
+        for seed in 0 1 2; do
+            qsub run_optv3.pbs -v cluster=doduo,outer=$outer,seed=$seed
+        done
+    done
+    ```
 
 3. Choose one solution per held-out fold (and one for the final run) from the pooled trials of its 3 seeds. `select`
    checks that the logs can be pooled (the same setup and the same scores for the baseline model) and also reports
    each seed's own choice. Add `--max_trials n` to use the first n trials of each log, to compare runs at a common
    number of trials:
 
-   ```
-   LOG=$VSC_SCRATCH_VO_USER/log/optv3
-   python run_optimization_optv3.py select $LOG/_standard_outer0_seed0.log $LOG/_standard_outer0_seed1.log \
-       $LOG/_standard_outer0_seed2.log --out results/outer0.json
-   ```
+    ```
+    LOG=$VSC_SCRATCH_VO_USER/log/optv3
+    python run_optimization_optv3.py select $LOG/_standard_outer0_seed0.log $LOG/_standard_outer0_seed1.log \
+        $LOG/_standard_outer0_seed2.log --out results/outer0.json
+    ```
 
 4. Score the solution of every search of the outer loop on its held-out fold, and the baseline model (all weights 1) on the same
    fold; these scores are validation data and decide between variants of the procedure:
 
-   ```
-   NETWORKS="gr_human_optimization.csv lr_network_human.csv lr_sig_human.csv"
-   python run_optimization_optv3.py score $NETWORKS --split split/optv3.json --on fold:0 \
-       --params results/outer0.json --out results/outer0_fold0.json
-   python run_optimization_optv3.py score $NETWORKS --split split/optv3.json --on fold:0 \
-       --out results/all_ones_fold0.json
-   ```
+    ```
+    NETWORKS="gr_human_optimization.csv lr_network_human.csv lr_sig_human.csv"
+    python run_optimization_optv3.py score $NETWORKS --split split/optv3.json --on fold:0 \
+        --params results/outer0.json --out results/outer0_fold0.json
+    python run_optimization_optv3.py score $NETWORKS --split split/optv3.json --on fold:0 \
+        --out results/all_ones_fold0.json
+    ```
 
 5. Decide whether the optimization holds up on the held-out folds, with the score files of all 5 held-out folds (the
    decision is fixed in advance: §9.1, point 2). Per ligand, `compare` takes the paired difference between the
@@ -98,10 +98,10 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
    model is shipped. The margins (`--margin target ligand`, in score units or, with `--relative_margin`, as a fraction
    of the baseline model's mean score) must be fixed before the results are seen; they are not decided yet:
 
-   ```
-   python run_optimization_optv3.py compare --solution results/outer?_fold?.json \
-       --baseline results/all_ones_fold?.json --margin 0.02 0.02 --relative_margin --out results/compare.json
-   ```
+    ```
+    python run_optimization_optv3.py compare --solution results/outer?_fold?.json \
+        --baseline results/all_ones_fold?.json --margin 0.02 0.02 --relative_margin --out results/compare.json
+    ```
 
 6. Evaluate the final model and the baseline model once on the evaluation data (`--on evaluation`), at the very end.
 
