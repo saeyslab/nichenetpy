@@ -113,6 +113,7 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
 
 nichenetr's model is not part of the procedure: no choice depends on its scores. It is used twice, with the same
 split, networks and settings:
+
 - before the run, for the check of the margins of `compare` (step 5): the bootstrap standard error of the mean
   per-ligand difference between nichenetr's model and the baseline model on the training data (only the spread of
   the differences is used, not how good the model is);

@@ -9,14 +9,14 @@ a correlation and a finite number of degrees of freedom).
 > needed to run them. The scripts document where the reference values come from and are only run by hand, to
 > regenerate the CSV files after changing the data.
 
-| File                   | Content                                                   |
-| ---------------------- | --------------------------------------------------------- |
-| `data.csv`             | dummy expression data, genes x cells (25 genes, 90 cells) |
-| `meta.csv`             | the group of each cell (A: 30, B: 35, C: 25 cells)        |
-| `generate_reference.R` | computes the reference p-values with limma                |
-| `pvals_limma.csv`      | the reference p-values (output of `generate_reference.R`) |
+| File                               | Content                                                                        |
+| ---------------------------------- | ------------------------------------------------------------------------------ |
+| `data.csv`                         | dummy expression data, genes x cells (25 genes, 90 cells)                      |
+| `meta.csv`                         | the group of each cell (A: 30, B: 35, C: 25 cells)                             |
+| `generate_reference.R`             | computes the reference p-values with limma                                     |
+| `pvals_limma.csv`                  | the reference p-values (output of `generate_reference.R`)                      |
 | `generate_reference_correlation.R` | computes both tails with limma for several correlations and degrees of freedom |
-| `pvals_limma_correlation.csv` | its output (`gene`, `group`, `correlation`, `df`, `less`, `greater`) |
+| `pvals_limma_correlation.csv`      | its output (`gene`, `group`, `correlation`, `df`, `less`, `greater`)           |
 
 `generate_reference.R` tests every gene for each group vs the rest with `limma::rankSumTestWithCorrelation`. It
 uses the two-sided p-value as in Seurat: `min(2 * min(lower, upper), 1)`. `generate_reference_correlation.R` writes
