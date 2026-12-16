@@ -345,3 +345,35 @@ def test_gene_and_ligand_presence(matrix_type):
     assert predictor.gene_presence(["unknown"]) == 0
     assert predictor.ligand_presence(["lig0", "x", "y", "lig11"]) == pytest.approx(0.5)
     assert predictor.ligand_presence(LIGANDS) == 1
+
+
+@pytest.mark.parametrize("collection", [list, tuple, set, np.array, pd.Index, pd.Series, dict.fromkeys])
+def test_gene_and_ligand_presence_collection_types(collection):
+    predictor = _predictor(_matrix())
+    assert predictor.gene_presence(collection(["gene0", "gene1", "unknown"])) == pytest.approx(2 / 3)
+    assert predictor.ligand_presence(collection(["lig0", "x", "y", "lig11"])) == pytest.approx(0.5)
+
+
+def test_gene_and_ligand_presence_duplicates():
+    # the ratio of the distinct names: a name that occurs more than once is counted once
+    predictor = _predictor(_matrix())
+    assert predictor.gene_presence(["gene0", "gene0"]) == 1
+    assert predictor.gene_presence(["gene0", "gene0", "unknown"]) == pytest.approx(0.5)
+    assert predictor.ligand_presence(["lig0", "lig0", "x"]) == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize("method", ["gene_presence", "ligand_presence"])
+@pytest.mark.parametrize("empty", [[], set(), np.array([], dtype=str), pd.Index([])])
+def test_gene_and_ligand_presence_empty(method, empty):
+    predictor = _predictor(_matrix())
+    with pytest.raises(ValueError, match="is empty"):
+        getattr(predictor, method)(empty)
+
+
+@pytest.mark.parametrize("method", ["gene_presence", "ligand_presence"])
+@pytest.mark.parametrize("names", ["gene0", "lig0", iter(["gene0"]), (name for name in ["lig0"]), 1, None])
+def test_gene_and_ligand_presence_wrong_type(method, names):
+    # a single str would be read as a collection of characters, an iterator has no length
+    predictor = _predictor(_matrix())
+    with pytest.raises(TypeError, match="should be a Collection"):
+        getattr(predictor, method)(names)

@@ -739,14 +739,21 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         Parameters
         ----------
         genes : Collection of gene_t
-            the genes to check for
+            the genes to check for (a gene that occurs more than once is counted once)
 
         Returns
         -------
         float
-            the ratio of genes that are present in the ligand-target matrix
+            the ratio of the distinct genes that are present in the ligand-target matrix
+
+        Raises
+        ------
+        TypeError
+            if genes is a str or not a Collection
+        ValueError
+            if genes is empty
         """
-        return len(self.get_genes().intersection(genes)) / len(genes)
+        return _presence(self.get_genes(), genes, "genes")
 
     def ligand_presence(self, ligands: Collection[GeneSymbol]) -> float:
         """
@@ -755,14 +762,33 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         Parameters
         ----------
         ligands : Collection of gene_t
-            the ligands to check for
+            the ligands to check for (a ligand that occurs more than once is counted once)
 
         Returns
         -------
         float
-            the ratio of ligands that are present in the ligand-target matrix
+            the ratio of the distinct ligands that are present in the ligand-target matrix
+
+        Raises
+        ------
+        TypeError
+            if ligands is a str or not a Collection
+        ValueError
+            if ligands is empty
         """
-        return len(self.get_ligands().intersection(ligands)) / len(ligands)
+        return _presence(self.get_ligands(), ligands, "ligands")
+
+
+def _presence(known: set, names: Collection, name: str) -> float:
+    # the ratio of the distinct names that are in known, see LigandActivityPredictor.gene_presence and ligand_presence
+    if isinstance(names, str) or not isinstance(names, Collection):
+        raise TypeError(f"{name} should be a Collection of gene_t (not a str), was {type(names)}")
+    # Python str/int names for a numpy array or pandas object, as the names of the predictor
+    distinct = set(names.tolist() if isinstance(names, (np.ndarray, pd.Index, pd.Series)) else names)
+    # the ratio of an empty collection has no meaning
+    if len(distinct) == 0:
+        raise ValueError(f"{name} is empty")
+    return len(known.intersection(distinct)) / len(distinct)
 
 
 def assess_rf_class_probabilities(
