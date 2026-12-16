@@ -186,6 +186,20 @@ def test_ligand_tf_matrix_empty_ligand_signaling_network_split_ppr():
     assert_allclose(indirect, np.zeros((2, 4)))
 
 
+@pytest.mark.parametrize("algorithm", ["SPL", "PPR"])
+def test_ligand_tf_matrix_zero_weight_is_no_link(algorithm):
+    # a ligand-signaling link with weight 0 (cost 1 / 0 = inf for SPL) gives the same matrix as without the link;
+    # L2 -> R keeps R in the network
+    links = [("L", "R", 1.0), ("R", "T", 2.0), ("L2", "R", 1.0)]
+    gr = _weighted([("T", "G", 1.0)])
+    with_zero = {"lr_sig": _weighted([*links, ("L", "T", 0.0)]), "gr": gr}
+    without = {"lr_sig": _weighted(links), "gr": gr}
+    mat_zero, rows_zero, cols_zero = construct_ligand_tf_matrix(with_zero, [["L"]], ltf_cutoff=0, algorithm=algorithm)
+    mat, rows, cols = construct_ligand_tf_matrix(without, [["L"]], ltf_cutoff=0, algorithm=algorithm)
+    assert (rows_zero, cols_zero) == (rows, cols)
+    assert_allclose(mat_zero, mat)
+
+
 def test_ligand_target_matrix_empty_ligand_signaling_network():
     # the ligand-tf rows times the gene regulatory weights: A: G 0.5; A-B: G 0.5 * 0.5 + 0.5 * 0.25, H 0.5 * 1
     lr_network = pd.DataFrame({"from": ["A", "B"], "to": ["RA", "RB"]})

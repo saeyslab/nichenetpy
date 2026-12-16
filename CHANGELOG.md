@@ -369,6 +369,8 @@ and this project adheres to [Semantic Versioning][].
   - `wrappers.create_ligand_receptor_links_prioritization_circos_plot`: the keys of `colors` are the sender and receiver cell types (it said ligands, with 'General' and 'target'); the `TypeError` of `colors` in this function and in `create_ligand_links_circos_plot` says `dict[str, str]` instead of `dict[gene_t, str]`;
   - `model_construction.apply_hub_correction`: a typo in the `TypeError` of `df`.
 
+- `model_construction.construct_ligand_tf_matrix` with `algorithm="SPL"` computes the link costs (1 / weight) with pandas instead of a Python loop, with the same results. A ligand-signaling link with weight 0, which only a network made by hand can contain (`construct_weighted_networks` drops sources with weight 0), counts as no link, as for `algorithm="PPR"`, instead of raising a `ZeroDivisionError`.
+
 ### Fixed
 
 - `io.read_ligand_target_matrix`, `io.read_csc_matrix` and `io.read_csr_matrix` return writeable arrays. They were read-only, so changing a matrix read from a file failed, e.g. `LigandActivityPredictor.replace_zero_col_by_noisy_scores` raised `ValueError: assignment destination is read-only`. A truncated file raises a `ValueError` that says so, instead of an unclear numpy error.

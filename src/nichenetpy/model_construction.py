@@ -478,8 +478,6 @@ def construct_ligand_tf_matrix(
         raise ValueError(f"ltf_cutoff should be at least 0 and smaller than 1, was {ltf_cutoff}")
     if not 0 <= damping_factor < 1:
         raise ValueError(f"damping_factor should be at least 0 and smaller than 1, was {damping_factor}")
-    if type(column_major) is not bool:
-        raise TypeError(f"column_major should have type bool, was {type(column_major)}")
     if type(split_ppr) is not bool:
         raise TypeError(f"split_ppr should have type bool, was {type(split_ppr)}")
     _check_ppr_implementation(ppr_implementation)
@@ -565,7 +563,7 @@ def construct_ligand_tf_matrix(
         # the adjancy matrix (and adjacency graph)
         lr_sig_mat = csr_array(
             (
-                [1 / e for e in lr_sig["weight"]],
+                (1 / lr_sig["weight"]).to_numpy(),
                 (_gene_ids(gene_index, lr_sig["from"]), _gene_ids(gene_index, lr_sig["to"])),
             ),
             shape=(len(gene2id), len(gene2id)),

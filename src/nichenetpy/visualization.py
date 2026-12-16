@@ -13,7 +13,7 @@ import matplotlib.transforms as mtrans
 import networkx as nx
 import numpy as np
 import pandas as pd
-import scipy as sc
+import scipy
 from adjustText import adjust_text
 from anndata import AnnData
 from matplotlib import colormaps as cm
@@ -51,9 +51,9 @@ def _cluster_order(mat: np.ndarray[Any, np.dtype[np.floating]], rowvar: bool) ->
     corr = np.nan_to_num(corr, nan=0.0)
     np.fill_diagonal(corr, 1.0)  # pyright: ignore[reportArgumentType] # np.corrcoef of a matrix is a matrix
     corr = 1 - corr
-    dist = sc.spatial.distance.cdist(corr, corr)  # pyright: ignore[reportArgumentType] # a matrix, see above
-    clust = sc.cluster.hierarchy.ward(sc.spatial.distance.squareform(dist))
-    return sc.cluster.hierarchy.leaves_list(clust)
+    dist = scipy.spatial.distance.cdist(corr, corr)  # pyright: ignore[reportArgumentType] # a matrix, see above
+    clust = scipy.cluster.hierarchy.ward(scipy.spatial.distance.squareform(dist))
+    return scipy.cluster.hierarchy.leaves_list(clust)
 
 
 def reorder_labels(
