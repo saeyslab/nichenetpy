@@ -379,6 +379,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `LigandActivityPredictor.replace_zero_col_by_noisy_scores` gives a sparse ligand-target matrix the same noise as a dense one for the same seed. With more than one all-zero column, the sparse case assigned the random values column by column and the dense case row by row, so the noise (and the scores of ligands without targets) differed between the matrix types. Results for a dense matrix, as in `parameter_optimization.evaluate_model`, don't change; results for a sparse matrix with a seed and more than one all-zero column do.
 
+- `visualization.visualize_ligand_signaling_graph` draws a link that is in both `tf_signaling` and `tf_regulatory` twice, in each color (one edge curved), as NicheNetR does. Such a link was drawn once, in the gene regulatory color with the gene regulatory weight, so the plot hid that it is a ligand-signaling link. The weights of duplicate links within a dataframe are summed, as in `visualization.get_ligand_signaling_path`: the edge had the weight of the last duplicate (NicheNetR draws an edge for each duplicate).
+
 [unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...HEAD
 [2.0.1]: https://github.com/saeyslab/nichenetpy/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/saeyslab/nichenetpy/compare/v1.0.4...v2.0.0

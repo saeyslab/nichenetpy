@@ -603,6 +603,9 @@ def visualize_ligand_signaling_graph(
     """
     Visualize extracted ligand-target signaling network.
 
+    The width of an edge is the weight of its link. The weights of duplicate links within a dataframe are summed. A
+    link that is in both dataframes is drawn twice, in each color.
+
     Parameters
     ----------
     tf_signaling : pandas.DataFrame
@@ -649,7 +652,11 @@ def visualize_ligand_signaling_graph(
         raise TypeError(f"font_size should have type int, was {type(label_size)}")
     if seed is not None and type(seed) is not int:
         raise TypeError(f"seed should have type int, was {type(seed)}")
-    graph = nx.DiGraph()
+    # the weights of duplicate links within a dataframe are summed (as in get_ligand_signaling_path), a link in both
+    # dataframes gets an edge in each color: key 0 for the first edge between two nodes, key 1 for the second
+    tf_signaling = tf_signaling.groupby(["from", "to"], as_index=False)["weight"].sum()
+    tf_regulatory = tf_regulatory.groupby(["from", "to"], as_index=False)["weight"].sum()
+    graph = nx.MultiDiGraph()
     for fr, to, w, c in chain(
         zip(
             tf_signaling["from"].tolist(),
@@ -667,6 +674,7 @@ def visualize_ligand_signaling_graph(
         ),
     ):
         graph.add_edge(fr, to, weight=w, color=c)
+    edges = list(graph.edges(keys=True, data=True))
     pos = nx.arf_layout(graph, seed=seed)
     # as documented (and as in the legend): ligands in the ligand-signaling color, targets in the gene regulatory color
     node2color = {
@@ -685,8 +693,11 @@ def visualize_ligand_signaling_graph(
         arrows=True,
         label=graph.nodes,  # pyright: ignore[reportArgumentType] # behaves as expected
         node_size=node_size,
-        edge_color=[e[2]["color"] for e in graph.edges.data()],
-        width=[e[2]["weight"] for e in graph.edges.data()],
+        edgelist=[(fr, to, key) for fr, to, key, _ in edges],
+        edge_color=[data["color"] for _, _, _, data in edges],
+        width=[data["weight"] for _, _, _, data in edges],
+        # the edge with key 1 is curved, so that it doesn't overlap the edge with key 0 between the same nodes
+        connectionstyle=["arc3", "arc3,rad=0.2"],
     )
     plt.legend(
         handles=[

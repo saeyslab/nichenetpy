@@ -325,6 +325,24 @@ def test_visualize_ligand_signaling_graph_colors():
     assert [patch.get_edgecolor() for patch in arrows] == [to_rgba("green")]
 
 
+def test_visualize_ligand_signaling_graph_duplicate_links():
+    # TF -> T twice in each dataframe: the weights within a dataframe are summed, the link in both dataframes gets an
+    # edge in each color
+    tf_signaling = pd.DataFrame({"from": ["L", "TF", "TF"], "to": ["TF", "T", "T"], "weight": [1.0, 2.0, 5.0]})
+    tf_regulatory = pd.DataFrame({"from": ["TF", "TF"], "to": ["T", "T"], "weight": [3.0, 4.0]})
+    plt.figure()
+    visualize_ligand_signaling_graph(tf_signaling, tf_regulatory, ["L"], ["T"])
+    ax = plt.gca()
+    assert sorted(_texts(ax)) == ["L", "T", "TF"]
+    arrows = [patch for patch in ax.patches if isinstance(patch, FancyArrowPatch)]
+    assert sorted((patch.get_edgecolor(), patch.get_linewidth()) for patch in arrows) == sorted(
+        [(to_rgba("red"), 1.0), (to_rgba("red"), 7.0), (to_rgba("blue"), 7.0)]
+    )
+    # the two edges between TF and T don't overlap: one of them is curved
+    tf_t = [patch for patch in arrows if patch.get_linewidth() == 7.0]
+    assert sorted(patch.get_connectionstyle().rad for patch in tf_t) == [0.0, 0.2]
+
+
 # marker_plot
 
 
