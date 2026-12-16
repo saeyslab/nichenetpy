@@ -256,11 +256,16 @@ def test_wilcoxon_rank_sum_test_with_correlation_correlation_same_as_limma(corre
     _assert_correlation_same_as_limma(correlation, df, constant=False)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="possible bug: with all values tied (tie adjustment 1) limma's variance is 0, so both tails are 1; "
-    "nichenetpy skips the adjustment (wilcoxon.py, `if adjustment < 1`) and gives about 0.5 for each tail",
-)
 @pytest.mark.parametrize("correlation", [0, 0.5])
 def test_wilcoxon_rank_sum_test_with_correlation_constant_gene_same_as_limma(correlation):
+    # with all values tied (tie adjustment 1) limma's variance is 0, so both tails are 1
     _assert_correlation_same_as_limma(correlation, np.inf, constant=True)
+
+
+@pytest.mark.parametrize("correlation", [0, 0.5])
+@pytest.mark.parametrize("df", [np.inf, 10])
+@pytest.mark.parametrize("index", [[True, True, False, False, False], [0, 1], [4]])
+def test_wilcoxon_rank_sum_test_with_correlation_all_tied(correlation, df, index):
+    # all values tied: both tails are 1 (limma's z-values are +inf and -inf), whatever the group, correlation and df
+    less, greater = wilcoxon_rank_sum_test_with_correlation(index, np.full(5, 2.0), correlation=correlation, df=df)
+    assert (less, greater) == (1.0, 1.0)
