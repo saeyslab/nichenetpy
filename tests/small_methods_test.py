@@ -294,7 +294,7 @@ def test_get_ties_key_and_generator():
 
 
 def test_read_matrix_from_csv_patterns_same_as_default(tmp_path):
-    # the default patterns passed explicitly read the same matrix and names as pandas (no patterns)
+    # patterns for quoted names read the same matrix and names as pandas (no patterns)
     filename = str(tmp_path / "mat.csv")
     with open(filename, "w") as file:
         file.write('"","a","b","c"\n"r1",1,2.5,0\n"r2",-3,4,5e-1\n')
@@ -328,18 +328,56 @@ def test_read_matrix_from_csv_custom_patterns(tmp_path):
     assert cols == ["a", "b"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='possible bug: the default row name pattern ^"*([^"]+)"*, is greedy and matches commas, so for unquoted '
-    "row names (only extract_col_name given) the row name takes all fields but the last ('g1,1') and the matrix loses "
-    "columns, without an error",
-)
 def test_read_matrix_from_csv_custom_column_pattern_default_row_pattern(tmp_path):
+    # the default row name is the first field, also when it's unquoted
     filename = _write_unquoted_csv(tmp_path)
     mat, rows, cols = read_matrix_from_csv(filename, extract_col_name=re.compile(r",col_([^,]+)"))
     assert_array_equal(mat, [[1, 2], [3, 4]])
     assert rows == ["g1", "g2"]
     assert cols == ["a", "b"]
+
+
+def test_read_matrix_from_csv_custom_row_pattern_default_column_names(tmp_path):
+    # the default column names are all header fields but the first, also when they're unquoted
+    filename = _write_unquoted_csv(tmp_path)
+    mat, rows, cols = read_matrix_from_csv(filename, extract_row_name=re.compile(r"^[^,]+,"))
+    assert_array_equal(mat, [[1, 2], [3, 4]])
+    assert rows == ["g1", "g2"]
+    assert cols == ["col_a", "col_b"]
+
+
+@pytest.mark.parametrize("given", ["row", "col"])
+def test_read_matrix_from_csv_defaults_quoted_names_with_commas(tmp_path, given):
+    # quoted names may contain commas; one extractor is given, the other one is the default
+    filename = str(tmp_path / "mat.csv")
+    with open(filename, "w") as file:
+        file.write('"","a,1","b"\n"g,1",1,2\n"g2",3,4\n')
+    if given == "row":
+        mat, rows, cols = read_matrix_from_csv(filename, extract_row_name=re.compile(r'^"[^"]*",'))
+    else:
+        mat, rows, cols = read_matrix_from_csv(filename, extract_col_name=re.compile(r',"([^"]*)"'))
+    assert_array_equal(mat, [[1, 2], [3, 4]])
+    assert rows == ["g,1", "g2"]
+    assert cols == ["a,1", "b"]
+
+
+@pytest.mark.parametrize(
+    ("content", "extractors"),
+    [
+        # a column pattern that only finds one of the two names
+        ("gene,col_a,b\ng1,1,2\ng2,3,4\n", {"extract_col_name": re.compile(r",col_([^,]+)")}),
+        # a row pattern that takes the first value as part of the row name
+        ("gene,a,b\ng1,1,2\ng2,3,4\n", {"extract_row_name": re.compile(r"^[^,]+,[^,]+,")}),
+        # a row with a missing value
+        ("gene,a,b\ng1,1,2\ng2,3\n", {"extract_row_name": re.compile(r"^[^,]+,")}),
+    ],
+)
+def test_read_matrix_from_csv_wrong_number_of_values(tmp_path, content, extractors):
+    filename = str(tmp_path / "mat.csv")
+    with open(filename, "w") as file:
+        file.write(content)
+    with pytest.raises(ValueError, match="column names were extracted"):
+        read_matrix_from_csv(filename, **extractors)
 
 
 @pytest.mark.parametrize("extension", ["pkl", "pickle"])

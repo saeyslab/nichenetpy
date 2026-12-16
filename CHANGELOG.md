@@ -361,6 +361,7 @@ and this project adheres to [Semantic Versioning][].
 
 - `io.read_ligand_target_matrix`, `io.read_csc_matrix` and `io.read_csr_matrix` return writeable arrays. They were read-only, so changing a matrix read from a file failed, e.g. `LigandActivityPredictor.replace_zero_col_by_noisy_scores` raised `ValueError: assignment destination is read-only`. A truncated file raises a `ValueError` that says so, instead of an unclear numpy error.
 - The io writers (`io.write_ligand_target_matrix`, `io.write_sparse_matrix`, `io.write_network`, `io.write_weighted_network`) raise a `ValueError` for a single empty name, e.g. a matrix with one row named `""`: it was stored as 0 bytes and read back as no names, so the matrix lost its row. An empty name among other names is still written and read back.
+- `utils.read_matrix_from_csv` with only one of `extract_row_name` and `extract_col_name` given reads unquoted names correctly. The default for the other one matched across commas: an unquoted row name took all fields but the last (`g1,1,2` became row `g1,1` with one value), and unquoted column names became a single name (`a,b,c`), without an error. The defaults now take the first field as the row name and the other header fields as the column names, quoted (may contain commas) or unquoted. A row with a different number of values than there are column names raises a `ValueError`.
 
 [unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...HEAD
 [2.0.1]: https://github.com/saeyslab/nichenetpy/compare/v2.0.0...v2.0.1

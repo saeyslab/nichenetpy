@@ -1,5 +1,6 @@
 from __future__ import annotations  # Index[T] typehint can throw an Error at runtime
 
+import csv
 import os
 import pickle
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -14,9 +15,14 @@ from scipy.sparse import csc_array, csc_matrix, csr_array, csr_matrix
 
 from nichenetpy.typing import GeneSymbol, _combination_name, _reiterable, nichenet_matrix
 
-_default_row_name_pattern = compile(r"^\"*([^\"]+)\"*,")
-_default_col_name_pattern = compile(r",\"*([^\"]+)\"*")
+# the first field of a line, quoted (may contain commas) or unquoted (ends at the first comma), with its comma
+_default_row_name_pattern = compile(r"^(?:\"[^\"]*\"|[^,\"]*),")
 _row_name_split = lambda s, i: (s[:i], s[i:])
+
+
+def _default_extract_col_names(line: str) -> list[str]:
+    # all fields of the header but the first one (the cell above the row names), quoted or unquoted
+    return next(csv.reader([line]))[1:]
 
 
 def read_list_from_csv(filename: str) -> list[str]:
@@ -60,9 +66,11 @@ def read_matrix_from_csv(
     extract_row_name : Callable or re.Pattern or None
         function which extracts the row name and the rest of the string from a line or a search pattern; if both
         extract_row_name and extract_col_name are None the file is read with pandas.read_csv (quoted or unquoted csv,
-        "NA" and empty values become NaN)
+        "NA" and empty values become NaN); if only extract_row_name is None the row name is the first field of a line
+        (quoted or unquoted)
     extract_col_name : Callable or re.Pattern or None
-        function which extracts the col names from the first line or a search pattern
+        function which extracts the col names from the first line or a search pattern; if only extract_col_name is None
+        the col names are all fields of the first line but the first one (quoted or unquoted)
 
     Returns
     -------
@@ -77,6 +85,8 @@ def read_matrix_from_csv(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if a row has a different number of values than there are column names
     """
     if type(filename) is not str:
         raise TypeError(f"filename should have type str, was {type(filename)}")
@@ -96,7 +106,7 @@ def read_matrix_from_csv(
     if not isinstance(extract_row_name, Callable):  # type: ignore
         raise TypeError(f"extract_row_name should have type Callable, re.Pattern or None, was {type(extract_row_name)}")
     if extract_col_name is None:
-        extract_col_name = _default_col_name_pattern
+        extract_col_name = _default_extract_col_names
     if isinstance(extract_col_name, Pattern):
         col_name_pattern = extract_col_name
         extract_col_name = lambda x: [x[slice(*m.span(1))] for m in finditer(col_name_pattern, x)]
@@ -107,6 +117,12 @@ def read_matrix_from_csv(
     col_names = extract_col_name(lines[0].rstrip())
     row_names, lines = zip(*(extract_row_name(line) for line in lines[1:]), strict=True)
     rows = [[float(e.strip("\"'")) for e in line.strip(",").rstrip().split(",")] for line in lines]
+    # a wrong row or column name extraction gives rows with a different number of values than column names
+    for i, row in enumerate(rows):
+        if len(row) != len(col_names):
+            raise ValueError(
+                f"row {i + 1} of {filename} has {len(row)} values, but {len(col_names)} column names were extracted"
+            )
     return (np.array(rows, dtype=np.float64), [row_name[:-1].strip("'\"") for row_name in row_names], col_names)
 
 
