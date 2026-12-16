@@ -354,6 +354,26 @@ def test_replace_zero_col_by_noisy_scores_reproducible(matrix_type):
     np.testing.assert_array_equal(noisy(None), first)
 
 
+@pytest.mark.parametrize("matrix_type", SPARSE_TYPES)
+@pytest.mark.parametrize("random_state", [3, "generator", None])
+def test_replace_zero_col_by_noisy_scores_same_as_dense(matrix_type, random_state):
+    # with the same seed a sparse matrix gets the same noise as the dense matrix, also with several zero columns
+    zero_cols = [1, 5, 9]
+
+    def noisy(matrix_type):
+        mat = _matrix(zero_cols=zero_cols)
+        predictor = _predictor(mat, matrix_type)
+        if random_state is None:
+            np.random.seed(5)
+        predictor.replace_zero_col_by_noisy_scores(
+            random_state=np.random.default_rng(3) if random_state == "generator" else random_state
+        )
+        result = predictor.ligand_target_matrix
+        return result.toarray() if issparse(result) else result
+
+    np.testing.assert_array_equal(noisy(matrix_type), noisy(None))
+
+
 @pytest.mark.parametrize("matrix_type", [None, csc_matrix])
 def test_replace_zero_col_by_noisy_scores_no_zero_cols(matrix_type):
     mat = _matrix()

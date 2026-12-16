@@ -675,7 +675,8 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         Parameters
         ----------
         random_state : int or numpy.random.Generator or None
-            seed or generator for the noise; with the same seed the noise is reproducible.
+            seed or generator for the noise; with the same seed the noise is reproducible, and the same for a dense and
+            a sparse ligand-target matrix.
             If None, numpy's global random state is used (`numpy.random.seed`).
 
         Raises
@@ -722,12 +723,13 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             zero_cols = np.flatnonzero(_count_nonzero(mat, axis=0) == 0)
             if zero_cols.size > 0:
                 # build a sparse noise matrix in coordinate form ((values, (rows, cols))) with an entry for every
-                # (row, zero column) combination, e.g. n_rows = 3 and zero_cols = [1, 4]:
-                #   rows = [0, 1, 2, 0, 1, 2]  (np.tile: the whole range of row indices, once per zero column)
-                #   cols = [1, 1, 1, 4, 4, 4]  (np.repeat: each zero column index, once per row)
+                # (row, zero column) combination, row by row as the dense case fills them, so the same seed gives the
+                # same noise for every matrix type; e.g. n_rows = 3 and zero_cols = [1, 4]:
+                #   rows = [0, 0, 1, 1, 2, 2]  (np.repeat: each row index, once per zero column)
+                #   cols = [1, 4, 1, 4, 1, 4]  (np.tile: the zero column indices, once per row)
                 n_rows = mat.shape[0]
-                rows = np.tile(np.arange(n_rows), zero_cols.size)
-                cols = np.repeat(zero_cols, n_rows)
+                rows = np.repeat(np.arange(n_rows), zero_cols.size)
+                cols = np.tile(zero_cols, n_rows)
                 noise = uniform(0, m, size=rows.size)
                 # the noise matrix only has entries in the zero columns, so the other columns are left unchanged
                 mat = mat + type(mat)((noise, (rows, cols)), shape=mat.shape)  # type: ignore # mat is sparse here

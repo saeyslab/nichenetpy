@@ -377,6 +377,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `LigandActivityPredictor` converts a `scipy.sparse.csr_array` to a `csc_array` (a `csr_matrix` to a `csc_matrix`, as before). A `csr_array` became a `csc_matrix`, which behaves differently, e.g. `*` is a matrix product for a sparse matrix and element-wise for a sparse array. This was the case for a model read with `io.read_csr_matrix`, which returns a `csr_array` by default.
 
+- `LigandActivityPredictor.replace_zero_col_by_noisy_scores` gives a sparse ligand-target matrix the same noise as a dense one for the same seed. With more than one all-zero column, the sparse case assigned the random values column by column and the dense case row by row, so the noise (and the scores of ligands without targets) differed between the matrix types. Results for a dense matrix, as in `parameter_optimization.evaluate_model`, don't change; results for a sparse matrix with a seed and more than one all-zero column do.
+
 [unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...HEAD
 [2.0.1]: https://github.com/saeyslab/nichenetpy/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/saeyslab/nichenetpy/compare/v1.0.4...v2.0.0
