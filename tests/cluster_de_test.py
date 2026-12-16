@@ -146,8 +146,9 @@ def test_prepare_ligand_receptor_visualization_same_as_nichenetr(ligand_receptor
 
 @pytest.mark.xfail(
     strict=True,
-    reason="possible deviation from nichenetr: nichenetpy clusters on 1 - correlation of the weights (reorder_labels), "
-    "nichenetr's prepare_ligand_receptor_visualization on the binary distance (whether a link exists); not documented",
+    reason="known deviation from nichenetr, designated future work (not backwards compatible): nichenetpy clusters on "
+    "1 - correlation of the weights (reorder_labels), nichenetr's prepare_ligand_receptor_visualization on the binary "
+    "distance (whether a link exists)",
 )
 @pytest.mark.parametrize(
     "axis, name",
