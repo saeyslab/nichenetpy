@@ -107,6 +107,21 @@ def test_matrix_density(matrix_type):
     assert _predictor(mat, matrix_type).matrix_density() == pytest.approx(expected)
 
 
+@pytest.mark.parametrize("matrix_type", [None, *SPARSE_TYPES])
+@pytest.mark.parametrize(
+    ("shape", "rows", "cols"), [((3, 0), GENES[:3], []), ((0, 2), [], LIGANDS[:2]), ((0, 0), [], [])]
+)
+def test_matrix_density_empty_matrix(matrix_type, shape, rows, cols):
+    # the density of an empty matrix is undefined: nan, with numpy's warning about the division by zero
+    mat = np.zeros(shape, order="F")
+    with warnings.catch_warnings():
+        # the constructor computes the density of a sparse matrix, and warns about a CSR matrix
+        warnings.simplefilter("ignore")
+        predictor = LigandActivityPredictor(mat if matrix_type is None else matrix_type(mat), rows, cols)
+    with pytest.warns(RuntimeWarning, match="invalid value encountered in divide"):
+        assert np.isnan(predictor.matrix_density())
+
+
 @pytest.mark.parametrize("matrix_type", SPARSE_TYPES)
 @pytest.mark.filterwarnings("ignore:.*extremely slow column indexing")
 def test_matrix_density_explicit_zeros(matrix_type):

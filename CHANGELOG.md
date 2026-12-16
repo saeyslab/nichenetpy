@@ -357,6 +357,10 @@ and this project adheres to [Semantic Versioning][].
 
 ## [Unreleased]
 
+### Changed
+
+- The docstring of `LigandActivityPredictor.matrix_density` documents the result for an empty ligand-target matrix (0 rows or 0 columns): nan, with a `RuntimeWarning` from numpy, as before.
+
 ### Fixed
 
 - `io.read_ligand_target_matrix`, `io.read_csc_matrix` and `io.read_csr_matrix` return writeable arrays. They were read-only, so changing a matrix read from a file failed, e.g. `LigandActivityPredictor.replace_zero_col_by_noisy_scores` raised `ValueError: assignment destination is read-only`. A truncated file raises a `ValueError` that says so, instead of an unclear numpy error.

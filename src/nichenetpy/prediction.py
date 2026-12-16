@@ -185,7 +185,8 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         Returns
         -------
         float
-            the ratio of non-zero elements in the ligand-target matrix
+            the ratio of non-zero elements in the ligand-target matrix, nan for an empty matrix (0 rows or 0 columns),
+            whose density is undefined (numpy warns about the division by zero with a RuntimeWarning)
         """
         if self.ligand_target_matrix.shape is None:
             raise ValueError("The shape of the ligand-target matrix is None. ")
