@@ -89,7 +89,8 @@ def _download(record, filename, file_path, max_tries, timeout):
 
 def equals(x, y, err_bound=1e-2, zero_bound=1e-100):
     if isinstance(x, Number) and isinstance(y, Number):
-        return abs(x) <= zero_bound if y == 0 else abs(x - y) / y <= err_bound
+        # relative error: divided by abs(y), so a negative expected value is checked too
+        return abs(x) <= zero_bound if y == 0 else abs(x - y) / abs(y) <= err_bound
     elif isinstance(x, Iterable) and isinstance(y, Iterable) and type(x) is not str and type(y) is not str:
         if not equals_iter(x, y, err_bound, zero_bound):
             print((x, y))

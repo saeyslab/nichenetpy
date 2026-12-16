@@ -189,8 +189,6 @@ def get_lfc_celltype(
     ------
     TypeError
         if the arguments have the wrong type
-    RuntimeError
-        if the AnnData object couldn't be subsetted succesfully
     """
     if type(ann) is not AnnData:
         raise TypeError(f"ann should be of type AnnData, was {type(ann)}")
@@ -212,8 +210,6 @@ def get_lfc_celltype(
         raise TypeError(f"scanpy_lfc should have type bool, was {type(scanpy_lfc)}")
     # select celltype of interest
     ann_sender = subset_ann(ann, celltype, layers=[layer], val_col=celltype_col, genes=features)
-    if ann_sender is None:
-        raise RuntimeError("can't subset the AnnData object by the specified genes and celltype")
     if scanpy_lfc:
         # compute lfc through scanpy
         sc.tl.rank_genes_groups(

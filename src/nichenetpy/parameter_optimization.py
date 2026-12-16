@@ -233,7 +233,7 @@ def compute_evaluation_scores(
     | None = None,
 ) -> dict[Literal["target_prediction"] | Literal["ligand_prediction"], dict[eval_metric_t, float]]:
     """
-    Construct and evaluate the ligand-target matrix.
+    Compute the optimization objectives from the evaluation of a ligand-target matrix.
 
     Parameters
     ----------
@@ -261,6 +261,10 @@ def compute_evaluation_scores(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if eval_res["performances_target_prediction"] is None
+    KeyError
+        if the keys of objective_fs aren't exactly "target_prediction" and "ligand_prediction"
 
     Notes
     -----

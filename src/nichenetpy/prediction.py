@@ -24,7 +24,7 @@ from nichenetpy.typing import (
     nichenet_matrix,
     target_eval_metric_t,
 )
-from nichenetpy.utils import _ligand_sort_key, subset_matrix
+from nichenetpy.utils import _count_nonzero, _ligand_sort_key, subset_matrix
 
 
 class LigandActivityPredictor(Generic[GeneSymbol]):
@@ -59,6 +59,9 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
     Notes
     -----
     since a NicheNet analysis needs to index the columns of the ligand-target matrix many times, it is recommended to use a column-major memory layout
+
+    explicitly stored zeros of a sparse ligand-target matrix are removed from a copy of the matrix, with a warning (the
+    caller's matrix is not changed)
     """
 
     def __init__(
@@ -70,6 +73,19 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         | pd.Index[GeneSymbol],
     ) -> None:
         self.ligand_target_matrix: nichenet_matrix = ligand_target_matrix
+        if (
+            isinstance(self.ligand_target_matrix, (csc_matrix, csc_array, csr_matrix, csr_array))
+            and (self.ligand_target_matrix.data == 0).any()
+        ):
+            # explicitly stored zeros take memory as if they were scores and would make the matrix look denser than it
+            # is, remove them from a copy (the caller's matrix is not changed)
+            warnings.warn(
+                "the ligand-target matrix contains explicitly stored zeros, they are removed from a copy of the matrix "
+                "(call eliminate_zeros() on the matrix beforehand to avoid the copy)",
+                stacklevel=2,
+            )
+            self.ligand_target_matrix = self.ligand_target_matrix.copy()
+            self.ligand_target_matrix.eliminate_zeros()
         if isinstance(self.ligand_target_matrix, (csr_matrix, csr_array)):
             warnings.warn(
                 f"a {type(self.ligand_target_matrix)} was passed, this will result in extremely slow column indexing and is therefore not supported, the matrix is automatically converted to column-major format",
@@ -78,7 +94,8 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             if self.matrix_density() > 0.5:
                 self.ligand_target_matrix = self.ligand_target_matrix.toarray(order="F")
             else:
-                self.ligand_target_matrix = csc_matrix(self.ligand_target_matrix)
+                # tocsc keeps a sparse array an array and a sparse matrix a matrix (they differ in e.g. * and sum)
+                self.ligand_target_matrix = self.ligand_target_matrix.tocsc()
         elif isinstance(self.ligand_target_matrix, (csc_matrix, csc_array)):
             density = self.matrix_density()
             if density > 0.5:
@@ -168,19 +185,17 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         Returns
         -------
         float
-            the ratio of non-zero elements in the ligand-target matrix
+            the ratio of non-zero elements in the ligand-target matrix, nan for an empty matrix (0 rows or 0 columns),
+            whose density is undefined (numpy warns about the division by zero with a RuntimeWarning)
         """
-        if self.ligand_target_matrix.shape is None:
-            raise ValueError("The shape of the ligand-target matrix is None. ")
-        return (
-            np.count_nonzero(self.ligand_target_matrix)
-            if isinstance(self.ligand_target_matrix, np.ndarray)
-            else (
-                self.ligand_target_matrix.getnnz()
-                if isinstance(self.ligand_target_matrix, (csr_matrix, csc_matrix))
-                else self.ligand_target_matrix.nnz
+        # the stored entries of a sparse matrix can be explicit zeros (e.g. in a matrix assigned to ligand_target_matrix
+        # after creation), they're not non-zero elements; np.divide gives nan for an empty matrix
+        return float(
+            np.divide(
+                _count_nonzero(self.ligand_target_matrix),
+                self.ligand_target_matrix.shape[0] * self.ligand_target_matrix.shape[1],
             )
-        ) / (self.ligand_target_matrix.shape[0] * self.ligand_target_matrix.shape[1])
+        )
 
     def ligand2index(self, ligand: GeneSymbol | GeneCombination[GeneSymbol]) -> int:
         """
@@ -270,7 +285,8 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         Parameters
         ----------
         index : int, gene_t or gene_combination_t
-            the index, gene symbol or combination of gene symbols
+            the index (a negative index counts from the last column, as for a list), gene symbol or combination of gene
+            symbols
         is_index : bool
             whether index is an index or gene symbol, not used if index is a str or a tuple (a combination)
 
@@ -285,24 +301,24 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             if the arguments have the wrong type
         IndexError
             if the index is out of bounds
-        ValueError
-            if the shape of the ligand-target matrix is None
         nichenetpy.exception.NotInModelError
             if the gene symbol is not a ligand (column) of the ligand-target matrix
         """
-        if self.ligand_target_matrix.shape is None:
-            raise ValueError("The shape of the ligand-target matrix is None. ")
         if isinstance(index, (str, tuple)):
             is_index = False
         if not is_index:
-            # raises a ValueError for an unknown gene symbol
+            # raises a NotInModelError for an unknown gene symbol
             index = self.ligand2index(index)  # type: ignore # if is_index == False then index has type GeneSymbol
         elif type(index) is not int:
             raise TypeError(f"index should have type int if is_index, was {type(index)}")
-        if index >= self.ligand_target_matrix.shape[1]:  # type: ignore # index is int at this point
+        n_cols = self.ligand_target_matrix.shape[1]
+        if not -n_cols <= index < n_cols:  # type: ignore # index is int at this point
             raise IndexError(
                 f"column index out of bounds, {index} for ligand-target matrix of shape {self.ligand_target_matrix.shape}"
             )
+        # a negative index counts from the last column, as for a list (the sparse indexing below needs index >= 0)
+        if index < 0:  # type: ignore # index is int at this point
+            index += n_cols  # type: ignore # index is int at this point
         if isinstance(self.ligand_target_matrix, np.ndarray):
             return self.ligand_target_matrix[:, index]  # type: ignore
         else:  # csc_matrix or csc_array
@@ -495,8 +511,9 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
 
         Returns
         -------
-        dict
-            the ligand activity for each ligand
+        pandas.DataFrame
+            the ligand activities: a row per cell and ligand, with the columns "cell", "ligand" and the computed
+            metrics ("aupr" and "aupr_corrected", "auroc", "pearson")
 
         Raises
         ------
@@ -618,8 +635,6 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             raise TypeError(f"n should have type int, was {type(n)}")
         if n < 0:
             raise ValueError(f"n should be at least 0, was {n}")
-        if self.ligand_target_matrix.shape is None:
-            raise ValueError("The shape of the ligand-target matrix is None. ")
         slc = self.ligand_target_matrix[:, self.ligand2index(ligand)]
         if not isinstance(slc, np.ndarray):
             slc = np.ravel(slc.toarray())
@@ -654,7 +669,8 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         Parameters
         ----------
         random_state : int or numpy.random.Generator or None
-            seed or generator for the noise; with the same seed the noise is reproducible.
+            seed or generator for the noise; with the same seed the noise is reproducible, and the same for a dense and
+            a sparse ligand-target matrix.
             If None, numpy's global random state is used (`numpy.random.seed`).
 
         Raises
@@ -676,15 +692,12 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             )
         # np.random.uniform draws from the global random state, a Generator has the same uniform method
         uniform = np.random.uniform if random_state is None else np.random.default_rng(random_state).uniform
-        if self.ligand_target_matrix.shape is None:
-            raise ValueError("The shape of the ligand-target matrix is None. ")
         if isinstance(self.ligand_target_matrix, np.ndarray):
             mat = self.ligand_target_matrix
             # smallest positive score, the noise stays below every real score
             m = mat[mat > 0].min()
-            # indices of the all-zero columns: any(axis=0) is True for columns with a non-zero value, ~ inverts it
-            # and flatnonzero turns the remaining True positions into column indices
-            zero_cols = np.flatnonzero(~mat.any(axis=0))
+            # indices of the all-zero columns (no non-zero value)
+            zero_cols = np.flatnonzero(_count_nonzero(mat, axis=0) == 0)
             if zero_cols.size > 0:
                 # in place, keeps the memory order (column-major) of the matrix
                 mat[:, zero_cols] = uniform(0, m, size=(mat.shape[0], zero_cols.size))
@@ -698,17 +711,17 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             mat = self.ligand_target_matrix.tocsc()
             # smallest positive score: explicitly stored zeros must not lower the noise range to 0
             m = mat.data[mat.data > 0].min()  # type: ignore # mat is sparse here
-            # all-zero columns have no (non-zero) stored values, so they have to be added as new entries;
-            # flatnonzero flattens the column sums, which are 2-D (1 x n) for sparse matrices and 1-D for sparse arrays
-            zero_cols = np.flatnonzero(abs(mat).sum(axis=0) == 0)
+            # all-zero columns have no (non-zero) stored values, so they have to be added as new entries
+            zero_cols = np.flatnonzero(_count_nonzero(mat, axis=0) == 0)
             if zero_cols.size > 0:
                 # build a sparse noise matrix in coordinate form ((values, (rows, cols))) with an entry for every
-                # (row, zero column) combination, e.g. n_rows = 3 and zero_cols = [1, 4]:
-                #   rows = [0, 1, 2, 0, 1, 2]  (np.tile: the whole range of row indices, once per zero column)
-                #   cols = [1, 1, 1, 4, 4, 4]  (np.repeat: each zero column index, once per row)
+                # (row, zero column) combination, row by row as the dense case fills them, so the same seed gives the
+                # same noise for every matrix type; e.g. n_rows = 3 and zero_cols = [1, 4]:
+                #   rows = [0, 0, 1, 1, 2, 2]  (np.repeat: each row index, once per zero column)
+                #   cols = [1, 4, 1, 4, 1, 4]  (np.tile: the zero column indices, once per row)
                 n_rows = mat.shape[0]
-                rows = np.tile(np.arange(n_rows), zero_cols.size)
-                cols = np.repeat(zero_cols, n_rows)
+                rows = np.repeat(np.arange(n_rows), zero_cols.size)
+                cols = np.tile(zero_cols, n_rows)
                 noise = uniform(0, m, size=rows.size)
                 # the noise matrix only has entries in the zero columns, so the other columns are left unchanged
                 mat = mat + type(mat)((noise, (rows, cols)), shape=mat.shape)  # type: ignore # mat is sparse here
@@ -721,14 +734,21 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         Parameters
         ----------
         genes : Collection of gene_t
-            the genes to check for
+            the genes to check for (a gene that occurs more than once is counted once)
 
         Returns
         -------
         float
-            the ratio of genes that are present in the ligand-target matrix
+            the ratio of the distinct genes that are present in the ligand-target matrix
+
+        Raises
+        ------
+        TypeError
+            if genes is a str or not a Collection
+        ValueError
+            if genes is empty
         """
-        return len(self.get_genes().intersection(genes)) / len(genes)
+        return _presence(self.get_genes(), genes, "genes")
 
     def ligand_presence(self, ligands: Collection[GeneSymbol]) -> float:
         """
@@ -737,14 +757,33 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         Parameters
         ----------
         ligands : Collection of gene_t
-            the ligands to check for
+            the ligands to check for (a ligand that occurs more than once is counted once)
 
         Returns
         -------
         float
-            the ratio of ligands that are present in the ligand-target matrix
+            the ratio of the distinct ligands that are present in the ligand-target matrix
+
+        Raises
+        ------
+        TypeError
+            if ligands is a str or not a Collection
+        ValueError
+            if ligands is empty
         """
-        return len(self.get_ligands().intersection(ligands)) / len(ligands)
+        return _presence(self.get_ligands(), ligands, "ligands")
+
+
+def _presence(known: set, names: Collection, name: str) -> float:
+    # the ratio of the distinct names that are in known, see LigandActivityPredictor.gene_presence and ligand_presence
+    if isinstance(names, str) or not isinstance(names, Collection):
+        raise TypeError(f"{name} should be a Collection of gene_t (not a str), was {type(names)}")
+    # Python str/int names for a numpy array or pandas object, as the names of the predictor
+    distinct = set(names.tolist() if isinstance(names, (np.ndarray, pd.Index, pd.Series)) else names)
+    # the ratio of an empty collection has no meaning
+    if len(distinct) == 0:
+        raise ValueError(f"{name} is empty")
+    return len(known.intersection(distinct)) / len(distinct)
 
 
 def assess_rf_class_probabilities(

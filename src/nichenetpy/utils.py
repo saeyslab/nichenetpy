@@ -1,5 +1,6 @@
 from __future__ import annotations  # Index[T] typehint can throw an Error at runtime
 
+import csv
 import os
 import pickle
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -14,9 +15,14 @@ from scipy.sparse import csc_array, csc_matrix, csr_array, csr_matrix
 
 from nichenetpy.typing import GeneSymbol, _combination_name, _reiterable, nichenet_matrix
 
-_default_row_name_pattern = compile(r"^\"*([^\"]+)\"*,")
-_default_col_name_pattern = compile(r",\"*([^\"]+)\"*")
+# the first field of a line, quoted (may contain commas) or unquoted (ends at the first comma), with its comma
+_default_row_name_pattern = compile(r"^(?:\"[^\"]*\"|[^,\"]*),")
 _row_name_split = lambda s, i: (s[:i], s[i:])
+
+
+def _default_extract_col_names(line: str) -> list[str]:
+    # all fields of the header but the first one (the cell above the row names), quoted or unquoted
+    return next(csv.reader([line]))[1:]
 
 
 def read_list_from_csv(filename: str) -> list[str]:
@@ -60,9 +66,11 @@ def read_matrix_from_csv(
     extract_row_name : Callable or re.Pattern or None
         function which extracts the row name and the rest of the string from a line or a search pattern; if both
         extract_row_name and extract_col_name are None the file is read with pandas.read_csv (quoted or unquoted csv,
-        "NA" and empty values become NaN)
+        "NA" and empty values become NaN); if only extract_row_name is None the row name is the first field of a line
+        (quoted or unquoted)
     extract_col_name : Callable or re.Pattern or None
-        function which extracts the col names from the first line or a search pattern
+        function which extracts the col names from the first line or a search pattern; if only extract_col_name is None
+        the col names are all fields of the first line but the first one (quoted or unquoted)
 
     Returns
     -------
@@ -77,6 +85,8 @@ def read_matrix_from_csv(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if a row has a different number of values than there are column names
     """
     if type(filename) is not str:
         raise TypeError(f"filename should have type str, was {type(filename)}")
@@ -96,7 +106,7 @@ def read_matrix_from_csv(
     if not isinstance(extract_row_name, Callable):  # type: ignore
         raise TypeError(f"extract_row_name should have type Callable, re.Pattern or None, was {type(extract_row_name)}")
     if extract_col_name is None:
-        extract_col_name = _default_col_name_pattern
+        extract_col_name = _default_extract_col_names
     if isinstance(extract_col_name, Pattern):
         col_name_pattern = extract_col_name
         extract_col_name = lambda x: [x[slice(*m.span(1))] for m in finditer(col_name_pattern, x)]
@@ -107,6 +117,12 @@ def read_matrix_from_csv(
     col_names = extract_col_name(lines[0].rstrip())
     row_names, lines = zip(*(extract_row_name(line) for line in lines[1:]), strict=True)
     rows = [[float(e.strip("\"'")) for e in line.strip(",").rstrip().split(",")] for line in lines]
+    # a wrong row or column name extraction gives rows with a different number of values than column names
+    for i, row in enumerate(rows):
+        if len(row) != len(col_names):
+            raise ValueError(
+                f"row {i + 1} of {filename} has {len(row)} values, but {len(col_names)} column names were extracted"
+            )
     return (np.array(rows, dtype=np.float64), [row_name[:-1].strip("'\"") for row_name in row_names], col_names)
 
 
@@ -220,6 +236,29 @@ def _index_array(
     if not np.issubdtype(arr.dtype, np.integer):
         raise TypeError(f"{name} should be integer indices or a boolean mask, had dtype {arr.dtype}")
     return arr.astype(np.intp, copy=False)
+
+
+@overload
+def _count_nonzero(mat: nichenet_matrix, axis: None = None) -> int: ...
+
+
+@overload
+def _count_nonzero(mat: nichenet_matrix, axis: int) -> np.ndarray[Any, np.dtype[np.integer]]: ...
+
+
+def _count_nonzero(mat: nichenet_matrix, axis: int | None = None) -> int | np.ndarray[Any, np.dtype[np.integer]]:
+    # the number of non-zero elements of a nichenet_matrix: in total (axis None), per column (axis 0) or per row (axis 1),
+    # as np.count_nonzero for a numpy array; explicitly stored zeros of a sparse matrix are not counted and duplicate
+    # entries are summed first (mat != 0 does both; sparse count_nonzero only takes an axis from scipy 1.15)
+    if isinstance(mat, np.ndarray):
+        return int(np.count_nonzero(mat)) if axis is None else np.count_nonzero(mat, axis=axis)
+    if not isinstance(mat, (csc_matrix, csr_matrix, csc_array, csr_array)):
+        raise TypeError(f"mat should have type nichenet_matrix, was {type(mat)}")
+    nonzero = mat != 0
+    if axis is None:
+        return int(nonzero.sum())  # type: ignore # mat != 0 is a sparse boolean matrix (the stubs say bool)
+    # the sums are 2-D (1 x n or n x 1) for sparse matrices and 1-D for sparse arrays
+    return np.ravel(nonzero.sum(axis=axis))  # type: ignore # mat != 0 is a sparse boolean matrix (the stubs say bool)
 
 
 @overload

@@ -13,7 +13,7 @@ import matplotlib.transforms as mtrans
 import networkx as nx
 import numpy as np
 import pandas as pd
-import scipy as sc
+import scipy
 from adjustText import adjust_text
 from anndata import AnnData
 from matplotlib import colormaps as cm
@@ -51,9 +51,9 @@ def _cluster_order(mat: np.ndarray[Any, np.dtype[np.floating]], rowvar: bool) ->
     corr = np.nan_to_num(corr, nan=0.0)
     np.fill_diagonal(corr, 1.0)  # pyright: ignore[reportArgumentType] # np.corrcoef of a matrix is a matrix
     corr = 1 - corr
-    dist = sc.spatial.distance.cdist(corr, corr)  # pyright: ignore[reportArgumentType] # a matrix, see above
-    clust = sc.cluster.hierarchy.ward(sc.spatial.distance.squareform(dist))
-    return sc.cluster.hierarchy.leaves_list(clust)
+    dist = scipy.spatial.distance.cdist(corr, corr)  # pyright: ignore[reportArgumentType] # a matrix, see above
+    clust = scipy.cluster.hierarchy.ward(scipy.spatial.distance.squareform(dist))
+    return scipy.cluster.hierarchy.leaves_list(clust)
 
 
 def reorder_labels(
@@ -164,8 +164,6 @@ def prepare_ligand_target_visualization(
         [predictor.gene2index(target) for target in targets],
         [predictor.ligand2index(ligand) for ligand in ligands],
     )
-    if ligand_target_vis.shape is None:
-        raise RuntimeError("subsetted matrix has None as shape")
     ligand2index = dict(zip(ligands, range(len(ligands)), strict=True))
     target2index = dict(zip(targets, range(len(targets)), strict=True))
     # define a cutoff on the ligand-target links
@@ -603,6 +601,9 @@ def visualize_ligand_signaling_graph(
     """
     Visualize extracted ligand-target signaling network.
 
+    The width of an edge is the weight of its link. The weights of duplicate links within a dataframe are summed. A
+    link that is in both dataframes is drawn twice, in each color.
+
     Parameters
     ----------
     tf_signaling : pandas.DataFrame
@@ -649,7 +650,11 @@ def visualize_ligand_signaling_graph(
         raise TypeError(f"font_size should have type int, was {type(label_size)}")
     if seed is not None and type(seed) is not int:
         raise TypeError(f"seed should have type int, was {type(seed)}")
-    graph = nx.DiGraph()
+    # the weights of duplicate links within a dataframe are summed (as in get_ligand_signaling_path), a link in both
+    # dataframes gets an edge in each color: key 0 for the first edge between two nodes, key 1 for the second
+    tf_signaling = tf_signaling.groupby(["from", "to"], as_index=False)["weight"].sum()
+    tf_regulatory = tf_regulatory.groupby(["from", "to"], as_index=False)["weight"].sum()
+    graph = nx.MultiDiGraph()
     for fr, to, w, c in chain(
         zip(
             tf_signaling["from"].tolist(),
@@ -667,6 +672,7 @@ def visualize_ligand_signaling_graph(
         ),
     ):
         graph.add_edge(fr, to, weight=w, color=c)
+    edges = list(graph.edges(keys=True, data=True))
     pos = nx.arf_layout(graph, seed=seed)
     # as documented (and as in the legend): ligands in the ligand-signaling color, targets in the gene regulatory color
     node2color = {
@@ -685,8 +691,11 @@ def visualize_ligand_signaling_graph(
         arrows=True,
         label=graph.nodes,  # pyright: ignore[reportArgumentType] # behaves as expected
         node_size=node_size,
-        edge_color=[e[2]["color"] for e in graph.edges.data()],
-        width=[e[2]["weight"] for e in graph.edges.data()],
+        edgelist=[(fr, to, key) for fr, to, key, _ in edges],
+        edge_color=[data["color"] for _, _, _, data in edges],
+        width=[data["weight"] for _, _, _, data in edges],
+        # the edge with key 1 is curved, so that it doesn't overlap the edge with key 0 between the same nodes
+        connectionstyle=["arc3", "arc3,rad=0.2"],
     )
     plt.legend(
         handles=[
@@ -849,7 +858,8 @@ def create_barcode_plot(
     ligand_activities_agnostic : Iterable
         the ligand activity metrics for the sender-agnostic approach
     ligand_activities_focused : Iterable
-        the ligand activity metrics for the sender-focused approach
+        the ligand activity metrics for the sender-focused approach, only for ligands of
+        `ligand_activities_agnostic`
     x_col_barcode : float
         the relative x-coordinate of the barcode
     x_col_rank : float
@@ -871,6 +881,8 @@ def create_barcode_plot(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if `ligand_activities_focused` contains ligands that aren't in `ligand_activities_agnostic`
 
     Returns
     -------
@@ -911,6 +923,12 @@ def create_barcode_plot(
     scores2 = sorted(
         ((e[0], e[1][target_evaluation_metric]) for e in ligand_activities_focused), key=lambda x: (-x[1], x[0])
     )
+    agnostic_ligands = {ligand for ligand, _ in scores1}
+    only_focused = sorted(ligand for ligand, _ in scores2 if ligand not in agnostic_ligands)
+    if len(only_focused) > 0:
+        raise ValueError(
+            f"ligand_activities_focused contains ligands that aren't in ligand_activities_agnostic: {only_focused}"
+        )
     ranking2 = pd.DataFrame(zip(range(1, len(scores2) + 1), (e[0] for e in scores2), strict=True), columns=columns)
     ranking = ranking1.merge(ranking2, on="ligand", how="outer", suffixes=("_agnostic", "_focused"))
     fig, ax = plt.subplots(figsize=figsize)
@@ -1561,7 +1579,8 @@ def marker_plot(
                     Text(
                         x_pos,
                         y_pos + (ymax - ymin) / 20,
-                        f"{cp:3.2f}" if type(cp) is float else cp,
+                        # numpy floats (the elements of a numpy array c) as well
+                        f"{cp:3.2f}" if isinstance(cp, (float, np.floating)) else cp,
                         horizontalalignment="center",
                         verticalalignment="center",
                         size=text_size,
@@ -1599,9 +1618,9 @@ def marker_plot(
 
 
 # copied and modified from https://matplotlib.org/stable/gallery/specialty_plots/radar_chart.html
-def _radar_factory(num_vars: int, frame: str = "circle") -> np.ndarray[Any, np.dtype[np.floating]]:
+def _radar_factory(num_vars: int) -> np.ndarray[Any, np.dtype[np.floating]]:
     """
-    Create a radar chart with `num_vars` Axes.
+    Create a radar chart with `num_vars` Axes and a polygon frame.
 
     This function creates a RadarAxes projection and registers it.
 
@@ -1609,8 +1628,6 @@ def _radar_factory(num_vars: int, frame: str = "circle") -> np.ndarray[Any, np.d
     ----------
     num_vars : int
         Number of variables for radar chart.
-    frame : {'circle', 'polygon'}
-        Shape of frame surrounding Axes.
 
     """
     # calculate evenly-spaced axis angles
@@ -1662,26 +1679,16 @@ def _radar_factory(num_vars: int, frame: str = "circle") -> np.ndarray[Any, np.d
         def _gen_axes_patch(self) -> Patch:
             # The Axes patch must be centered at (0.5, 0.5) and of radius 0.5
             # in axes coordinates.
-            if frame == "circle":
-                return Circle((0.5, 0.5), 0.5)
-            elif frame == "polygon":
-                return RegularPolygon((0.5, 0.5), num_vars, radius=0.5, edgecolor="k")
-            else:
-                raise ValueError(f"Unknown value for 'frame': {frame}")
+            return RegularPolygon((0.5, 0.5), num_vars, radius=0.5, edgecolor="k")
 
         def _gen_axes_spines(self) -> dict[str, Spine]:
-            if frame == "circle":
-                return super()._gen_axes_spines()  # type: ignore # a private method of PolarAxes, not in the stubs
-            elif frame == "polygon":
-                # spine_type must be 'left'/'right'/'top'/'bottom'/'circle'.
-                spine = Spine(axes=self, spine_type="circle", path=Path.unit_regular_polygon(num_vars))
-                # unit_regular_polygon gives a polygon of radius 1 centered at
-                # (0, 0) but we want a polygon of radius 0.5 centered at (0.5,
-                # 0.5) in axes coordinates.
-                spine.set_transform(Affine2D().scale(0.5).translate(0.5, 0.5) + self.transAxes)
-                return {"polar": spine}
-            else:
-                raise ValueError(f"Unknown value for 'frame': {frame}")
+            # spine_type must be 'left'/'right'/'top'/'bottom'/'circle'.
+            spine = Spine(axes=self, spine_type="circle", path=Path.unit_regular_polygon(num_vars))
+            # unit_regular_polygon gives a polygon of radius 1 centered at
+            # (0, 0) but we want a polygon of radius 0.5 centered at (0.5,
+            # 0.5) in axes coordinates.
+            spine.set_transform(Affine2D().scale(0.5).translate(0.5, 0.5) + self.transAxes)
+            return {"polar": spine}
 
     register_projection(RadarAxes)
     return theta
@@ -1742,7 +1749,7 @@ def create_radar_plot(
         max_val = max(max(e) for e in data)
     elif not isinstance(max_val, Number):
         raise TypeError(f"max_val should have type float, was {type(max_val)}")
-    theta = _radar_factory(len(value_labels), frame="polygon")
+    theta = _radar_factory(len(value_labels))
     fig, ax = plt.subplots(figsize=figsize, nrows=1, ncols=1, subplot_kw={"projection": "radar"})
     ax.set_rgrids([i * max_val / 5 for i in range(1, 5)], labels=["" for _ in range(4)])  # type: ignore # attribute exists
     for i, d in enumerate(data):

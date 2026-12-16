@@ -23,6 +23,7 @@ Files written by older versions of NicheNetPy can still be read.
 
 import struct
 from collections.abc import Iterable, Sequence
+from io import BufferedReader
 from typing import Any, Literal, overload
 
 import numpy as np
@@ -64,6 +65,9 @@ def _encode_names(names: Sequence[str]) -> bytes:
     # the names are separated by newlines, so a name can't contain one
     if any("\n" in name for name in names):
         raise ValueError("names can't contain a newline character")
+    # a single empty name would be stored as 0 bytes, which are read back as no names at all
+    if len(names) == 1 and names[0] == "":
+        raise ValueError("a single empty name can't be written: it would be read back as no names")
     return "\n".join(names).encode("utf-8")
 
 
@@ -80,6 +84,18 @@ def _check_names_shape(row_names: list[str], col_names: list[str], shape: tuple[
         raise ValueError(
             f"mat has shape {shape}, but there are {len(row_names)} row names and {len(col_names)} column names"
         )
+
+
+def _read_array(
+    file: BufferedReader, filename: str, dtype: type[np.floating | np.integer] = np.float64
+) -> np.ndarray[Any, np.dtype[np.floating | np.integer]]:
+    # read the next chunk into a bytearray: an array on mutable memory is writeable (np.frombuffer on bytes gives a
+    # read-only array), without copying the data
+    buffer = bytearray(int.from_bytes(file.read(_INT_SIZE)))
+    # readinto fills the buffer with what is left of the file, so the rest of a truncated file's buffer would stay 0
+    if file.readinto(buffer) != len(buffer):
+        raise ValueError(f"{filename} is truncated")
+    return np.frombuffer(buffer, dtype=dtype)
 
 
 def _decode_names(names: bytes) -> list[str]:
@@ -155,6 +171,7 @@ def write_ligand_target_matrix(
     ValueError
         if the number of row or column names doesn't match the shape of the matrix
         if a name contains a newline character
+        if the only name is an empty string (it would be read back as no names)
     """
     if type(column_major) is not bool:
         raise TypeError(f"column_major should have type bool, was {type(column_major)}")
@@ -207,6 +224,8 @@ def read_ligand_target_matrix(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if the file is truncated
     """
     if type(filename) is not str:
         raise TypeError(f"filename should have type str, was {type(filename)}")
@@ -215,7 +234,7 @@ def read_ligand_target_matrix(
     with open(filename, "rb") as file:
         row_names = file.read(int.from_bytes(file.read(_INT_SIZE)))
         col_names = file.read(int.from_bytes(file.read(_INT_SIZE)))
-        mat = np.frombuffer(file.read(int.from_bytes(file.read(_INT_SIZE))))
+        mat = _read_array(file, filename)
     row_names = _decode_names(row_names)
     col_names = _decode_names(col_names)
     mat = mat.reshape((len(row_names), len(col_names)), order=("F" if column_major else "C"))
@@ -253,6 +272,7 @@ def write_sparse_matrix(
         if the number of row or column names doesn't match the shape of mat
         if mat is too large for the file format (more than 2^31 - 1 rows, columns or nonzero values)
         if a name contains a newline character
+        if the only name is an empty string (it would be read back as no names)
     """
     if type(filename) is not str:
         raise TypeError(f"filename should have type str, was {type(filename)}")
@@ -308,9 +328,9 @@ def _read_sparse_matrix(
         # length of the row names
         row_names = file.read(int.from_bytes(first))
         col_names = file.read(int.from_bytes(file.read(_INT_SIZE)))
-        data = np.frombuffer(file.read(int.from_bytes(file.read(_INT_SIZE))))
-        indices = np.frombuffer(file.read(int.from_bytes(file.read(_INT_SIZE))), dtype=np.int32)
-        indptr = np.frombuffer(file.read(int.from_bytes(file.read(_INT_SIZE))), dtype=np.int32)
+        data = _read_array(file, filename)
+        indices = _read_array(file, filename, np.int32)
+        indptr = _read_array(file, filename, np.int32)
     row_names = _decode_names(row_names)
     col_names = _decode_names(col_names)
     return (data, indices, indptr, row_names, col_names)  # type: ignore # the names were decoded to lists of str
@@ -363,6 +383,7 @@ def read_csc_matrix(
         if the arguments have the wrong type
     ValueError
         if the file contains a matrix in the other format (read it with `read_csr_matrix`) or has an unknown version
+        if the file is truncated
     """
     if type(filename) is not str:
         raise TypeError(f"filename should have type str, was {type(filename)}")
@@ -421,6 +442,7 @@ def read_csr_matrix(
         if the arguments have the wrong type
     ValueError
         if the file contains a matrix in the other format (read it with `read_csc_matrix`) or has an unknown version
+        if the file is truncated
     """
     if type(filename) is not str:
         raise TypeError(f"filename should have type str, was {type(filename)}")
@@ -455,6 +477,7 @@ def write_network(filename: str, mapping: Iterable[tuple[str, str]]) -> None:
         if a gene name isn't a gene symbol (str), e.g. an int gene id
     ValueError
         if a gene name contains a newline character
+        if the only gene name is an empty string (it would be read back as no names)
 
     Notes
     -----
@@ -509,6 +532,7 @@ def write_weighted_network(filename: str, mapping: Iterable[tuple[str, str, floa
         if a gene name isn't a gene symbol (str), e.g. an int gene id
     ValueError
         if a gene name contains a newline character
+        if the only gene name is an empty string (it would be read back as no names)
 
     Notes
     -----

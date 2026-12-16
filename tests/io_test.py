@@ -11,12 +11,17 @@ from os import remove
 from pickle import dumps
 
 import numpy as np
+import pytest
 from common import equals_iter, random_string, unique_random_strings
+from scipy.sparse import csc_array, csr_array
 
 from nichenetpy.io import (
+    read_csc_matrix,
+    read_csr_matrix,
     read_ligand_target_matrix,
     write_ligand_target_matrix,
     write_network,
+    write_sparse_matrix,
     write_weighted_network,
 )
 from nichenetpy.network import LigandReceptorNetwork, WeightedNetwork
@@ -48,3 +53,67 @@ def test_io(n=10):
     lr_sig_wrt = WeightedNetwork(filename=filename)
     assert equals_iter(lr_sig_init._mapping, lr_sig_wrt._mapping, err_bound=0, zero_bound=0)
     remove(filename)
+
+
+def test_read_ligand_target_matrix_writeable(tmp_path):
+    # the matrix read from a file is writeable, so the predictor can fill its zero column with noise in place
+    filename = str(tmp_path / "ltm.bin")
+    mat = np.array([[0.5, 0.0], [0.2, 0.0], [0.1, 0.0]], order="F")
+    write_ligand_target_matrix(filename, mat=mat, row_names=["g1", "g2", "g3"], col_names=["L1", "L2"])
+    read_mat, row_names, col_names = read_ligand_target_matrix(filename)
+    assert read_mat.flags.writeable
+    predictor = LigandActivityPredictor(read_mat, row_names, col_names)
+    predictor.replace_zero_col_by_noisy_scores(random_state=0)
+    np.testing.assert_array_equal(predictor.ligand_target_matrix[:, 0], mat[:, 0])
+    assert np.all((predictor.ligand_target_matrix[:, 1] >= 0) & (predictor.ligand_target_matrix[:, 1] < 0.1))
+
+
+@pytest.mark.parametrize(("sparse_type", "reader"), [(csc_array, read_csc_matrix), (csr_array, read_csr_matrix)])
+def test_read_sparse_matrix_writeable(tmp_path, sparse_type, reader):
+    filename = str(tmp_path / "sparse.bin")
+    write_sparse_matrix(filename, sparse_type(np.array([[1.0, 0.0], [0.0, 2.0]])), ["g1", "g2"], ["L1", "L2"])
+    mat = reader(filename)[0]
+    assert mat.data.flags.writeable
+    assert mat.indices.flags.writeable
+    assert mat.indptr.flags.writeable
+
+
+@pytest.mark.parametrize("sparse", [False, True])
+def test_read_truncated_file(tmp_path, sparse):
+    # a file without its last bytes raises a ValueError instead of returning zeros for the missing values
+    filename = str(tmp_path / "truncated.bin")
+    mat = np.array([[0.5, 0.25], [0.2, 0.75]], order="F")
+    if sparse:
+        write_sparse_matrix(filename, csc_array(mat), ["g1", "g2"], ["L1", "L2"])
+    else:
+        write_ligand_target_matrix(filename, mat=mat, row_names=["g1", "g2"], col_names=["L1", "L2"])
+    with open(filename, "rb") as file:
+        content = file.read()
+    with open(filename, "wb") as file:
+        file.write(content[:-4])
+    with pytest.raises(ValueError, match="is truncated"):
+        read_csc_matrix(filename) if sparse else read_ligand_target_matrix(filename)
+
+
+def test_write_single_empty_name(tmp_path):
+    # a single empty name would be stored as 0 bytes and read back as no names
+    filename = str(tmp_path / "empty.bin")
+    with pytest.raises(ValueError, match="single empty name"):
+        write_ligand_target_matrix(filename, mat=np.ones((1, 2)), row_names=[""], col_names=["L1", "L2"])
+    with pytest.raises(ValueError, match="single empty name"):
+        write_sparse_matrix(filename, csc_array(np.ones((2, 1))), ["g1", "g2"], [""])
+    with pytest.raises(ValueError, match="single empty name"):
+        write_network(filename, [("", "")])
+    with pytest.raises(ValueError, match="single empty name"):
+        write_weighted_network(filename, [("", "", 0.5)])
+
+
+def test_empty_name_among_others(tmp_path):
+    # an empty name together with other names is stored and read back
+    filename = str(tmp_path / "empty_among_others.bin")
+    mat = np.array([[0.5, 0.25], [0.2, 0.75]], order="F")
+    write_ligand_target_matrix(filename, mat=mat, row_names=["", "g2"], col_names=["L1", ""])
+    read_mat, row_names, col_names = read_ligand_target_matrix(filename)
+    assert row_names == ["", "g2"]
+    assert col_names == ["L1", ""]
+    np.testing.assert_array_equal(read_mat, mat)

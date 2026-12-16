@@ -331,6 +331,10 @@ def _rank_sum_test_with_correlation(
 ) -> tuple[float, float]:
     # the test of the group given by index (a mask or positions) with the ranks and the tie adjustment of
     # _ranks_and_tie_adjustment, see wilcoxon_rank_sum_test_with_correlation
+    # all statistics tied (adjustment 1): limma's variance is 0 and the rank sum equals its mean, so the continuity
+    # correction gives z = +inf and -inf, and both tails are 1
+    if adjustment >= 1:
+        return (1.0, 1.0)
     n = len(ranks)
     r1 = ranks[index]
     n1 = len(r1)
@@ -346,8 +350,7 @@ def _rank_sum_test_with_correlation(
             + np.arcsin(correlation / 2) * n1 * (n1 - 1) * n2 * (n2 - 1)
             + np.arcsin((correlation + 1) / 2) * n1 * (n1 - 1) * n2
         ) / (2 * np.pi)
-    if adjustment < 1:
-        sigma2 *= 1 - adjustment
+    sigma2 *= 1 - adjustment
     zlowertail = (u + 0.5 - mu) / sqrt(sigma2)
     zuppertail = (u - 0.5 - mu) / sqrt(sigma2)
     # as limma: less = pt(zuppertail, lower.tail = FALSE), greater = pt(zlowertail);

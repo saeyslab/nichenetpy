@@ -355,6 +355,53 @@ and this project adheres to [Semantic Versioning][].
 
 - `extraction.average_expression` raises a `TypeError` when `norm_f` doesn't return a `nichenet_matrix`, instead of an unclear error (or a wrong result) during averaging. In the same way, `metrics.log_fold_change` (and so `metrics.group_metrics` and the wrappers with `lfc_denormalize`) raises a `TypeError` when `denormalize` doesn't return a `nichenet_matrix`.
 
+## [2.0.2] - 2026-12-16
+
+### Changed
+
+- The docstring of `LigandActivityPredictor.matrix_density` documents the result for an empty ligand-target matrix (0 rows or 0 columns): nan, with a `RuntimeWarning` from numpy, as before.
+
+- Corrected docstrings and error messages, the behaviour is the same:
+    - `model_construction.construct_model_from_source_weights`: `ltf_cutoff` has no default (0.99 is the default of `construct_ligand_target_matrix`), and the model is always constructed with PPR (`damping_factor` and `ppr_implementation` mentioned an `algorithm` parameter that doesn't exist);
+    - `model_construction.construct_tf_target_matrix`: `standalone_output` keeps only the rows of the regulators (it described the ligand-tf matrix);
+    - `parameter_optimization.compute_evaluation_scores`: the summary (it said "Construct and evaluate the ligand-target matrix") and the `ValueError` and `KeyError` it raises;
+    - `prediction.LigandActivityPredictor.predict_single_cell_ligand_activities` returns a `pandas.DataFrame` (it said a dict);
+    - `wrappers.create_ligand_receptor_links_prioritization_circos_plot`: the keys of `colors` are the sender and receiver cell types (it said ligands, with 'General' and 'target'); the `TypeError` of `colors` in this function and in `create_ligand_links_circos_plot` says `dict[str, str]` instead of `dict[gene_t, str]`;
+    - `model_construction.apply_hub_correction`: a typo in the `TypeError` of `df`.
+
+- `model_construction.construct_ligand_tf_matrix` with `algorithm="SPL"` computes the link costs (1 / weight) with pandas instead of a Python loop, with the same results. A ligand-signaling link with weight 0, which only a network made by hand can contain (`construct_weighted_networks` drops sources with weight 0), counts as no link, as for `algorithm="PPR"`, instead of raising a `ZeroDivisionError`.
+
+- Removed checks that could never fail, with the exceptions they documented: the ligand-target matrix shape being None in `LigandActivityPredictor` (`get_col` documented a `ValueError` for it) and `visualization.prepare_ligand_target_visualization`, the data shape being None in `metrics.log_fold_change`, and `ann_utils.subset_ann` returning None in `extraction.get_lfc_celltype` and `metrics.group_metrics` (both documented a `RuntimeError` for it). Also removed the unused circle frame of the radar plot.
+
+### Fixed
+
+- `io.read_ligand_target_matrix`, `io.read_csc_matrix` and `io.read_csr_matrix` return writeable arrays. They were read-only, so changing a matrix read from a file failed, e.g. `LigandActivityPredictor.replace_zero_col_by_noisy_scores` raised `ValueError: assignment destination is read-only`. A truncated file raises a `ValueError` that says so, instead of an unclear numpy error.
+
+- The io writers (`io.write_ligand_target_matrix`, `io.write_sparse_matrix`, `io.write_network`, `io.write_weighted_network`) raise a `ValueError` for a single empty name, e.g. a matrix with one row named `""`: it was stored as 0 bytes and read back as no names, so the matrix lost its row. An empty name among other names is still written and read back.
+
+- `utils.read_matrix_from_csv` with only one of `extract_row_name` and `extract_col_name` given reads unquoted names correctly. The default for the other one matched across commas: an unquoted row name took all fields but the last (`g1,1,2` became row `g1,1` with one value), and unquoted column names became a single name (`a,b,c`), without an error. The defaults now take the first field as the row name and the other header fields as the column names, quoted (may contain commas) or unquoted. A row with a different number of values than there are column names raises a `ValueError`.
+
+- `LigandActivityPredictor.get_col` with a negative index counts from the last column, as for a list, for every matrix type. For a sparse ligand-target matrix it returned a wrong column without an error (e.g. all zeros for `-1`). An index below minus the number of columns raises the same `IndexError` as an index that is too large.
+
+- `wilcoxon.wilcoxon_rank_sum_test_with_correlation` returns 1 for both tails when all statistics are tied, as limma's `rankSumTestWithCorrelation`. It skipped the tie adjustment in that case and returned a value somewhat above 0.5 for each tail (e.g. 0.61 for 5 values). The p-values of `metrics.group_metrics` with `wilcoxon_limma` don't change: they were already 1 for such genes.
+
+- `LigandActivityPredictor.matrix_density` doesn't count explicitly stored zeros of a sparse ligand-target matrix as non-zero elements. As in `wilcoxon.wilcoxon_rank_sum_test`, `LigandActivityPredictor` removes explicitly stored zeros of a sparse ligand-target matrix from a copy, with a warning (the caller's matrix is not changed). A CSR matrix with many stored zeros was converted to a dense array instead of a CSC matrix, and a CSC matrix with many stored zeros gave a warning about its density. Predictions don't change.
+
+- `LigandActivityPredictor.gene_presence` and `LigandActivityPredictor.ligand_presence` return the ratio of the distinct names that are present: a name that occurred more than once lowered the ratio (e.g. `["g1", "g1"]` with `g1` in the model gave 0.5 instead of 1). Empty input raises a `ValueError` instead of a `ZeroDivisionError`. A single `str` (which was split into its characters, e.g. ratio 0 for a ligand that is in the model) or an object that is not a `Collection` raises a `TypeError`.
+
+- `model_construction.construct_model_from_source_weights` checks its arguments before it returns the dictionary of None values for source weights that are all 0: invalid weights that sum to 0 (e.g. 0.5 and -0.5) or a network that isn't a `pandas.DataFrame` raise the documented `ValueError` or `TypeError` instead of returning that dictionary. The dictionary leaves out the keys that `return_all_matrices` and `return_weighted_networks` leave out of a model (it always had all four keys).
+
+- `LigandActivityPredictor` converts a `scipy.sparse.csr_array` to a `csc_array` (a `csr_matrix` to a `csc_matrix`, as before). A `csr_array` became a `csc_matrix`, which behaves differently, e.g. `*` is a matrix product for a sparse matrix and element-wise for a sparse array. This was the case for a model read with `io.read_csr_matrix`, which returns a `csr_array` by default.
+
+- `LigandActivityPredictor.replace_zero_col_by_noisy_scores` gives a sparse ligand-target matrix the same noise as a dense one for the same seed. With more than one all-zero column, the sparse case assigned the random values column by column and the dense case row by row, so the noise (and the scores of ligands without targets) differed between the matrix types. Results for a dense matrix, as in `parameter_optimization.evaluate_model`, don't change; results for a sparse matrix with a seed and more than one all-zero column do.
+
+- `visualization.visualize_ligand_signaling_graph` draws a link that is in both `tf_signaling` and `tf_regulatory` twice, in each color (one edge curved), as NicheNetR does. Such a link was drawn once, in the gene regulatory color with the gene regulatory weight, so the plot hid that it is a ligand-signaling link. The weights of duplicate links within a dataframe are summed, as in `visualization.get_ligand_signaling_path`: the edge had the weight of the last duplicate (NicheNetR draws an edge for each duplicate).
+
+- `visualization.create_barcode_plot` raises a `ValueError` when `ligand_activities_focused` contains ligands that aren't in `ligand_activities_agnostic`. Such a ligand was drawn in the focused column without a line or a legend entry, added a segment to the barcode, which shows the agnostic ranking, and turned the rank labels into floats (`1.0` instead of `1`).
+
+- `visualization.marker_plot` shows the values of a numpy float array `c` with 2 decimals in the color legend, as for a list of floats. They were shown with all their digits (e.g. `0.123456789` instead of `0.12`).
+
+[2.0.2]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/saeyslab/nichenetpy/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/saeyslab/nichenetpy/compare/v1.0.4...v2.0.0
 [1.0.4]: https://github.com/saeyslab/nichenetpy/compare/v1.0.3...v1.0.4

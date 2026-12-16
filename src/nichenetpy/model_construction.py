@@ -147,7 +147,7 @@ def apply_hub_correction(df: pd.DataFrame, hub: float) -> pd.DataFrame:
         if the arguments are invalid
     """
     if type(df) is not pd.DataFrame:
-        raise TypeError(f"df should haver type pandas.DataFrame, was {type(df)}")
+        raise TypeError(f"df should have type pandas.DataFrame, was {type(df)}")
     if not isinstance(hub, Number):
         raise TypeError(f"hub should have type float, was {type(hub)}")
     if not 0 <= hub <= 1:
@@ -478,8 +478,6 @@ def construct_ligand_tf_matrix(
         raise ValueError(f"ltf_cutoff should be at least 0 and smaller than 1, was {ltf_cutoff}")
     if not 0 <= damping_factor < 1:
         raise ValueError(f"damping_factor should be at least 0 and smaller than 1, was {damping_factor}")
-    if type(column_major) is not bool:
-        raise TypeError(f"column_major should have type bool, was {type(column_major)}")
     if type(split_ppr) is not bool:
         raise TypeError(f"split_ppr should have type bool, was {type(split_ppr)}")
     _check_ppr_implementation(ppr_implementation)
@@ -565,7 +563,7 @@ def construct_ligand_tf_matrix(
         # the adjancy matrix (and adjacency graph)
         lr_sig_mat = csr_array(
             (
-                [1 / e for e in lr_sig["weight"]],
+                (1 / lr_sig["weight"]).to_numpy(),
                 (_gene_ids(gene_index, lr_sig["from"]), _gene_ids(gene_index, lr_sig["to"])),
             ),
             shape=(len(gene2id), len(gene2id)),
@@ -637,8 +635,9 @@ def construct_tf_target_matrix(
     weighted_networks : dict
         the weighted networks as returned by nichenetpy.model_construction.construct_weighted_networks
     standalone_output : bool
-        Indicate whether the ligand-tf matrix should be formatted in a way convenient to use alone (with gene symbols as row/colnames).
-        Default: FALSE
+        whether the tf-target matrix only has rows for the regulators (the genes with gene regulatory interactions),
+        instead of a row for every gene of the networks
+        Default: False
     column_major : bool
         whether to use column_major or row_major data format
 
@@ -1155,12 +1154,13 @@ def construct_model_from_source_weights(
     ltf_cutoff : float
         ligand-tf scores beneath the "ltf_cutoff" quantile will be set to 0, at least 0 and smaller than 1 (1 would set
         every score to 0).
-        Default: 0.99 such that only the 1 percent closest tfs will be considered as possible tfs downstream of the ligand of choice.
+        E.g. 0.99 (the default of construct_ligand_target_matrix) such that only the 1 percent closest tfs will be
+        considered as possible tfs downstream of the ligand of choice.
     damping_factor : float
-        Only relevant when algorithm is PPR.
+        The model is constructed with the PPR (personalized pagerank) algorithm.
         In the PPR algorithm, the damping factor is the probability that the random walker will continue its walk on the graph;
         1-damping factor is the probability that the walker will return to the seed node.
-        At least 0 and smaller than 1 (NicheNetR only checks this for the PPR algorithm).
+        At least 0 and smaller than 1.
     lr_network : pandas.DataFrame
         dataframe which contains ligand-receptor interactions
     gr_network : pandas.DataFrame
@@ -1185,7 +1185,7 @@ def construct_model_from_source_weights(
         The strength of direct links during matrix construction, should be between 0 and 1, not used when split_direct == 'no'
         note: a weighted average is computed between the RP originating from direct links and the RP originating from indirect links
     ppr_implementation : str
-        Only relevant when algorithm is PPR. How personalized pagerank is computed:
+        How personalized pagerank is computed:
         "nichenetr": the model of NicheNetR (igraph's PRPACK), the score that reaches a gene without outgoing links
         returns to the ligand (computed by power iteration, the scores agree with NicheNetR up to about 1e-9);
         "scikit-network": with scikit-network, as in nichenetpy 1.x (the scores differ from NicheNetR, increasingly
@@ -1197,7 +1197,9 @@ def construct_model_from_source_weights(
     Returns
     -------
     dict
-        A dictionary with keys 'weighted networks', 'grn matrix', 'ltf matrix' and 'ligand-target matrix'
+        A dictionary with keys 'weighted networks', 'grn matrix', 'ltf matrix' and 'ligand-target matrix' (without the
+        keys that return_all_matrices and return_weighted_networks leave out); if no source has a weight above 0 no
+        model is constructed and the values are None
 
     Raises
     ------
@@ -1207,14 +1209,25 @@ def construct_model_from_source_weights(
         if the arguments are invalid
         if none of the ligands are present in the weighted networks
     """
-    if (isinstance(source_weights, dict) and sum(source_weights.values()) == 0) or (
-        type(source_weights) is pd.DataFrame and sum(source_weights["weight"]) == 0
-    ):
-        return {"weighted networks": None, "grn matrix": None, "ltf matrix": None, "ligand-target matrix": None}
+    # checks the types of the networks and source_weights and the range of the weights
+    weighted_networks = construct_weighted_networks(lr_network, sig_network, gr_network, source_weights)
+    weights = source_weights.values() if isinstance(source_weights, dict) else source_weights["weight"].tolist()
+    # without a weighted source no model is constructed: the outputs that are asked for (the same keys as for a model)
+    # are None
+    if all(weight == 0 for weight in weights):
+        return {
+            key: None
+            for key, asked in (
+                ("weighted networks", return_weighted_networks),
+                ("grn matrix", return_all_matrices),
+                ("ltf matrix", return_all_matrices),
+                ("ligand-target matrix", True),
+            )
+            if asked
+        }
     if ligands is None:
         # in the order of first appearance (the order of a set changes between Python processes)
         ligands = list(dict.fromkeys(lr_network["from"].tolist()))
-    weighted_networks = construct_weighted_networks(lr_network, sig_network, gr_network, source_weights)
     ligand2target: np.ndarray[Any, np.dtype[np.floating]]
     # an empty ligand-signaling network (all ligand-receptor and signaling sources weighted 0) is handled by
     # construct_ligand_tf_matrix, so every model goes through the same construction path and the output has the

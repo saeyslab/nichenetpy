@@ -62,7 +62,8 @@ Example (held-out fold 0; every seed of every held-out fold is a separate search
     (the same for the held-out folds 1 to 4, then)
     python run_optimization_optv3.py compare --solution outer*_scores.json --baseline baseline_fold*_scores.json \
         --margin 0.02 0.02 --relative_margin --out compare.json
-    (the margins here are an example: they are not decided yet)
+    (the margins here are an example: the plan uses 10% of the baseline model's gain over a random ranking, which
+    compare doesn't support yet)
 """
 
 import argparse
@@ -1513,7 +1514,13 @@ def main():
     p.add_argument(
         "--baseline", help="the score files of the baseline model, one per held-out fold", nargs="+", required=True
     )
-    p.add_argument("--n_bootstrap", type=int, default=1000)
+    p.add_argument(
+        "--n_bootstrap",
+        help="bootstrap samples for the intervals; the lower bound of the 97.5%% interval is the 1.25th percentile, "
+        "so it needs more samples than a standard error",
+        type=int,
+        default=10000,
+    )
     p.add_argument("--bootstrap_seed", type=int, default=0)
     p.add_argument("--out", help="the output json", required=True)
     p.set_defaults(func=run_compare)
