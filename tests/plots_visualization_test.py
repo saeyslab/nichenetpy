@@ -253,6 +253,14 @@ def test_create_barcode_plot_items_and_metric():
     assert ax.yaxis_inverted()
 
 
+def test_create_barcode_plot_ligand_only_focused():
+    # X and Y are only in the focused ranking
+    agnostic, focused = _barcode_input()
+    focused |= {"Y": {"aupr_corrected": 0.9}, "X": {"aupr_corrected": 0.1}}
+    with pytest.raises(ValueError, match=r"aren't in ligand_activities_agnostic: \['X', 'Y'\]"):
+        create_barcode_plot(agnostic, focused)
+
+
 # gradient_image
 
 

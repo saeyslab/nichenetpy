@@ -860,7 +860,8 @@ def create_barcode_plot(
     ligand_activities_agnostic : Iterable
         the ligand activity metrics for the sender-agnostic approach
     ligand_activities_focused : Iterable
-        the ligand activity metrics for the sender-focused approach
+        the ligand activity metrics for the sender-focused approach, only for ligands of
+        `ligand_activities_agnostic`
     x_col_barcode : float
         the relative x-coordinate of the barcode
     x_col_rank : float
@@ -882,6 +883,8 @@ def create_barcode_plot(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if `ligand_activities_focused` contains ligands that aren't in `ligand_activities_agnostic`
 
     Returns
     -------
@@ -922,6 +925,12 @@ def create_barcode_plot(
     scores2 = sorted(
         ((e[0], e[1][target_evaluation_metric]) for e in ligand_activities_focused), key=lambda x: (-x[1], x[0])
     )
+    agnostic_ligands = {ligand for ligand, _ in scores1}
+    only_focused = sorted(ligand for ligand, _ in scores2 if ligand not in agnostic_ligands)
+    if len(only_focused) > 0:
+        raise ValueError(
+            f"ligand_activities_focused contains ligands that aren't in ligand_activities_agnostic: {only_focused}"
+        )
     ranking2 = pd.DataFrame(zip(range(1, len(scores2) + 1), (e[0] for e in scores2), strict=True), columns=columns)
     ranking = ranking1.merge(ranking2, on="ligand", how="outer", suffixes=("_agnostic", "_focused"))
     fig, ax = plt.subplots(figsize=figsize)

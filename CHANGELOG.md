@@ -381,6 +381,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `visualization.visualize_ligand_signaling_graph` draws a link that is in both `tf_signaling` and `tf_regulatory` twice, in each color (one edge curved), as NicheNetR does. Such a link was drawn once, in the gene regulatory color with the gene regulatory weight, so the plot hid that it is a ligand-signaling link. The weights of duplicate links within a dataframe are summed, as in `visualization.get_ligand_signaling_path`: the edge had the weight of the last duplicate (NicheNetR draws an edge for each duplicate).
 
+- `visualization.create_barcode_plot` raises a `ValueError` when `ligand_activities_focused` contains ligands that aren't in `ligand_activities_agnostic`. Such a ligand was drawn in the focused column without a line or a legend entry, added a segment to the barcode, which shows the agnostic ranking, and turned the rank labels into floats (`1.0` instead of `1`).
+
 [unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...HEAD
 [2.0.1]: https://github.com/saeyslab/nichenetpy/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/saeyslab/nichenetpy/compare/v1.0.4...v2.0.0
