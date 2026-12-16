@@ -1077,7 +1077,8 @@ def create_ligand_receptor_links_prioritization_circos_plot(
     receptors : Iterable of str
         the receptors
     colors : dict
-        color mapping for the ligands, should include a 'General' and 'target' mapping as well
+        color mapping for the cell types, should include every sender and receiver cell type (a link has the color of
+        its sender)
     inter_space : float
         space between celltypes
     intra_space : float
@@ -1104,7 +1105,7 @@ def create_ligand_receptor_links_prioritization_circos_plot(
     _check_iterable(ligands, "ligands", "gene symbols")
     _check_iterable(receptors, "receptors", "gene symbols")
     if not isinstance(colors, dict):
-        raise TypeError(f"colors should have type dict[gene_t, str], was {type(colors)}")
+        raise TypeError(f"colors should have type dict[str, str], was {type(colors)}")
     if not isinstance(inter_space, Number):
         raise TypeError(f"inter_space should have type float, was {type(inter_space)}")
     if not isinstance(intra_space, Number):
@@ -1169,7 +1170,7 @@ def create_ligand_links_circos_plot(
     if type(circos_links) is not pd.DataFrame:
         raise TypeError(f"circos_links should have type pandas.DataFrame, was {type(circos_links)}")
     if not isinstance(colors, dict):
-        raise TypeError(f"colors should have type dict[gene_t, str], was {type(colors)}")
+        raise TypeError(f"colors should have type dict[str, str], was {type(colors)}")
     if type(dest_name) is not str:
         raise TypeError(f"dest_name should have type str, was {type(dest_name)}")
     if not isinstance(inter_space, Number):

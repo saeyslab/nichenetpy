@@ -517,8 +517,9 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
 
         Returns
         -------
-        dict
-            the ligand activity for each ligand
+        pandas.DataFrame
+            the ligand activities: a row per cell and ligand, with the columns "cell", "ligand" and the computed
+            metrics ("aupr" and "aupr_corrected", "auroc", "pearson")
 
         Raises
         ------
