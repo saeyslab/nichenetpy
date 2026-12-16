@@ -188,8 +188,6 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             the ratio of non-zero elements in the ligand-target matrix, nan for an empty matrix (0 rows or 0 columns),
             whose density is undefined (numpy warns about the division by zero with a RuntimeWarning)
         """
-        if self.ligand_target_matrix.shape is None:
-            raise ValueError("The shape of the ligand-target matrix is None. ")
         # the stored entries of a sparse matrix can be explicit zeros (e.g. in a matrix assigned to ligand_target_matrix
         # after creation), they're not non-zero elements; np.divide gives nan for an empty matrix
         return float(
@@ -303,13 +301,9 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             if the arguments have the wrong type
         IndexError
             if the index is out of bounds
-        ValueError
-            if the shape of the ligand-target matrix is None
         nichenetpy.exception.NotInModelError
             if the gene symbol is not a ligand (column) of the ligand-target matrix
         """
-        if self.ligand_target_matrix.shape is None:
-            raise ValueError("The shape of the ligand-target matrix is None. ")
         if isinstance(index, (str, tuple)):
             is_index = False
         if not is_index:
@@ -641,8 +635,6 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             raise TypeError(f"n should have type int, was {type(n)}")
         if n < 0:
             raise ValueError(f"n should be at least 0, was {n}")
-        if self.ligand_target_matrix.shape is None:
-            raise ValueError("The shape of the ligand-target matrix is None. ")
         slc = self.ligand_target_matrix[:, self.ligand2index(ligand)]
         if not isinstance(slc, np.ndarray):
             slc = np.ravel(slc.toarray())
@@ -700,8 +692,6 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             )
         # np.random.uniform draws from the global random state, a Generator has the same uniform method
         uniform = np.random.uniform if random_state is None else np.random.default_rng(random_state).uniform
-        if self.ligand_target_matrix.shape is None:
-            raise ValueError("The shape of the ligand-target matrix is None. ")
         if isinstance(self.ligand_target_matrix, np.ndarray):
             mat = self.ligand_target_matrix
             # smallest positive score, the noise stays below every real score

@@ -164,8 +164,6 @@ def prepare_ligand_target_visualization(
         [predictor.gene2index(target) for target in targets],
         [predictor.ligand2index(ligand) for ligand in ligands],
     )
-    if ligand_target_vis.shape is None:
-        raise RuntimeError("subsetted matrix has None as shape")
     ligand2index = dict(zip(ligands, range(len(ligands)), strict=True))
     target2index = dict(zip(targets, range(len(targets)), strict=True))
     # define a cutoff on the ligand-target links
@@ -1620,9 +1618,9 @@ def marker_plot(
 
 
 # copied and modified from https://matplotlib.org/stable/gallery/specialty_plots/radar_chart.html
-def _radar_factory(num_vars: int, frame: str = "circle") -> np.ndarray[Any, np.dtype[np.floating]]:
+def _radar_factory(num_vars: int) -> np.ndarray[Any, np.dtype[np.floating]]:
     """
-    Create a radar chart with `num_vars` Axes.
+    Create a radar chart with `num_vars` Axes and a polygon frame.
 
     This function creates a RadarAxes projection and registers it.
 
@@ -1630,8 +1628,6 @@ def _radar_factory(num_vars: int, frame: str = "circle") -> np.ndarray[Any, np.d
     ----------
     num_vars : int
         Number of variables for radar chart.
-    frame : {'circle', 'polygon'}
-        Shape of frame surrounding Axes.
 
     """
     # calculate evenly-spaced axis angles
@@ -1683,26 +1679,16 @@ def _radar_factory(num_vars: int, frame: str = "circle") -> np.ndarray[Any, np.d
         def _gen_axes_patch(self) -> Patch:
             # The Axes patch must be centered at (0.5, 0.5) and of radius 0.5
             # in axes coordinates.
-            if frame == "circle":
-                return Circle((0.5, 0.5), 0.5)
-            elif frame == "polygon":
-                return RegularPolygon((0.5, 0.5), num_vars, radius=0.5, edgecolor="k")
-            else:
-                raise ValueError(f"Unknown value for 'frame': {frame}")
+            return RegularPolygon((0.5, 0.5), num_vars, radius=0.5, edgecolor="k")
 
         def _gen_axes_spines(self) -> dict[str, Spine]:
-            if frame == "circle":
-                return super()._gen_axes_spines()  # type: ignore # a private method of PolarAxes, not in the stubs
-            elif frame == "polygon":
-                # spine_type must be 'left'/'right'/'top'/'bottom'/'circle'.
-                spine = Spine(axes=self, spine_type="circle", path=Path.unit_regular_polygon(num_vars))
-                # unit_regular_polygon gives a polygon of radius 1 centered at
-                # (0, 0) but we want a polygon of radius 0.5 centered at (0.5,
-                # 0.5) in axes coordinates.
-                spine.set_transform(Affine2D().scale(0.5).translate(0.5, 0.5) + self.transAxes)
-                return {"polar": spine}
-            else:
-                raise ValueError(f"Unknown value for 'frame': {frame}")
+            # spine_type must be 'left'/'right'/'top'/'bottom'/'circle'.
+            spine = Spine(axes=self, spine_type="circle", path=Path.unit_regular_polygon(num_vars))
+            # unit_regular_polygon gives a polygon of radius 1 centered at
+            # (0, 0) but we want a polygon of radius 0.5 centered at (0.5,
+            # 0.5) in axes coordinates.
+            spine.set_transform(Affine2D().scale(0.5).translate(0.5, 0.5) + self.transAxes)
+            return {"polar": spine}
 
     register_projection(RadarAxes)
     return theta
@@ -1763,7 +1749,7 @@ def create_radar_plot(
         max_val = max(max(e) for e in data)
     elif not isinstance(max_val, Number):
         raise TypeError(f"max_val should have type float, was {type(max_val)}")
-    theta = _radar_factory(len(value_labels), frame="polygon")
+    theta = _radar_factory(len(value_labels))
     fig, ax = plt.subplots(figsize=figsize, nrows=1, ncols=1, subplot_kw={"projection": "radar"})
     ax.set_rgrids([i * max_val / 5 for i in range(1, 5)], labels=["" for _ in range(4)])  # type: ignore # attribute exists
     for i, d in enumerate(data):

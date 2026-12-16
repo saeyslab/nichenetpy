@@ -552,8 +552,6 @@ def _sub_log_fold_change(
     if denormalize is not None:
         data = denormalize(data)
         validate_matrix_type(data, f"denormalize should return a nichenet_matrix, returned {type(data)}")
-    if data.shape is None:
-        raise ValueError("data.shape is None")
     return np.log2((data.sum(axis=0) + pseudocount) / data.shape[0])
 
 
@@ -733,8 +731,6 @@ def group_metrics(
     ValueError
         if the arguments are invalid
         if group_oi and group_ref are the same
-    RuntimeError
-        if the Anndata object could not be subsetted correctly
 
     Notes
     -----
@@ -853,8 +849,6 @@ def group_metrics(
             if len(test_genes) == 0:
                 continue
             ann_sub = subset_ann(ann, val=(group, group_ref), val_col=groupby)
-            if ann_sub is None:
-                raise RuntimeError("Failed to correctly subset the AnnData object. ")
             group_pvals.append(
                 _group_pvals(ann_sub, groupby, layer, test_genes, tie_correction, wilcoxon_limma)[[group]]
             )

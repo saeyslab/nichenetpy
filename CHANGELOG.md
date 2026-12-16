@@ -371,6 +371,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `model_construction.construct_ligand_tf_matrix` with `algorithm="SPL"` computes the link costs (1 / weight) with pandas instead of a Python loop, with the same results. A ligand-signaling link with weight 0, which only a network made by hand can contain (`construct_weighted_networks` drops sources with weight 0), counts as no link, as for `algorithm="PPR"`, instead of raising a `ZeroDivisionError`.
 
+- Removed checks that could never fail, with the exceptions they documented: the ligand-target matrix shape being None in `LigandActivityPredictor` (`get_col` documented a `ValueError` for it) and `visualization.prepare_ligand_target_visualization`, the data shape being None in `metrics.log_fold_change`, and `ann_utils.subset_ann` returning None in `extraction.get_lfc_celltype` and `metrics.group_metrics` (both documented a `RuntimeError` for it). Also removed the unused circle frame of the radar plot.
+
 ### Fixed
 
 - `io.read_ligand_target_matrix`, `io.read_csc_matrix` and `io.read_csr_matrix` return writeable arrays. They were read-only, so changing a matrix read from a file failed, e.g. `LigandActivityPredictor.replace_zero_col_by_noisy_scores` raised `ValueError: assignment destination is read-only`. A truncated file raises a `ValueError` that says so, instead of an unclear numpy error.
