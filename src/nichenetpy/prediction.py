@@ -24,7 +24,7 @@ from nichenetpy.typing import (
     nichenet_matrix,
     target_eval_metric_t,
 )
-from nichenetpy.utils import _ligand_sort_key, subset_matrix
+from nichenetpy.utils import _count_nonzero, _ligand_sort_key, subset_matrix
 
 
 class LigandActivityPredictor(Generic[GeneSymbol]):
@@ -59,6 +59,9 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
     Notes
     -----
     since a NicheNet analysis needs to index the columns of the ligand-target matrix many times, it is recommended to use a column-major memory layout
+
+    explicitly stored zeros of a sparse ligand-target matrix are removed from a copy of the matrix, with a warning (the
+    caller's matrix is not changed)
     """
 
     def __init__(
@@ -70,6 +73,19 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         | pd.Index[GeneSymbol],
     ) -> None:
         self.ligand_target_matrix: nichenet_matrix = ligand_target_matrix
+        if (
+            isinstance(self.ligand_target_matrix, (csc_matrix, csc_array, csr_matrix, csr_array))
+            and (self.ligand_target_matrix.data == 0).any()
+        ):
+            # explicitly stored zeros take memory as if they were scores and would make the matrix look denser than it
+            # is, remove them from a copy (the caller's matrix is not changed)
+            warnings.warn(
+                "the ligand-target matrix contains explicitly stored zeros, they are removed from a copy of the matrix "
+                "(call eliminate_zeros() on the matrix beforehand to avoid the copy)",
+                stacklevel=2,
+            )
+            self.ligand_target_matrix = self.ligand_target_matrix.copy()
+            self.ligand_target_matrix.eliminate_zeros()
         if isinstance(self.ligand_target_matrix, (csr_matrix, csr_array)):
             warnings.warn(
                 f"a {type(self.ligand_target_matrix)} was passed, this will result in extremely slow column indexing and is therefore not supported, the matrix is automatically converted to column-major format",
@@ -172,15 +188,14 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         """
         if self.ligand_target_matrix.shape is None:
             raise ValueError("The shape of the ligand-target matrix is None. ")
-        return (
-            np.count_nonzero(self.ligand_target_matrix)
-            if isinstance(self.ligand_target_matrix, np.ndarray)
-            else (
-                self.ligand_target_matrix.getnnz()
-                if isinstance(self.ligand_target_matrix, (csr_matrix, csc_matrix))
-                else self.ligand_target_matrix.nnz
+        # the stored entries of a sparse matrix can be explicit zeros (e.g. in a matrix assigned to ligand_target_matrix
+        # after creation), they're not non-zero elements; np.divide gives nan for an empty matrix
+        return float(
+            np.divide(
+                _count_nonzero(self.ligand_target_matrix),
+                self.ligand_target_matrix.shape[0] * self.ligand_target_matrix.shape[1],
             )
-        ) / (self.ligand_target_matrix.shape[0] * self.ligand_target_matrix.shape[1])
+        )
 
     def ligand2index(self, ligand: GeneSymbol | GeneCombination[GeneSymbol]) -> int:
         """
@@ -687,9 +702,8 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             mat = self.ligand_target_matrix
             # smallest positive score, the noise stays below every real score
             m = mat[mat > 0].min()
-            # indices of the all-zero columns: any(axis=0) is True for columns with a non-zero value, ~ inverts it
-            # and flatnonzero turns the remaining True positions into column indices
-            zero_cols = np.flatnonzero(~mat.any(axis=0))
+            # indices of the all-zero columns (no non-zero value)
+            zero_cols = np.flatnonzero(_count_nonzero(mat, axis=0) == 0)
             if zero_cols.size > 0:
                 # in place, keeps the memory order (column-major) of the matrix
                 mat[:, zero_cols] = uniform(0, m, size=(mat.shape[0], zero_cols.size))
@@ -703,9 +717,8 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             mat = self.ligand_target_matrix.tocsc()
             # smallest positive score: explicitly stored zeros must not lower the noise range to 0
             m = mat.data[mat.data > 0].min()  # type: ignore # mat is sparse here
-            # all-zero columns have no (non-zero) stored values, so they have to be added as new entries;
-            # flatnonzero flattens the column sums, which are 2-D (1 x n) for sparse matrices and 1-D for sparse arrays
-            zero_cols = np.flatnonzero(abs(mat).sum(axis=0) == 0)
+            # all-zero columns have no (non-zero) stored values, so they have to be added as new entries
+            zero_cols = np.flatnonzero(_count_nonzero(mat, axis=0) == 0)
             if zero_cols.size > 0:
                 # build a sparse noise matrix in coordinate form ((values, (rows, cols))) with an entry for every
                 # (row, zero column) combination, e.g. n_rows = 3 and zero_cols = [1, 4]:

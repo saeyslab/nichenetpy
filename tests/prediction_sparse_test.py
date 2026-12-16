@@ -80,21 +80,61 @@ def test_matrix_density(matrix_type):
     assert _predictor(mat, matrix_type).matrix_density() == pytest.approx(expected)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="possible bug: matrix_density counts the stored entries of a sparse matrix (getnnz/nnz), explicitly "
-    "stored zeros included (prediction.py, matrix_density)",
-)
-@pytest.mark.parametrize("matrix_type", [csc_matrix, csc_array])
+@pytest.mark.parametrize("matrix_type", SPARSE_TYPES)
+@pytest.mark.filterwarnings("ignore:.*extremely slow column indexing")
 def test_matrix_density_explicit_zeros(matrix_type):
-    # the density is the ratio of non-zero elements: explicitly stored zeros are not non-zero elements
+    # the density is the ratio of non-zero elements: explicitly stored zeros are not non-zero elements; they're removed
+    # from a copy, with a warning, and the caller's matrix keeps them
     mat = _matrix(density=0.3)
     sparse = matrix_type(mat)
     expected = np.count_nonzero(mat) / mat.size
     sparse.data[:10] = 0
     expected -= 10 / mat.size
-    predictor = LigandActivityPredictor(sparse, GENES, LIGANDS)
+    with pytest.warns(UserWarning, match="explicitly stored zeros"):
+        predictor = LigandActivityPredictor(sparse, GENES, LIGANDS)
     assert predictor.matrix_density() == pytest.approx(expected)
+    assert predictor.ligand_target_matrix.nnz == np.count_nonzero(mat) - 10
+    np.testing.assert_array_equal(predictor.ligand_target_matrix.toarray(), sparse.toarray())
+    assert (sparse.data == 0).sum() == 10
+
+
+@pytest.mark.parametrize("matrix_type", [csc_matrix, csc_array])
+def test_matrix_density_explicit_zeros_assigned_after_creation(matrix_type):
+    # a matrix assigned to the attribute isn't checked for explicit zeros, matrix_density doesn't count them
+    mat = _matrix(density=0.3)
+    predictor = _predictor(mat, matrix_type)
+    sparse = matrix_type(mat)
+    sparse.data[:10] = 0
+    predictor.ligand_target_matrix = sparse
+    assert predictor.matrix_density() == pytest.approx((np.count_nonzero(mat) - 10) / mat.size)
+
+
+@pytest.mark.parametrize("matrix_type", [csr_matrix, csr_array])
+def test_csr_with_explicit_zeros_is_converted_by_its_non_zero_density(matrix_type):
+    # a sparse matrix (density 0.3) with every other entry stored as an explicit zero is converted to CSC, not to a
+    # dense array, and without stored zeros
+    mat = _matrix(density=0.3)
+    full = matrix_type(np.ones_like(mat))
+    full.data[:] = mat.ravel()
+    assert full.nnz == mat.size
+    with pytest.warns(UserWarning):
+        predictor = LigandActivityPredictor(full, GENES, LIGANDS)
+    assert isinstance(predictor.ligand_target_matrix, (csc_matrix, csc_array))
+    assert predictor.ligand_target_matrix.nnz == np.count_nonzero(mat)
+    np.testing.assert_array_equal(predictor.ligand_target_matrix.toarray(), mat)
+
+
+@pytest.mark.parametrize("matrix_type", [None, *SPARSE_TYPES])
+def test_no_explicit_zeros_no_copy(matrix_type):
+    # without explicit zeros a dense or CSC matrix is used as it is (no copy, no warning about stored zeros)
+    mat = _matrix(density=0.3)
+    m = mat if matrix_type is None else matrix_type(mat)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        predictor = LigandActivityPredictor(m, GENES, LIGANDS)
+    assert not any("explicitly stored zeros" in str(w.message) for w in caught)
+    if matrix_type in (None, csc_matrix, csc_array):
+        assert predictor.ligand_target_matrix is m
 
 
 @pytest.mark.parametrize("matrix_type", SPARSE_TYPES)

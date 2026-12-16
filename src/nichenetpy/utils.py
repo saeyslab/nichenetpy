@@ -239,6 +239,29 @@ def _index_array(
 
 
 @overload
+def _count_nonzero(mat: nichenet_matrix, axis: None = None) -> int: ...
+
+
+@overload
+def _count_nonzero(mat: nichenet_matrix, axis: int) -> np.ndarray[Any, np.dtype[np.integer]]: ...
+
+
+def _count_nonzero(mat: nichenet_matrix, axis: int | None = None) -> int | np.ndarray[Any, np.dtype[np.integer]]:
+    # the number of non-zero elements of a nichenet_matrix: in total (axis None), per column (axis 0) or per row (axis 1),
+    # as np.count_nonzero for a numpy array; explicitly stored zeros of a sparse matrix are not counted and duplicate
+    # entries are summed first (mat != 0 does both; sparse count_nonzero only takes an axis from scipy 1.15)
+    if isinstance(mat, np.ndarray):
+        return int(np.count_nonzero(mat)) if axis is None else np.count_nonzero(mat, axis=axis)
+    if not isinstance(mat, (csc_matrix, csr_matrix, csc_array, csr_array)):
+        raise TypeError(f"mat should have type nichenet_matrix, was {type(mat)}")
+    nonzero = mat != 0
+    if axis is None:
+        return int(nonzero.sum())  # type: ignore # mat != 0 is a sparse boolean matrix (the stubs say bool)
+    # the sums are 2-D (1 x n or n x 1) for sparse matrices and 1-D for sparse arrays
+    return np.ravel(nonzero.sum(axis=axis))  # type: ignore # mat != 0 is a sparse boolean matrix (the stubs say bool)
+
+
+@overload
 def subset_matrix(
     mat: np.ndarray,
     rows: Sequence[int | bool]

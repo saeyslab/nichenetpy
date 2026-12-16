@@ -20,7 +20,7 @@ from nichenetpy.typing import (
     nichenet_matrix,
     validate_matrix_type,
 )
-from nichenetpy.utils import subset_matrix
+from nichenetpy.utils import _count_nonzero, subset_matrix
 from nichenetpy.wilcoxon import _rank_sum_test_with_correlation, _ranks_and_tie_adjustment, wilcoxon_rank_sum_test
 
 
@@ -608,8 +608,10 @@ def _calc_pct(mat: nichenet_matrix, direction: str = "both") -> list[float]:
     elif direction == "negative":
         hits = mat < 0  # type: ignore
     else:
-        hits = mat != 0
-    return (np.ravel(hits.sum(axis=0)) / mat.shape[0]).tolist()  # pyright: ignore[reportAttributeAccessIssue]
+        # the non-zero elements are the hits
+        hits = mat
+    # the number of hits per column (gene)
+    return (_count_nonzero(hits, axis=0) / mat.shape[0]).tolist()  # type: ignore # hits can be a boolean matrix
 
 
 def gene_expression_pct(mat: nichenet_matrix) -> list[float]:

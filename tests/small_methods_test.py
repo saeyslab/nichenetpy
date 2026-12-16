@@ -21,7 +21,7 @@ from nichenetpy.evaluation import EvaluationData
 from nichenetpy.gene_symbol import GeneAliasInfo, GeneInfo
 from nichenetpy.network import LigandReceptorNetwork, Network, WeightedNetwork
 from nichenetpy.normalization import log_normalize, scale_quantile, scaling_modified_zscore
-from nichenetpy.utils import decomplexify, get_ties, read_matrix_from_csv, read_network_file
+from nichenetpy.utils import _count_nonzero, decomplexify, get_ties, read_matrix_from_csv, read_network_file
 
 # Network / LigandReceptorNetwork / WeightedNetwork
 
@@ -378,6 +378,51 @@ def test_read_matrix_from_csv_wrong_number_of_values(tmp_path, content, extracto
         file.write(content)
     with pytest.raises(ValueError, match="column names were extracted"):
         read_matrix_from_csv(filename, **extractors)
+
+
+# _count_nonzero: ground truth np.count_nonzero of the dense matrix
+
+
+def _count_nonzero_matrix():
+    # a 4 x 3 matrix with a negative value, a nan (counted, as by np.count_nonzero) and an all-zero row and column
+    return np.array([[1.0, 0, 0], [0, -2.0, 0], [0, 0, 0], [3.0, np.nan, 0]])
+
+
+@pytest.mark.parametrize("matrix_type", [np.asarray, np.asfortranarray, csc_matrix, csc_array, csr_matrix, csr_array])
+@pytest.mark.parametrize("axis", [None, 0, 1])
+def test_count_nonzero(matrix_type, axis):
+    dense = _count_nonzero_matrix()
+    result = _count_nonzero(matrix_type(dense), axis=axis)
+    if axis is None:
+        assert type(result) is int
+        assert result == 4
+    else:
+        assert_array_equal(result, np.count_nonzero(dense, axis=axis))
+        assert result.ndim == 1
+
+
+@pytest.mark.parametrize("matrix_type", [csc_matrix, csc_array, csr_matrix, csr_array])
+@pytest.mark.parametrize("axis", [None, 0, 1])
+def test_count_nonzero_explicit_zeros_and_duplicates(matrix_type, axis):
+    # explicitly stored zeros aren't counted; duplicate entries are summed first (1 + -1 at (0, 2) is 0, 2 + 3 at
+    # (1, 1) is 5)
+    rows = [0, 0, 1, 1, 2, 3]
+    cols = [2, 2, 1, 1, 0, 0]
+    data = [1.0, -1.0, 2.0, 3.0, 0.0, 4.0]
+    mat = matrix_type((data, (rows, cols)), shape=(4, 3))
+    dense = np.zeros((4, 3))
+    np.add.at(dense, (rows, cols), data)
+    expected = np.count_nonzero(dense, axis=axis)
+    if axis is None:
+        assert _count_nonzero(mat) == expected == 2
+    else:
+        assert_array_equal(_count_nonzero(mat, axis=axis), expected)
+
+
+@pytest.mark.parametrize("mat", [[[1, 0], [0, 1]], pd.DataFrame([[1, 0]])])
+def test_count_nonzero_wrong_type(mat):
+    with pytest.raises(TypeError):
+        _count_nonzero(mat)
 
 
 @pytest.mark.parametrize("extension", ["pkl", "pickle"])
