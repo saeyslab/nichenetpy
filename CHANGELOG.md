@@ -355,7 +355,7 @@ and this project adheres to [Semantic Versioning][].
 
 - `extraction.average_expression` raises a `TypeError` when `norm_f` doesn't return a `nichenet_matrix`, instead of an unclear error (or a wrong result) during averaging. In the same way, `metrics.log_fold_change` (and so `metrics.group_metrics` and the wrappers with `lfc_denormalize`) raises a `TypeError` when `denormalize` doesn't return a `nichenet_matrix`.
 
-## [Unreleased]
+## [2.0.2] - 2026-12-16
 
 ### Changed
 
@@ -401,7 +401,7 @@ and this project adheres to [Semantic Versioning][].
 
 - `visualization.marker_plot` shows the values of a numpy float array `c` with 2 decimals in the color legend, as for a list of floats. They were shown with all their digits (e.g. `0.123456789` instead of `0.12`).
 
-[unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...HEAD
+[2.0.2]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/saeyslab/nichenetpy/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/saeyslab/nichenetpy/compare/v1.0.4...v2.0.0
 [1.0.4]: https://github.com/saeyslab/nichenetpy/compare/v1.0.3...v1.0.4
