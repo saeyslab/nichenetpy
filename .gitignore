@@ -19,6 +19,8 @@ __pycache__/
 # tutorial_files/ in the repository root is already ignored under "local"
 tests/data/tutorial_files/
 tests/data/TGFB1/
+# R inputs of the reference scripts in tests/data (seuratObj.rds and the nichenetr model, ~800 MB, see their READMEs)
+*.rds
 # temporary file written by tests/io_test.py (left behind if the test fails)
 /temp.bin
 /node_modules/
