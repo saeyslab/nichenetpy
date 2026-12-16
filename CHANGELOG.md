@@ -355,6 +355,14 @@ and this project adheres to [Semantic Versioning][].
 
 - `extraction.average_expression` raises a `TypeError` when `norm_f` doesn't return a `nichenet_matrix`, instead of an unclear error (or a wrong result) during averaging. In the same way, `metrics.log_fold_change` (and so `metrics.group_metrics` and the wrappers with `lfc_denormalize`) raises a `TypeError` when `denormalize` doesn't return a `nichenet_matrix`.
 
+## [Unreleased]
+
+### Fixed
+
+- `io.read_ligand_target_matrix`, `io.read_csc_matrix` and `io.read_csr_matrix` return writeable arrays. They were read-only, so changing a matrix read from a file failed, e.g. `LigandActivityPredictor.replace_zero_col_by_noisy_scores` raised `ValueError: assignment destination is read-only`. A truncated file raises a `ValueError` that says so, instead of an unclear numpy error.
+- The io writers (`io.write_ligand_target_matrix`, `io.write_sparse_matrix`, `io.write_network`, `io.write_weighted_network`) raise a `ValueError` for a single empty name, e.g. a matrix with one row named `""`: it was stored as 0 bytes and read back as no names, so the matrix lost its row. An empty name among other names is still written and read back.
+
+[unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...HEAD
 [2.0.1]: https://github.com/saeyslab/nichenetpy/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/saeyslab/nichenetpy/compare/v1.0.4...v2.0.0
 [1.0.4]: https://github.com/saeyslab/nichenetpy/compare/v1.0.3...v1.0.4
