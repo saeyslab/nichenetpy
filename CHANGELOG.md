@@ -375,6 +375,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `model_construction.construct_model_from_source_weights` checks its arguments before it returns the dictionary of None values for source weights that are all 0: invalid weights that sum to 0 (e.g. 0.5 and -0.5) or a network that isn't a `pandas.DataFrame` raise the documented `ValueError` or `TypeError` instead of returning that dictionary. The dictionary leaves out the keys that `return_all_matrices` and `return_weighted_networks` leave out of a model (it always had all four keys).
 
+- `LigandActivityPredictor` converts a `scipy.sparse.csr_array` to a `csc_array` (a `csr_matrix` to a `csc_matrix`, as before). A `csr_array` became a `csc_matrix`, which behaves differently, e.g. `*` is a matrix product for a sparse matrix and element-wise for a sparse array. This was the case for a model read with `io.read_csr_matrix`, which returns a `csr_array` by default.
+
 [unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...HEAD
 [2.0.1]: https://github.com/saeyslab/nichenetpy/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/saeyslab/nichenetpy/compare/v1.0.4...v2.0.0

@@ -15,6 +15,7 @@ import pandas as pd
 import pytest
 from scipy.sparse import csc_array, csc_matrix, csr_array, csr_matrix, issparse
 
+from nichenetpy.io import read_csr_matrix, write_sparse_matrix
 from nichenetpy.prediction import LigandActivityPredictor
 
 N_GENES = 300
@@ -54,6 +55,32 @@ def test_csr_is_converted_to_csc_when_sparse():
             predictor = LigandActivityPredictor(matrix_type(mat), GENES, LIGANDS)
         assert isinstance(predictor.ligand_target_matrix, (csc_matrix, csc_array))
         np.testing.assert_array_equal(predictor.ligand_target_matrix.toarray(), mat)
+
+
+@pytest.mark.parametrize(("matrix_type", "expected_type"), [(csr_matrix, csc_matrix), (csr_array, csc_array)])
+def test_csr_conversion_keeps_array_or_matrix(matrix_type, expected_type):
+    # a sparse array stays an array and a sparse matrix a matrix (they differ in e.g. * and sum); the caller's matrix
+    # isn't changed
+    mat = _matrix(density=0.3)
+    sparse = matrix_type(mat)
+    with pytest.warns(UserWarning, match="extremely slow column indexing"):
+        predictor = LigandActivityPredictor(sparse, GENES, LIGANDS)
+    assert type(predictor.ligand_target_matrix) is expected_type
+    np.testing.assert_array_equal(predictor.ligand_target_matrix.toarray(), mat)
+    assert type(sparse) is matrix_type
+    assert sparse.format == "csr"
+
+
+def test_read_csr_matrix_predictor_keeps_array(tmp_path):
+    # io.read_csr_matrix returns a csr_array by default, the predictor keeps it a sparse array
+    mat = _matrix(density=0.3)
+    filename = str(tmp_path / "mat.bin")
+    write_sparse_matrix(filename, csr_array(mat), GENES, LIGANDS)
+    read, rows, cols = read_csr_matrix(filename)
+    with pytest.warns(UserWarning, match="extremely slow column indexing"):
+        predictor = LigandActivityPredictor(read, rows, cols)
+    assert type(predictor.ligand_target_matrix) is csc_array
+    np.testing.assert_array_equal(predictor.ligand_target_matrix.toarray(), mat)
 
 
 def test_csr_is_converted_to_dense_column_major_when_dense():

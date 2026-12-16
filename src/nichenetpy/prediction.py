@@ -94,7 +94,8 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             if self.matrix_density() > 0.5:
                 self.ligand_target_matrix = self.ligand_target_matrix.toarray(order="F")
             else:
-                self.ligand_target_matrix = csc_matrix(self.ligand_target_matrix)
+                # tocsc keeps a sparse array an array and a sparse matrix a matrix (they differ in e.g. * and sum)
+                self.ligand_target_matrix = self.ligand_target_matrix.tocsc()
         elif isinstance(self.ligand_target_matrix, (csc_matrix, csc_array)):
             density = self.matrix_density()
             if density > 0.5:
