@@ -270,7 +270,8 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         Parameters
         ----------
         index : int, gene_t or gene_combination_t
-            the index, gene symbol or combination of gene symbols
+            the index (a negative index counts from the last column, as for a list), gene symbol or combination of gene
+            symbols
         is_index : bool
             whether index is an index or gene symbol, not used if index is a str or a tuple (a combination)
 
@@ -295,14 +296,18 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         if isinstance(index, (str, tuple)):
             is_index = False
         if not is_index:
-            # raises a ValueError for an unknown gene symbol
+            # raises a NotInModelError for an unknown gene symbol
             index = self.ligand2index(index)  # type: ignore # if is_index == False then index has type GeneSymbol
         elif type(index) is not int:
             raise TypeError(f"index should have type int if is_index, was {type(index)}")
-        if index >= self.ligand_target_matrix.shape[1]:  # type: ignore # index is int at this point
+        n_cols = self.ligand_target_matrix.shape[1]
+        if not -n_cols <= index < n_cols:  # type: ignore # index is int at this point
             raise IndexError(
                 f"column index out of bounds, {index} for ligand-target matrix of shape {self.ligand_target_matrix.shape}"
             )
+        # a negative index counts from the last column, as for a list (the sparse indexing below needs index >= 0)
+        if index < 0:  # type: ignore # index is int at this point
+            index += n_cols  # type: ignore # index is int at this point
         if isinstance(self.ligand_target_matrix, np.ndarray):
             return self.ligand_target_matrix[:, index]  # type: ignore
         else:  # csc_matrix or csc_array

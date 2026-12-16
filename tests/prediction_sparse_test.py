@@ -110,6 +110,23 @@ def test_get_col_same_as_dense(matrix_type):
         np.testing.assert_array_equal(predictor.get_col(ligand), mat[:, i])
 
 
+@pytest.mark.parametrize("matrix_type", [None, *SPARSE_TYPES])
+def test_get_col_negative_index(matrix_type):
+    # a negative index counts from the last column, as for a list
+    mat = _matrix()
+    predictor = _predictor(mat, matrix_type)
+    for i in range(1, N_LIGANDS + 1):
+        np.testing.assert_array_equal(predictor.get_col(-i), mat[:, N_LIGANDS - i])
+
+
+@pytest.mark.parametrize("matrix_type", [None, *SPARSE_TYPES])
+@pytest.mark.parametrize("index", [N_LIGANDS, N_LIGANDS + 1, -N_LIGANDS - 1, -2 * N_LIGANDS])
+def test_get_col_index_out_of_bounds(matrix_type, index):
+    predictor = _predictor(_matrix(), matrix_type)
+    with pytest.raises(IndexError, match="column index out of bounds"):
+        predictor.get_col(index)
+
+
 @pytest.mark.parametrize("matrix_type", SPARSE_TYPES)
 @pytest.mark.filterwarnings("ignore:It is recommended", "ignore:The background set")
 def test_predict_ligand_activities_same_as_dense(matrix_type):
