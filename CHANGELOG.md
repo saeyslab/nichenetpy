@@ -383,6 +383,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `visualization.create_barcode_plot` raises a `ValueError` when `ligand_activities_focused` contains ligands that aren't in `ligand_activities_agnostic`. Such a ligand was drawn in the focused column without a line or a legend entry, added a segment to the barcode, which shows the agnostic ranking, and turned the rank labels into floats (`1.0` instead of `1`).
 
+- `visualization.marker_plot` shows the values of a numpy float array `c` with 2 decimals in the color legend, as for a list of floats. They were shown with all their digits (e.g. `0.123456789` instead of `0.12`).
+
 [unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...HEAD
 [2.0.1]: https://github.com/saeyslab/nichenetpy/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/saeyslab/nichenetpy/compare/v1.0.4...v2.0.0

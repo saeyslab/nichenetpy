@@ -399,6 +399,18 @@ def test_marker_plot_numeric_c_and_callable():
     assert _texts(ax)[-1] == "C"
 
 
+@pytest.mark.parametrize(
+    "to_c", [list, lambda v: np.array(v, dtype=np.float64), lambda v: np.array(v, dtype=np.float32)]
+)
+def test_marker_plot_float_c_legend_labels(to_c):
+    # the color legend labels of float values have 2 decimals, for a list and for a numpy array
+    c = to_c([0.123456789, 0.987654321])
+    fig, ax = marker_plot(
+        [0.1, 0.9], [0.1, 0.9], [1.0, 2.0], ["p", "q"], "X", "Y", "A", c=c, clabel="C", val2color=lambda v: "black"
+    )
+    assert _texts(ax)[-3:] == ["0.12", "0.99", "C"]
+
+
 def test_marker_plot_large_markers_color_legend():
     # a marker size so large that no row of the color legend fits: still one row with all values
     fig, ax = marker_plot(

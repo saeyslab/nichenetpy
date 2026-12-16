@@ -1581,7 +1581,8 @@ def marker_plot(
                     Text(
                         x_pos,
                         y_pos + (ymax - ymin) / 20,
-                        f"{cp:3.2f}" if type(cp) is float else cp,
+                        # numpy floats (the elements of a numpy array c) as well
+                        f"{cp:3.2f}" if isinstance(cp, (float, np.floating)) else cp,
                         horizontalalignment="center",
                         verticalalignment="center",
                         size=text_size,
