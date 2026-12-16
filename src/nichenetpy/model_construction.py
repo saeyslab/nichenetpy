@@ -1197,7 +1197,9 @@ def construct_model_from_source_weights(
     Returns
     -------
     dict
-        A dictionary with keys 'weighted networks', 'grn matrix', 'ltf matrix' and 'ligand-target matrix'
+        A dictionary with keys 'weighted networks', 'grn matrix', 'ltf matrix' and 'ligand-target matrix' (without the
+        keys that return_all_matrices and return_weighted_networks leave out); if no source has a weight above 0 no
+        model is constructed and the values are None
 
     Raises
     ------
@@ -1207,14 +1209,25 @@ def construct_model_from_source_weights(
         if the arguments are invalid
         if none of the ligands are present in the weighted networks
     """
-    if (isinstance(source_weights, dict) and sum(source_weights.values()) == 0) or (
-        type(source_weights) is pd.DataFrame and sum(source_weights["weight"]) == 0
-    ):
-        return {"weighted networks": None, "grn matrix": None, "ltf matrix": None, "ligand-target matrix": None}
+    # checks the types of the networks and source_weights and the range of the weights
+    weighted_networks = construct_weighted_networks(lr_network, sig_network, gr_network, source_weights)
+    weights = source_weights.values() if isinstance(source_weights, dict) else source_weights["weight"].tolist()
+    # without a weighted source no model is constructed: the outputs that are asked for (the same keys as for a model)
+    # are None
+    if all(weight == 0 for weight in weights):
+        return {
+            key: None
+            for key, asked in (
+                ("weighted networks", return_weighted_networks),
+                ("grn matrix", return_all_matrices),
+                ("ltf matrix", return_all_matrices),
+                ("ligand-target matrix", True),
+            )
+            if asked
+        }
     if ligands is None:
         # in the order of first appearance (the order of a set changes between Python processes)
         ligands = list(dict.fromkeys(lr_network["from"].tolist()))
-    weighted_networks = construct_weighted_networks(lr_network, sig_network, gr_network, source_weights)
     ligand2target: np.ndarray[Any, np.dtype[np.floating]]
     # an empty ligand-signaling network (all ligand-receptor and signaling sources weighted 0) is handled by
     # construct_ligand_tf_matrix, so every model goes through the same construction path and the output has the

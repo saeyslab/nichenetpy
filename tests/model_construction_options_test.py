@@ -218,6 +218,63 @@ def test_model_from_source_weights_without_ligand_signaling_sources():
     assert_allclose(mat[:, 0], [expected[gene] for gene in rows])
 
 
+def _model_from_source_weights(source_weights, lr=None, **kwargs):
+    # construct_model_from_source_weights on tiny networks with one source each
+    return construct_model_from_source_weights(
+        source_weights,
+        lr_sig_hub=0,
+        gr_hub=0,
+        ltf_cutoff=0.99,
+        damping_factor=0.5,
+        lr_network=_network([("A", "R", "lr_src")]) if lr is None else lr,
+        gr_network=_network([("A", "G", "gr_src"), ("T", "H", "gr_src")]),
+        sig_network=_network([("R", "T", "sig_src")]),
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize(
+    "source_weights",
+    [
+        {"lr_src": 0, "sig_src": 0, "gr_src": 0},
+        {},
+        pd.DataFrame({"source": ["lr_src", "sig_src", "gr_src"], "weight": [0.0, 0.0, 0.0]}),
+    ],
+)
+@pytest.mark.parametrize("return_all_matrices", [False, True])
+@pytest.mark.parametrize("return_weighted_networks", [False, True])
+def test_model_from_source_weights_all_zero(source_weights, return_all_matrices, return_weighted_networks):
+    # without a weighted source no model is constructed: the keys of a model (without the ones the flags leave out),
+    # all None
+    out = _model_from_source_weights(
+        source_weights,
+        return_all_matrices=return_all_matrices,
+        return_weighted_networks=return_weighted_networks,
+    )
+    model = _model_from_source_weights(
+        {"lr_src": 1, "sig_src": 1, "gr_src": 1},
+        return_all_matrices=return_all_matrices,
+        return_weighted_networks=return_weighted_networks,
+    )
+    assert list(out) == list(model)
+    assert all(value is None for value in out.values())
+
+
+@pytest.mark.parametrize(
+    ("source_weights", "lr", "error"),
+    [
+        # weights outside [0, 1] are rejected, also when they sum to 0
+        ({"lr_src": 0.5, "sig_src": -0.5, "gr_src": 0}, None, ValueError),
+        # the networks are type checked, also when all weights are 0 and ligands is None
+        ({"lr_src": 0, "sig_src": 0, "gr_src": 0}, "not a data frame", TypeError),
+        ("not source weights", None, TypeError),
+    ],
+)
+def test_model_from_source_weights_validated_before_all_zero(source_weights, lr, error):
+    with pytest.raises(error, match="should"):
+        _model_from_source_weights(source_weights, lr=lr)
+
+
 # the gene regulatory network for construct_tf_target_matrix; genes, sorted: G1, G3, L, T (L -> T is only in the
 # ligand-signaling network, T is a regulator and L too)
 TFT_NETWORKS = {
