@@ -1,5 +1,5 @@
 """
-optv3: the source weight optimization with nested cross-validation, as planned in version 3.3 of the optv3 proposal
+optv3: the source weight optimization with nested cross-validation, as planned in version 3.4 of the optv3 proposal
 (§9.1 of nichenetpy_optimization_optv2.md in NicheNetPy-notebooks/maintainer_handover_documentation).
 
 The script has five subcommands, run in this order:
@@ -23,26 +23,41 @@ search
     seed, the baseline model (all weights 1, NicheNet v2's hyperparameters) as the first trial, one coordinator
     (ask-and-tell, one GP) with worker processes, and the stopping rule on the hypervolume.
 select
-    Choose the solution of a search from the pooled logs of its seeds (a trial's score doesn't depend on the seed;
-    the logs are checked to have the same setup and the same baseline model scores): the front solutions that
-    dominate the baseline model (Pareto dominance; if none does, the baseline model is the solution), normalized
-    against the baseline model, the weighted stress function (0.25 / 0.75) for the compromise solution, the
-    near-optimal trials within one bootstrap standard error that also dominate the baseline model, their scored
-    average, otherwise
-    the near-optimal trial closest to all weights 1. The solution is always one of these three models. Database
-    weights are averaged and compared to 1 after normalizing them by their maximum (the model doesn't change when
-    all weights are multiplied by the same factor; the ligand-signaling and the GRN weights are normalized separately
-    if no database has sources in both networks). Each seed's own choice is reported too.
+    Choose the solution of a pooled search from the logs of its seeds (a trial's score doesn't depend on the seed;
+    the logs are checked to have the same setup and the same baseline model scores):
+    1. the front solutions that dominate the baseline model (Pareto dominance); if none does, the baseline model is
+       the solution;
+    2. normalized against the baseline model, the weighted stress function (0.25 / 0.75) picks the compromise
+       solution (the equal-weights compromise is reported too);
+    3. the near-optimal trials, from all pooled trials: per trial and objective, the mean of the per-ligand
+       differences d with the compromise solution is at least -sqrt(SE(d)^2 + 2 sigma^2), with SE(d) = sd(d)/sqrt(n)
+       (the paired standard error) and sigma the noise of the all-zero columns (measured here: 10 trials scored
+       again with 3 other random_state values); they must also dominate the baseline model;
+    4. their medoid (Euclidean distances over the normalized database weights and the hyperparameters scaled to
+       their search ranges).
+    The solution is therefore the medoid or the baseline model. Database weights are compared after normalizing them
+    by their maximum (the model doesn't change when all weights are multiplied by the same factor; the
+    ligand-signaling and the GRN weights are normalized separately if no database has sources in both networks).
+    The settings chosen on the held-out folds are options: `--wsf_weights` and `--solution` (the medoid or the plain
+    compromise solution). Each seed's own choice is reported too.
 score
-    Score a solution (from select) or the baseline model (all weights 1) on one held-out fold (validation data) or on
-    the evaluation data. The evaluation data is evaluated once, at the end, with the final model. A file of source
-    weights (`--source_weights`, e.g. nichenetr's) can be scored afterwards with the same setup, as a report only.
+    Score a solution (from select) or the baseline model (all weights 1) on one held-out fold (validation data), on
+    all training data (`--on training`, for the check of the margins before the run) or on the evaluation data. The
+    evaluation data is evaluated once, at the end, with the final model. A file of source weights
+    (`--source_weights`, e.g. nichenetr's) can be scored with the same setup.
 compare
-    The decision after the outer loop, from the score files of the solutions and of the baseline model on the
-    held-out folds: per ligand the paired difference (solution minus baseline model), and a test on the mean
-    difference (bootstrap intervals, resampling ligands). The final run follows if the solutions are superior on at
+    Statistical dominance on paired per-ligand differences (bootstrap intervals, resampling ligands): superior on at
     least one objective (97.5% interval above 0) and non-inferior on both (95% interval above -margin, the margins
-    fixed before the results are seen); otherwise the baseline model is shipped.
+    fixed before the results are seen). Used for:
+    - the check of the margins before the run: nichenetr's model against the baseline model on all training data
+      (`--on training`): is the margin at least the multiple of the standard error that the power target needs?
+    - the choice between settings: the solutions with the alternative setting against those with the default setting
+      on the held-out folds (`--baseline` gets the default setting's score files, `--margin` the margins in score
+      units of the shipping decision);
+    - the shipping decision: the solutions against the baseline model on the held-out folds; the final run follows
+      if they statistically dominate it, otherwise the baseline model is shipped.
+    The margins are a fraction of the baseline model's gain over a random ranking (`--gain_fraction`, 0.1 in the
+    plan), or given in score units (`--margin`).
 
 Example (held-out fold 0; every seed of every held-out fold is a separate search job):
 
@@ -51,6 +66,13 @@ Example (held-out fold 0; every seed of every held-out fold is a separate search
     (review and edit split/draft_assignment.csv, e.g. with la Dani, save it as parts.csv)
     python run_optimization_optv3.py split --assignment parts.csv --pool all_evaluation_data.pkl \
         --metadata GS_metadata.csv --origin_column database --out split/optv3
+    (before any search: the check of the margins on all training data)
+    python run_optimization_optv3.py score gr.pkl lr.pkl sig.pkl --split split/optv3.json --on training \
+        --source_weights optimized_source_weights.csv --out nichenetr_training.json
+    python run_optimization_optv3.py score gr.pkl lr.pkl sig.pkl --split split/optv3.json --on training \
+        --out baseline_training.json
+    python run_optimization_optv3.py compare --solution nichenetr_training.json --baseline baseline_training.json \
+        --gain_fraction 0.1 --power_target 0.9 --out margin_check.json
     python run_optimization_optv3.py search optv3 gr.pkl lr.pkl sig.pkl --split split/optv3.json --outer 0 --seed 0
     (and --seed 1, --seed 2)
     python run_optimization_optv3.py select log/_optv3_outer0_seed0.log log/_optv3_outer0_seed1.log \
@@ -61,13 +83,12 @@ Example (held-out fold 0; every seed of every held-out fold is a separate search
         --out baseline_fold0_scores.json
     (the same for the held-out folds 1 to 4, then)
     python run_optimization_optv3.py compare --solution outer*_scores.json --baseline baseline_fold*_scores.json \
-        --margin 0.02 0.02 --relative_margin --out compare.json
-    (the margins here are an example: the plan uses 10% of the baseline model's gain over a random ranking, which
-    compare doesn't support yet)
+        --gain_fraction 0.1 --out compare.json
 """
 
 import argparse
 import json
+import math
 import os
 import pickle
 import time
@@ -76,6 +97,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from itertools import chain
 from multiprocessing import get_context
+from statistics import NormalDist
 
 import numpy as np
 import pandas as pd
@@ -137,9 +159,19 @@ def read_settings_file(path):
         yield name, setting[data.ligand_name], setting[data.de_genes_name]
 
 
+def is_single_ligand(ligand):
+    """Whether a ligand is one gene (a str or an int), not a combination of genes."""
+    return isinstance(ligand, (str, int, np.integer))
+
+
 def ligand_members(ligand):
     """The single ligands of a ligand (a gene or a combination of genes)."""
-    return (ligand,) if isinstance(ligand, (str, int, np.integer)) else tuple(ligand)
+    return (ligand,) if is_single_ligand(ligand) else tuple(ligand)
+
+
+def ligand_label(ligand):
+    """A ligand as text: the gene, or the genes of a combination joined by "-"."""
+    return "-".join(str(m) for m in ligand_members(ligand))
 
 
 def compact_pool(pool_files, origins):
@@ -167,7 +199,7 @@ def compact_pool(pool_files, origins):
                 b = backgrounds[key] = len(background_list)
                 background_list.append(np.sort(ids))
             datasets[name] = {
-                "ligand": ligand if isinstance(ligand, str) else tuple(ligand),
+                "ligand": ligand if is_single_ligand(ligand) else tuple(ligand),
                 "origin": origin,
                 "background": b,
                 "positives": positives,
@@ -326,7 +358,7 @@ def run_split(args):
             {
                 args.name_column: n,
                 args.part_column: part,
-                "ligand": "-".join(ligand_members(datasets[n]["ligand"])),
+                "ligand": ligand_label(datasets[n]["ligand"]),
                 "origin": datasets[n]["origin"],
             }
             for n, part in sorted(parts)
@@ -463,11 +495,11 @@ def load_split(path):
 def units_of(split, on):
     """
     The scoring units as (label, dataset names): "outer:k" -> the folds other than k (the training folds of a search
-    in the outer loop), "final" -> all folds (the final run), "fold:k" -> fold k alone (scoring the held-out fold k), "evaluation" -> the
-    evaluation data.
+    in the outer loop), "final" or "training" -> all folds (the training folds of the final run; all training data),
+    "fold:k" -> fold k alone (scoring the held-out fold k), "evaluation" -> the evaluation data.
     """
     folds = split["folds"]
-    if on == "final":
+    if on in ("final", "training"):
         return [(f"fold{j}", folds[j]) for j in range(len(folds))]
     if on == "evaluation":
         return [("evaluation", split["evaluation"])]
@@ -508,7 +540,12 @@ class Scorer:
 
     The ligand importance measure is AUPR (corrected), fixed. Per dataset: the target score is the AUPR (corrected)
     of the true ligand, the ligand score is the NDCG of the ranking of the candidates. Per ligand: the median over
-    its datasets. Objective: the mean over the ligands.
+    its datasets. Objective: the mean over the ligands. For the margins of compare, the same is computed for a random
+    ranking: per dataset the expected NDCG of a random ranking of its candidates (all scores tied), and 0 for the
+    AUPR (corrected).
+
+    The noise in the all-zero columns of the ligand-target matrix has the fixed seed `random_state`; score can take
+    another one, to measure that noise (select).
     """
 
     def __init__(self, config):
@@ -564,7 +601,7 @@ class Scorer:
         def ligand_key(ligand):
             # the ligand as the predictor names it: an id, or the tuple of ids of a combination
             members = tuple(gene_id[m] for m in ligand_members(ligand))
-            return members[0] if isinstance(ligand, str) else members
+            return members[0] if is_single_ligand(ligand) else members
 
         self.units = []
         for label, names in units:
@@ -583,7 +620,7 @@ class Scorer:
                 entries.append(
                     {
                         "name": name,
-                        "ligand": "-".join(ligand_members(d["ligand"])),
+                        "ligand": ligand_label(d["ligand"]),
                         "origin": d["origin"],
                         "true": true_key,
                         "candidates": [true_key, *decoys],
@@ -598,12 +635,18 @@ class Scorer:
         """The source weights of a trial's parameters (one weight per database)."""
         return {source: float(params[database]) for source, database in self.database_of.items()}
 
-    def score(self, source_weights, hyperparameters):
-        """Score a model given by its source weights and hyperparameters on all scoring units."""
+    def score(self, source_weights, hyperparameters, random_state=None):
+        """
+        Score a model given by its source weights and hyperparameters on all scoring units, with the noise of the
+        all-zero columns from random_state (default: the one of the configuration).
+        """
+        if random_state is None:
+            random_state = self.config["random_state"]
         start = time.time()
         empty = {
             "values": [0.0, 0.0],
             "ligand_scores": {},
+            "random_ligand_scores": {},
             "origin_values": {},
             "n_datasets": 0,
         }
@@ -618,7 +661,7 @@ class Scorer:
         lr_sig = apply_hub_correction(lr_sig, hub=hyperparameters["lr_sig_hub"])
         records = []
         for unit in self.units:
-            unit_records = self._score_unit(unit, source_weights, hyperparameters, lr_sig)
+            unit_records = self._score_unit(unit, source_weights, hyperparameters, lr_sig, random_state)
             if unit_records is None:
                 return {**empty, "seconds": time.time() - start}
             records.extend(unit_records)
@@ -626,7 +669,7 @@ class Scorer:
         res["seconds"] = time.time() - start
         return res
 
-    def _score_unit(self, unit, source_weights, hp, lr_sig):
+    def _score_unit(self, unit, source_weights, hp, lr_sig, random_state):
         # the model of construct_model_from_source_weights(..., ligands=unit["ligands"], return_all_matrices=False),
         # with the trial's ligand-signaling network and the unit's GRN (empty ligand-receptor and signaling
         # networks: only their columns are used)
@@ -646,7 +689,7 @@ class Scorer:
         if np.sum(matrix) == 0:
             return None
         predictor = LigandActivityPredictor(matrix, row_names, col_names)
-        predictor.replace_zero_col_by_noisy_scores(random_state=self.config["random_state"])
+        predictor.replace_zero_col_by_noisy_scores(random_state=random_state)
         # the row of every gene id in the matrix (-1: not in the model), and per background the rows of its genes
         gene_rows = np.full(len(self.genes), -1, dtype=np.int64)
         for gene in predictor.get_genes():
@@ -678,17 +721,26 @@ class Scorer:
             active = np.zeros(len(candidates))
             active[0] = 1  # the true ligand is the first candidate
             ndcg = ndcg_at_k(active, np.nan_to_num(scores, nan=-np.inf))
-            records.append((d["ligand"], d["origin"], float(scores[0]), float(ndcg)))
+            # a random ranking: all candidates tied, ndcg_at_k then gives the expected value over all orders
+            random_ndcg = ndcg_at_k(active, np.zeros(len(candidates)))
+            records.append((d["ligand"], d["origin"], float(scores[0]), float(ndcg), float(random_ndcg)))
         return records
 
 
 def summarize(records):
     """The objectives from the per-dataset scores: the median per ligand, then the mean over the ligands (NaN left
-    out); also per origin (data source), and the per-ligand medians (for the bootstrap).
+    out); also per origin (data source), the per-ligand medians (for the bootstrap), and the per-ligand medians of a
+    random ranking (0 for the AUPR (corrected), the expected NDCG of a random ranking of the candidates).
     """
     if len(records) == 0:
-        return {"values": [0.0, 0.0], "ligand_scores": {}, "origin_values": {}, "n_datasets": 0}
-    df = pd.DataFrame(records, columns=["ligand", "origin", "target", "ligand_score"])
+        return {
+            "values": [0.0, 0.0],
+            "ligand_scores": {},
+            "random_ligand_scores": {},
+            "origin_values": {},
+            "n_datasets": 0,
+        }
+    df = pd.DataFrame(records, columns=["ligand", "origin", "target", "ligand_score", "random_ndcg"])
 
     def objectives(frame):
         medians = frame.groupby("ligand")[["target", "ligand_score"]].median()
@@ -704,7 +756,17 @@ def summarize(records):
             medians.index.tolist(), medians["target"].tolist(), medians["ligand_score"].tolist(), strict=True
         )
     }
-    return {"values": values, "ligand_scores": ligand_scores, "origin_values": origin_values, "n_datasets": len(df)}
+    random_medians = df.groupby("ligand")["random_ndcg"].median()
+    random_ligand_scores = {
+        lig: [0.0, r] for lig, r in zip(random_medians.index.tolist(), random_medians.tolist(), strict=True)
+    }
+    return {
+        "values": values,
+        "ligand_scores": ligand_scores,
+        "random_ligand_scores": random_ligand_scores,
+        "origin_values": origin_values,
+        "n_datasets": len(df),
+    }
 
 
 def bootstrap(ligand_scores, n_bootstrap, seed):
@@ -737,9 +799,9 @@ def _worker_databases():
     return _SCORER.databases
 
 
-def _score_params(params):
+def _score_params(params, random_state=None):
     hp = {k: params[k] for k in HYPERPARAMETER_RANGES}
-    return _SCORER.score(_SCORER.source_weights(params), hp)
+    return _SCORER.score(_SCORER.source_weights(params), hp, random_state)
 
 
 def scorer_config(args, units):
@@ -996,18 +1058,71 @@ def normalize_weights(params, groups):
     return out
 
 
-def choose(trials, labels, baseline_values, databases, scorer, args):
+def paired_differences(trials, reference):
     """
-    The selection steps on a set of trials (one log, or the pooled trials of several logs); labels name the trials in
-    the output. Returns the output dict; its "final" is the solution, always one of three models: the scored average,
-    the near-optimal trial closest to all weights 1, or the baseline model when no trial dominates it ("model" says
-    which). "Dominates" is Pareto dominance: at least as good on both objectives and better on one. Database weights
-    are compared and
-    averaged after normalizing each group of weights that shares a redundant scale (weight_groups).
+    Per trial and objective, the paired comparison with a reference trial (the compromise solution): the per-ligand
+    differences d = the trial's score of a ligand - the reference's score of that ligand, over the ligands both have
+    a score for. Returns the mean of d, its standard error SE(d) = sd(d)/sqrt(n) (sd with n - 1) and n, each an array
+    of shape (number of trials, number of objectives); SE is NaN with fewer than 2 ligands.
+    """
+    ligands = sorted(reference)
+    ref = np.array([reference[lig] for lig in ligands], dtype=np.float64)
+    mean = np.full((len(trials), len(OBJECTIVES)), np.nan)
+    se = np.full((len(trials), len(OBJECTIVES)), np.nan)
+    n = np.zeros((len(trials), len(OBJECTIVES)), dtype=np.int64)
+    for i, t in enumerate(trials):
+        scores = t.user_attrs["ligand_scores"]
+        arr = np.array([scores.get(lig, [np.nan] * len(OBJECTIVES)) for lig in ligands], dtype=np.float64)
+        d = arr - ref
+        for j in range(len(OBJECTIVES)):
+            dj = d[~np.isnan(d[:, j]), j]
+            n[i, j] = len(dj)
+            if len(dj) > 0:
+                mean[i, j] = float(np.mean(dj))
+            if len(dj) > 1:
+                se[i, j] = float(np.std(dj, ddof=1) / np.sqrt(len(dj)))
+    return mean, se, n
+
+
+def scaled_parameters(params, groups, databases):
+    """The parameters as one vector for the distances of the medoid: the normalized database weights, then the
+    hyperparameters scaled to their search ranges (0 to 1).
+    """
+    norm = normalize_weights(params, groups)
+    hp = [(params[k] - low) / (high - low) for k, (low, high) in HYPERPARAMETER_RANGES.items()]
+    return np.array([norm[db] for db in databases] + hp, dtype=np.float64)
+
+
+def medoid_index(vectors, prefer=None):
+    """
+    The index of the vector with the smallest sum of Euclidean distances to the others. If several are tied (e.g.
+    with two vectors), prefer if it is one of them, otherwise the first.
+    """
+    x = np.asarray(vectors, dtype=np.float64)
+    sums = np.sqrt(((x[:, None, :] - x[None, :, :]) ** 2).sum(axis=2)).sum(axis=1)
+    tied = np.flatnonzero(np.isclose(sums, sums.min(), rtol=1e-12, atol=0.0)).tolist()
+    return prefer if prefer in tied else tied[0]
+
+
+def choose(trials, labels, baseline_values, databases, groups, args, measure_sigma=None, sigma=None):
+    """
+    The selection steps on a set of trials (the pooled trials of the seeds of a pooled search, or one seed's trials);
+    labels name the trials in the output. Returns the output dict; its "final" is the solution: the medoid of the
+    near-optimal trials, or the baseline model when no trial dominates it ("model" says which; with --solution
+    compromise, the plain compromise solution). "Dominates" is Pareto dominance: at least as good on both objectives
+    and better on one.
+
+    The noise of the all-zero columns (sigma, per objective) is measured by measure_sigma(indices), which scores the
+    trials of the indices again with other random_state values, unless sigma is given (a seed's own choice uses the
+    sigma of its pooled search).
     """
     values = np.array([t.values for t in trials], dtype=np.float64)
-    out = {"n_trials": len(trials), "near_optimal_rule": args.near_optimal_rule}
-    groups = weight_groups(scorer, databases)
+    out = {
+        "n_trials": len(trials),
+        "wsf_weights": list(args.wsf_weights),
+        "solution_rule": args.solution,
+        "near_optimal_rule": args.near_optimal_rule,
+    }
     baseline = baseline_trial(trials)
 
     def dominates_baseline(v):
@@ -1024,6 +1139,7 @@ def choose(trials, labels, baseline_values, databases, scorer, args):
             "values": list(t.values),
             "ligand_scores": t.user_attrs["ligand_scores"],
             "origin_values": t.user_attrs["origin_values"],
+            "dominates_baseline_model": dominates_baseline(t.values),
         }
 
     def baseline_model_solution(reason):
@@ -1066,55 +1182,105 @@ def choose(trials, labels, baseline_values, databases, scorer, args):
     compromise = trials[chosen]
     out["compromise_solution"] = {"trial": labels[chosen], "values": values[chosen].tolist()}
     out["equal_weights_compromise"] = {"trial": labels[equal], "values": values[equal].tolist()}
-    # step 3: the near-optimal trials, within one bootstrap standard error of the compromise solution on both
-    # objectives; with the rule "dominate_baseline" (current plan) they must also dominate the baseline model
-    se = np.array(bootstrap(compromise.user_attrs["ligand_scores"], args.n_bootstrap, args.bootstrap_seed)["se"])
-    out["standard_error"] = se.tolist()
-    near = [i for i in range(len(trials)) if np.all(values[i] >= values[chosen] - se)]
+    if args.solution == "compromise":
+        # the setting "the plain compromise solution": no steps 3 and 4
+        out["final"] = trial_solution("compromise solution", chosen)
+        return out
+
+    # step 3: the near-optimal trials, from all trials: per objective, the mean of the per-ligand differences with the
+    # compromise solution is at least -sqrt(SE(d)^2 + 2 sigma^2)
+    mean, se, n = paired_differences(trials, compromise.user_attrs["ligand_scores"])
+    band0 = [i for i in range(len(trials)) if np.all(mean[i] >= -se[i]) or i == chosen]
+    if sigma is None:
+        # the noise of the all-zero columns: the compromise solution and 9 trials of the band without the noise,
+        # drawn at random with a fixed seed; if there are fewer, all of them and the front solutions closest to the
+        # compromise solution (normalized objectives of step 2), up to 10
+        others = [i for i in band0 if i != chosen]
+        rng = np.random.default_rng(args.sigma_seed)
+        if len(others) >= args.sigma_trials - 1:
+            drawn = sorted(rng.choice(len(others), size=args.sigma_trials - 1, replace=False).tolist())
+            picked = [others[k] for k in drawn]
+        else:
+            picked = list(others)
+            scale = np.where(spread, best - baseline_values, 1.0)
+            normalized = (values - baseline_values) / scale
+            closest = sorted(
+                (i for i in front if i != chosen and i not in picked),
+                key=lambda i: float(np.sum((normalized[i] - normalized[chosen]) ** 2)),
+            )
+            picked += closest[: args.sigma_trials - 1 - len(picked)]
+        sigma_trials = [chosen, *picked]
+        measured = measure_sigma(sigma_trials)
+        sigma = measured["sigma"]
+        out["sigma"] = {**measured, "trials": [labels[i] for i in sigma_trials]}
+    sigma = np.asarray(sigma, dtype=np.float64)
+    width = np.sqrt(se**2 + 2 * sigma**2)
+    band = [i for i in range(len(trials)) if np.all(mean[i] >= -width[i]) or i == chosen]
     if args.near_optimal_rule == "dominate_baseline":
-        near = [i for i in near if dominates_baseline(values[i])]
-    out["near_optimal_trials"] = [labels[i] for i in near]
-    # the average of the normalized parameters, scored with the scoring units and settings of the search
-    params = list(compromise.params.keys())
-    norm = [normalize_weights(trials[i].params, groups) for i in near]
-    average = {p: float(np.mean([n[p] for n in norm])) for p in params}
-    hp = {k: average[k] for k in HYPERPARAMETER_RANGES}
-    average_score = scorer.score(scorer.source_weights(average), hp)
-    out["average"] = {"params": average, "values": average_score["values"]}
-    # step 4: the average if it isn't distinguishably worse than the compromise solution (and, with
-    # "dominate_baseline", dominates the baseline model), otherwise the near-optimal trial closest to all weights 1
-    # (normalized weights)
-    accept = np.all(np.array(average_score["values"]) >= values[chosen] - se)
-    if args.near_optimal_rule == "dominate_baseline":
-        accept = accept and dominates_baseline(average_score["values"])
-    if accept:
-        final = {
-            "model": "scored average",
-            "choice": "scored average",
-            "params": average,
-            "normalized_params": average,
-            **average_score,
-        }
+        near = [i for i in band if dominates_baseline(values[i])]
     else:
-        closest = min(range(len(near)), key=lambda j: sum((norm[j][db] - 1) ** 2 for db in databases))
-        final = trial_solution("near-optimal trial closest to all weights 1", near[closest])
-    final["dominates_baseline_model"] = dominates_baseline(final["values"])
+        near = list(band)
+    out["band_size"] = len(band)
+    # the trials of the band that the condition "dominates the baseline model" left out (a gain within the noise on
+    # one objective); reported, nothing is chosen on it
+    out["band_left_out"] = [labels[i] for i in band if i not in near]
+    out["near_optimal_trials"] = [
+        {
+            "trial": labels[i],
+            "values": values[i].tolist(),
+            "mean_difference": mean[i].tolist(),
+            "standard_error": se[i].tolist(),
+            "n_ligands": n[i].tolist(),
+        }
+        for i in near
+    ]
+    # step 4: the medoid of the near-optimal trials (a tie goes to the compromise solution if it is tied)
+    k = medoid_index(
+        [scaled_parameters(trials[i].params, groups, databases) for i in near],
+        prefer=near.index(chosen) if chosen in near else None,
+    )
+    final = trial_solution("medoid", near[k])
     if not final["dominates_baseline_model"]:
         # only possible with the rule "fallback_to_baseline": the baseline model is the solution then
-        final = baseline_model_solution("the chosen model doesn't dominate it")
+        final = baseline_model_solution("the medoid doesn't dominate it")
     out["final"] = final
     return out
 
 
+def measure_sigma(trials, indices, config, random_states, n_process):
+    """
+    The noise of the all-zero columns, per objective: the trials of the indices are scored again with the other
+    random_state values; with the score of the search, every trial has 1 + len(random_states) scores. sigma^2 is the
+    mean over the trials of the variance of their scores.
+    """
+    jobs = [(i, rs) for i in indices for rs in random_states]
+    n_workers = min(len(jobs), n_process if n_process > 0 else os.cpu_count())
+    print(f"measuring the noise of the all-zero columns: {len(jobs)} scorings, {n_workers} workers", flush=True)
+    with ProcessPoolExecutor(
+        max_workers=n_workers, mp_context=get_context("spawn"), initializer=_init_worker, initargs=(config,)
+    ) as executor:
+        futures = {(i, rs): executor.submit(_score_params, dict(trials[i].params), rs) for i, rs in jobs}
+        rescored = {key: f.result()["values"] for key, f in futures.items()}
+    scores = [[list(trials[i].values)] + [rescored[(i, rs)] for rs in random_states] for i in indices]
+    variances = [np.var(np.array(s, dtype=np.float64), axis=0, ddof=1) for s in scores]
+    sigma = np.sqrt(np.mean(variances, axis=0))
+    return {
+        "sigma": sigma.tolist(),
+        "random_states": [config["random_state"], *random_states],
+        "scores": scores,
+        "degrees_of_freedom": len(indices) * len(random_states),
+    }
+
+
 def run_select(args):
-    # the seeds of one search (one held-out fold, or the final run) are pooled: the solution is chosen once from all their
-    # trials (a trial's score doesn't depend on the seed); each seed's own choice is reported as well
+    # the seeds of one pooled search (one held-out fold, or the final run): the solution is chosen once from all
+    # their trials (a trial's score doesn't depend on the seed); each seed's own choice is reported as well
     logs = [(path, *load_log(path, args.name, args.max_trials)) for path in args.log]
     check_poolable(logs)
     study0, trials0 = logs[0][1], logs[0][2]
     baseline_values = np.array(baseline_trial(trials0).values, dtype=np.float64)
     databases = study0.user_attrs["databases"]
-    # one scorer for all scored averages, with the scoring units and settings of the searches
+    # the scoring setup of the searches, for the noise measurement
     stored = study0.user_attrs["scorer_config"]
     config = {
         **stored,
@@ -1123,6 +1289,13 @@ def run_select(args):
     split = load_split(args.split or study0.user_attrs["args"]["split"])
     config["units"] = units_of(split, study0.user_attrs["scoring"])
     scorer = Scorer(config)
+    groups = weight_groups(scorer, databases)
+    del scorer
+    random_states = args.sigma_random_states or [config["random_state"] + k for k in (1, 2, 3)]
+    if config["random_state"] in random_states:
+        raise ValueError(
+            f"--sigma_random_states should differ from the random_state of the searches ({config['random_state']})"
+        )
     # the pooled trials, with the baseline model once (it is the same trial in every log)
     pooled, labels = [], []
     for j, (_, _, trials) in enumerate(logs):
@@ -1134,18 +1307,34 @@ def run_select(args):
     out = {
         "logs": [os.path.abspath(path) for path, _, _ in logs],
         "baseline_model": baseline_values.tolist(),
-        **choose(pooled, labels, baseline_values, databases, scorer, args),
+        **choose(
+            pooled,
+            labels,
+            baseline_values,
+            databases,
+            groups,
+            args,
+            measure_sigma=lambda idx: measure_sigma(pooled, idx, config, random_states, args.n_process),
+        ),
     }
     if len(logs) > 1:
-        out["per_seed"] = [
-            {
-                "log": os.path.abspath(path),
-                **choose(trials, [f"trial {t.number}" for t in trials], baseline_values, databases, scorer, args),
-            }
-            for path, _, trials in logs
-        ]
+        sigma = out.get("sigma", {}).get("sigma")
+        out["per_seed"] = []
+        for path, _, trials in logs:
+            seed_out = choose(
+                trials, [f"trial {t.number}" for t in trials], baseline_values, databases, groups, args, sigma=sigma
+            )
+            out["per_seed"].append({"log": os.path.abspath(path), **seed_out})
     final = out["final"]
     print(f"{final['choice']}: {final['values']} (baseline model {baseline_values.tolist()})", flush=True)
+    if "sigma" in out:
+        print(f"noise of the all-zero columns: sigma {out['sigma']['sigma']}", flush=True)
+    if "band_size" in out:
+        print(
+            f"{len(out['near_optimal_trials'])} near-optimal trials; {len(out['band_left_out'])} trials of the band "
+            "left out because they don't dominate the baseline model",
+            flush=True,
+        )
     for seed in out.get("per_seed", []):
         print(f"  {seed['log']}: {seed['final']['choice']} {seed['final']['values']}", flush=True)
     write_json(out, args.out)
@@ -1170,8 +1359,8 @@ def run_score(args):
         print(
             "note: the evaluation data is used once, to evaluate the final model (and the baseline model)", flush=True
         )
-    elif not args.on.startswith("fold:"):
-        raise ValueError("--on should be fold:k or evaluation")
+    elif args.on != "training" and not args.on.startswith("fold:"):
+        raise ValueError("--on should be fold:k, training or evaluation")
     scorer = Scorer(scorer_config(args, units_of(split, args.on)))
     hp = dict(NNV2_HYPERPARAMETERS)
     if args.params is not None:
@@ -1215,17 +1404,26 @@ def run_score(args):
 
 def run_compare(args):
     """
-    The decision after the outer loop, a test on the paired differences: per ligand and objective, the score of the
-    solution of its held-out fold's search minus the score of the baseline model on that fold. The test statistic is
-    the mean difference over the ligands, per objective, with bootstrap intervals (resampling ligands).
+    Statistical dominance on paired differences: per ligand and objective, the score with the solution of its part
+    minus the score with the reference (the baseline model, or the default setting when two settings are compared)
+    on that part. The test statistic is the mean difference over the ligands, per objective, with bootstrap
+    intervals (resampling ligands).
 
     - superiority, per objective (null hypothesis: mean difference <= 0): rejected if the lower bound of the 97.5%
       interval is above 0 (one-sided 1.25%, Bonferroni over the two objectives);
     - non-inferiority, per objective (null hypothesis: mean difference <= -margin): rejected if the lower bound of the
       95% interval is above -margin (one-sided 2.5%).
 
-    The final run follows if the solutions are superior on at least one objective and non-inferior on both (the
-    overall level is at most 2.5%); otherwise the baseline model is shipped.
+    The solutions statistically dominate the reference if they are superior on at least one objective and
+    non-inferior on both (the overall level is at most 2.5%). Against the baseline model on the held-out folds this
+    is the shipping decision: the final run follows, otherwise the baseline model is shipped.
+
+    The margins are fixed before the results are seen: in score units (--margin), or a fraction of the baseline
+    model's gain over a random ranking (--gain_fraction): for the AUPR (corrected) the baseline model's mean score (a
+    random ranking scores 0), for the NDCG its mean score minus the mean expected NDCG of a random ranking of the
+    candidate ligands. The power check reports, per objective, the margin in standard errors of the mean
+    difference, the power of the non-inferiority test for solutions exactly as good as the reference
+    (Phi(margin/SE - 1.96)), and whether the margin reaches the multiple that --power_target needs.
     """
 
     def load(paths, kind):
@@ -1239,33 +1437,39 @@ def run_compare(args):
         return by_part
 
     solutions = load(args.solution, "solution")
-    baselines = load(args.baseline, "baseline model")
-    if set(solutions) != set(baselines):
-        raise ValueError(
-            f"the solution files are on {sorted(solutions)}, the baseline model files on {sorted(baselines)}"
-        )
-    for path, res in baselines.values():
-        if res["model"] != "all weights 1" or res["hyperparameters"] != NNV2_HYPERPARAMETERS:
-            print(f"warning: {path} is not the baseline model ({res['model']}, {res['hyperparameters']})", flush=True)
+    references = load(args.baseline, "reference")
+    if set(solutions) != set(references):
+        raise ValueError(f"the solution files are on {sorted(solutions)}, the reference files on {sorted(references)}")
+    is_baseline_model = all(
+        res["model"] == "all weights 1" and res["hyperparameters"] == NNV2_HYPERPARAMETERS
+        for _, res in references.values()
+    )
+    if not is_baseline_model:
+        print("note: the reference files aren't the baseline model (e.g. the default setting)", flush=True)
+        if args.gain_fraction is not None:
+            raise ValueError(
+                "--gain_fraction needs the baseline model as the reference; to compare settings, give the margins "
+                "of the shipping decision in score units (--margin)"
+            )
 
     differences = {}
     per_part = {}
     for part in sorted(solutions):
         solution_scores = solutions[part][1]["ligand_scores"]
-        baseline_scores = baselines[part][1]["ligand_scores"]
-        if set(solution_scores) != set(baseline_scores):
-            raise ValueError(f"the solution and the baseline model on {part} have different ligands")
+        reference_scores = references[part][1]["ligand_scores"]
+        if set(solution_scores) != set(reference_scores):
+            raise ValueError(f"the solution and the reference on {part} have different ligands")
         overlap = set(differences).intersection(solution_scores)
         if len(overlap) > 0:
             raise ValueError(f"ligands in more than one part (the parts must be different folds): {sorted(overlap)}")
         part_differences = {
-            lig: (np.array(solution_scores[lig], dtype=np.float64) - np.array(baseline_scores[lig], dtype=np.float64))
+            lig: (np.array(solution_scores[lig], dtype=np.float64) - np.array(reference_scores[lig], dtype=np.float64))
             for lig in solution_scores
         }
         differences.update(part_differences)
         per_part[part] = {
             "solution": os.path.abspath(solutions[part][0]),
-            "baseline_model": os.path.abspath(baselines[part][0]),
+            "reference": os.path.abspath(references[part][0]),
             "n_ligands": len(part_differences),
             "mean_difference": np.nanmean(np.array(list(part_differences.values())), axis=0).tolist()
             if len(part_differences) > 0
@@ -1273,44 +1477,72 @@ def run_compare(args):
         }
 
     mean = np.nanmean(np.array(list(differences.values())), axis=0).tolist()
-    baseline_mean = np.nanmean(
-        np.array([score for _, res in baselines.values() for score in res["ligand_scores"].values()], dtype=np.float64),
+    reference_mean = np.nanmean(
+        np.array([s for _, res in references.values() for s in res["ligand_scores"].values()], dtype=np.float64),
         axis=0,
     ).tolist()
-    # the margins in score units (a fraction of the baseline model's mean score with --relative_margin)
-    margin = [m * b for m, b in zip(args.margin, baseline_mean, strict=True)] if args.relative_margin else args.margin
+    if args.gain_fraction is not None:
+        random_scores = [s for _, res in references.values() for s in res.get("random_ligand_scores", {}).values()]
+        if len(random_scores) == 0:
+            raise ValueError("the reference files have no random_ligand_scores (scored with an older version of score)")
+        random_mean = np.nanmean(np.array(random_scores, dtype=np.float64), axis=0).tolist()
+        gain = [r - b for r, b in zip(reference_mean, random_mean, strict=True)]
+        margin = [args.gain_fraction * g for g in gain]
+    else:
+        random_mean, gain = None, None
+        margin = list(args.margin)
     boot = bootstrap(differences, args.n_bootstrap, args.bootstrap_seed)
     superior = [bool(boot["ci97_5"][j][0] > 0) for j in range(len(OBJECTIVES))]
     non_inferior = [bool(boot["ci95"][j][0] > -margin[j]) for j in range(len(OBJECTIVES))]
     # statistical dominance: superior on at least one objective, non-inferior on both
     statistically_dominates = any(superior) and all(non_inferior)
-    decision = "final run" if statistically_dominates else "ship the baseline model"
+    # the power check: the margin in standard errors, and the multiple the power target needs
+    z = NormalDist()
+    z_alpha = z.inv_cdf(0.975)
+    needed = z_alpha + z.inv_cdf(args.power_target)
+    margin_in_se = [m / s if s > 0 else math.inf for m, s in zip(margin, boot["se"], strict=True)]
+    power = [z.cdf(k - z_alpha) if math.isfinite(k) else 1.0 for k in margin_in_se]
     out = {
         "objectives": list(OBJECTIVES),
+        "reference": "baseline model" if is_baseline_model else "not the baseline model",
         "n_ligands": len(differences),
         "mean_difference": mean,
-        "baseline_model_mean": baseline_mean,
+        "reference_mean": reference_mean,
+        "random_mean": random_mean,
+        "gain_over_random": gain,
+        "gain_fraction": args.gain_fraction,
         "margin": margin,
-        "relative_margin": args.margin if args.relative_margin else None,
         "bootstrap": boot,
         "superior": superior,
         "non_inferior": non_inferior,
-        "statistically_dominates_baseline_model": statistically_dominates,
-        "decision": decision,
+        "statistically_dominates": statistically_dominates,
+        "power_check": {
+            "power_target": args.power_target,
+            "margin_in_standard_errors": margin_in_se,
+            "needed_standard_errors": needed,
+            "power_if_exactly_as_good": power,
+            "margin_large_enough": [k >= needed for k in margin_in_se],
+        },
         "parts": per_part,
     }
+    if is_baseline_model and all(part.startswith("fold:") for part in solutions):
+        out["decision"] = "final run" if statistically_dominates else "ship the baseline model"
     for j, objective in enumerate(OBJECTIVES):
         low, high = boot["ci95"][j]
         low975, high975 = boot["ci97_5"][j]
         print(
             f"{objective}: mean paired difference {mean[j]:.4f}, 97.5% interval [{low975:.4f}, {high975:.4f}] "
             f"(superior: {superior[j]}), 95% interval [{low:.4f}, {high:.4f}] vs margin -{margin[j]:.4f} "
-            f"(non-inferior: {non_inferior[j]})",
+            f"(non-inferior: {non_inferior[j]}); margin {margin_in_se[j]:.2f} standard errors, "
+            f"{needed:.2f} needed for a power of {args.power_target:.0%} (power {power[j]:.0%})",
             flush=True,
         )
-    if not all(part.startswith("fold:") for part in solutions):
-        print("note: the decision is meant for the held-out folds (fold:k), not for the evaluation data", flush=True)
-    print(f"{len(differences)} ligands in {len(solutions)} parts; decision: {decision}", flush=True)
+    print(
+        f"{len(differences)} ligands in {len(solutions)} parts; statistically dominates: {statistically_dominates}",
+        flush=True,
+    )
+    if "decision" in out:
+        print(f"decision: {out['decision']}", flush=True)
     write_json(out, args.out)
 
 
@@ -1435,9 +1667,11 @@ def main():
 
     p = sub.add_parser(
         "select",
-        help="choose the solution of a search from the pooled logs of its seeds (one held-out fold or the final run)",
+        help="choose the solution of a pooled search from the logs of its seeds (one held-out fold or the final run)",
     )
-    p.add_argument("log", help="the logs of the seeds of one search (pooled; each seed is also reported)", nargs="+")
+    p.add_argument(
+        "log", help="the logs of the seeds of one pooled search (pooled; each seed is also reported)", nargs="+"
+    )
     p.add_argument("--name", help="the study name (default: the first study in the log)", default=None)
     p.add_argument("--out", help="the output json", required=True)
     p.add_argument(
@@ -1447,15 +1681,40 @@ def main():
         nargs=2,
         default=(0.25, 0.75),
     )
-    p.add_argument("--n_bootstrap", help="bootstrap samples for the standard error", type=int, default=1000)
-    p.add_argument("--bootstrap_seed", type=int, default=0)
+    p.add_argument(
+        "--solution",
+        help="the solution of the pooled search: the medoid of the near-optimal trials (the default setting), or the "
+        "plain compromise solution (the alternative setting, compared on the held-out folds)",
+        choices=("medoid", "compromise"),
+        default="medoid",
+    )
     p.add_argument(
         "--near_optimal_rule",
-        help="dominate_baseline (current plan): the near-optimal trials, and an accepted average, must also dominate "
-        "the baseline model; fallback_to_baseline (a variant to compare on the held-out folds): they needn't, and "
-        "the baseline model is the solution if the chosen model doesn't dominate it",
+        help="dominate_baseline (the plan): the near-optimal trials must also dominate the baseline model; "
+        "fallback_to_baseline (versions 3.2 to 3.3, kept to replay them): they needn't, and the baseline model is the "
+        "solution if the medoid doesn't dominate it",
         choices=("dominate_baseline", "fallback_to_baseline"),
         default="dominate_baseline",
+    )
+    p.add_argument(
+        "--sigma_trials",
+        help="the number of trials scored again to measure the noise of the all-zero columns (the compromise "
+        "solution included)",
+        type=int,
+        default=10,
+    )
+    p.add_argument(
+        "--sigma_random_states",
+        help="the other random_state values of the noise measurement (default: the searches' random_state + 1, 2, 3)",
+        type=int,
+        nargs=3,
+        default=None,
+    )
+    p.add_argument(
+        "--sigma_seed", help="the seed of the draw of the trials of the noise measurement", type=int, default=0
+    )
+    p.add_argument(
+        "--n_process", help="worker processes for the noise measurement (-1: all cores)", type=int, default=-1
     )
     p.add_argument(
         "--max_trials",
@@ -1471,7 +1730,12 @@ def main():
     p = sub.add_parser("score", help="score a solution or a baseline on a held-out fold or the evaluation data")
     add_network_arguments(p)
     add_scoring_arguments(p)
-    p.add_argument("--on", help="fold:k (the held-out fold k) or evaluation", required=True)
+    p.add_argument(
+        "--on",
+        help="fold:k (the held-out fold k), training (all training data, each fold with its own direct links "
+        "removed; for the check of the margins before the run) or evaluation",
+        required=True,
+    )
     group = p.add_mutually_exclusive_group()
     group.add_argument("--params", help="the output of select (or a json of parameters)")
     group.add_argument(
@@ -1491,28 +1755,38 @@ def main():
 
     p = sub.add_parser(
         "compare",
-        help="the decision after the outer loop: do the solutions statistically dominate the baseline model on the held-out "
-        "folds (paired per ligand: superior on at least one objective, non-inferior on both)?",
+        help="statistical dominance, paired per ligand (superior on at least one objective, non-inferior on both): "
+        "the shipping decision, the choice between settings, and the check of the margins before the run",
     )
-    p.add_argument(
+    margins = p.add_mutually_exclusive_group(required=True)
+    margins.add_argument(
+        "--gain_fraction",
+        help="the non-inferiority margins as a fraction of the baseline model's gain over a random ranking, per "
+        "objective (0.1 in the plan); fixed before the results are seen",
+        type=float,
+    )
+    margins.add_argument(
         "--margin",
-        help="the non-inferiority margins (target, ligand): the largest loss against the baseline model that is "
-        "accepted, in score units (a fraction of the baseline model's mean score with --relative_margin); fixed "
-        "before the results are seen",
+        help="the non-inferiority margins (target, ligand) in score units, e.g. those of the shipping decision when "
+        "two settings are compared",
         type=float,
         nargs=2,
+    )
+    p.add_argument(
+        "--power_target",
+        help="the power target of the check of the margins (fixed before the run with the margins)",
+        type=float,
+        default=0.9,
+    )
+    p.add_argument(
+        "--solution", help="the score files of the solutions, one per part (held-out fold)", nargs="+", required=True
+    )
+    p.add_argument(
+        "--baseline",
+        help="the score files of the reference, one per part: the baseline model, or the default setting's solutions "
+        "when two settings are compared",
+        nargs="+",
         required=True,
-    )
-    p.add_argument(
-        "--relative_margin",
-        help="the margins are fractions of the baseline model's mean score on the held-out folds",
-        action="store_true",
-    )
-    p.add_argument(
-        "--solution", help="the score files of the solutions, one per held-out fold", nargs="+", required=True
-    )
-    p.add_argument(
-        "--baseline", help="the score files of the baseline model, one per held-out fold", nargs="+", required=True
     )
     p.add_argument(
         "--n_bootstrap",

@@ -27,3 +27,8 @@ jobs:
         run: uv build
       - name: Check package
         run: uvx twine check --strict dist/*.whl
+      - name: Install the wheel in a fresh environment and import every module
+        run: |
+          uv venv "$RUNNER_TEMP/wheel-env"
+          uv pip install --python "$RUNNER_TEMP/wheel-env" dist/*.whl
+          "$RUNNER_TEMP/wheel-env/bin/python" -I -c "import importlib, pkgutil, nichenetpy; [importlib.import_module(f'nichenetpy.{m.name}') for m in pkgutil.iter_modules(nichenetpy.__path__)]; print(nichenetpy.__version__, nichenetpy.__file__)"

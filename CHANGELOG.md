@@ -401,6 +401,13 @@ and this project adheres to [Semantic Versioning][].
 
 - `visualization.marker_plot` shows the values of a numpy float array `c` with 2 decimals in the color legend, as for a list of floats. They were shown with all their digits (e.g. `0.123456789` instead of `0.12`).
 
+## [2.0.3] - 2026-12-17
+
+### Fixed
+
+- The wheels of 2.0.0, 2.0.1 and 2.0.2 on PyPI contain no code: `pip install nichenetpy` succeeds, but `import nichenetpy` raises `ModuleNotFoundError`. The sdist moved the package from `src/nichenetpy` to `nichenetpy`, and the wheel, which is built from the sdist, only looked for `src/nichenetpy`. The sdist keeps the `src` layout now. The build check in CI installs the wheel in a fresh environment and imports every module.
+
+[2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/saeyslab/nichenetpy/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/saeyslab/nichenetpy/compare/v1.0.4...v2.0.0

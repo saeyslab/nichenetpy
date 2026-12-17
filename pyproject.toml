@@ -87,11 +87,7 @@ typecheck = [
 [tool.hatch]
 version.path = "src/nichenetpy/__init__.py"
 build.targets.wheel.packages = [ "src/nichenetpy" ]
-build.targets.wheel.include = [
-  "src/nichenetpy/*.py",
-]
-build.targets.sdist.include = [ "src/nichenetpy/*.py" ]
-build.targets.sdist.packages = [ "src/nichenetpy" ]
+build.targets.sdist.include = [ "src/nichenetpy" ]
 envs.default.python = "3.14"
 envs.default.path = ".hatch"
 envs.default.installer = "uv"
