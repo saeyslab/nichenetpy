@@ -79,6 +79,7 @@ from nichenetpy.utils import (
     read_csv_rows,
     read_list_from_csv,
     read_matrix_from_csv,
+    read_network_file,
     subset_matrix,
 )
 from nichenetpy.wilcoxon import wilcoxon_rank_sum_test, wilcoxon_rank_sum_test_with_correlation
@@ -1149,6 +1150,11 @@ def test_read_csv(tmp_path, func, arg, value, match):
     filename = tmp_path / "table.csv"
     filename.write_text("from,to\nL1,R1\n")
     _check(func, {"filename": str(filename), "sep": ","}, arg, value, match)
+
+
+@pytest.mark.parametrize(("arg", "value", "match"), [_case("filename", 5), _case("filename", None, id="filename-None")])
+def test_read_network_file(arg, value, match):
+    _check(read_network_file, {"filename": "network.csv"}, arg, value, match)
 
 
 @pytest.mark.parametrize(

@@ -1,3 +1,4 @@
+import os
 import re
 from collections.abc import Iterable, Iterator
 from typing import overload
@@ -19,7 +20,7 @@ class GeneAliasInfo:
 
     Parameters
     ----------
-    arg : str or dict
+    arg : str or os.PathLike or dict
         name of the file to read gene alias information from or a dict which contains the alias mappings: alias -> (symbol, entrez)
 
     Raises
@@ -28,8 +29,8 @@ class GeneAliasInfo:
         if arg is not of the correct type
     """
 
-    def __init__(self, arg: str | dict[str, tuple[str, int | None]]) -> None:
-        if isinstance(arg, str):
+    def __init__(self, arg: str | os.PathLike[str] | dict[str, tuple[str, int | None]]) -> None:
+        if isinstance(arg, (str, os.PathLike)):
             with open(arg) as file:
                 lines = file.readlines()
             symbol, entrez, alias = zip(
@@ -43,7 +44,7 @@ class GeneAliasInfo:
             # a copy, so add doesn't change the caller's dict
             self._mapping = dict(arg)
         else:
-            raise TypeError(f"arg should have type str or dict, was {type(arg)}")
+            raise TypeError(f"arg should have type str, os.PathLike or dict, was {type(arg)}")
 
     def __str__(self) -> str:
         return self._mapping.__str__()
@@ -154,7 +155,7 @@ class GeneInfo:
 
     Parameters
     ----------
-    arg : str or Iterable
+    arg : str or os.PathLike or Iterable
         name of the file to read gene alias information from or an Iterable of (human_symbol, mouse_symbol) tuples
 
     Raises
@@ -163,8 +164,8 @@ class GeneInfo:
         if arg is not of the correct type
     """
 
-    def __init__(self, arg: str | Iterable[tuple[str, str]]) -> None:
-        if isinstance(arg, str):
+    def __init__(self, arg: str | os.PathLike[str] | Iterable[tuple[str, str]]) -> None:
+        if isinstance(arg, (str, os.PathLike)):
             with open(arg) as file:
                 lines = file.readlines()
             symbol, _, _, symbol_mouse = zip(
@@ -181,7 +182,7 @@ class GeneInfo:
             # one to one
             self._mouse2human = {sm: sh for sh, sm in pairs}
         else:
-            raise TypeError(f"arg should have type str or Iterable[tuple[str, str]], was {type(arg)}")
+            raise TypeError(f"arg should have type str, os.PathLike or Iterable[tuple[str, str]], was {type(arg)}")
 
     def __getitem__(self, key: str) -> set[str] | str:
         if key in self._human2mouse._index:

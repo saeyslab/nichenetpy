@@ -407,7 +407,13 @@ and this project adheres to [Semantic Versioning][].
 
 - The wheels of 2.0.0, 2.0.1 and 2.0.2 on PyPI contain no code: `pip install nichenetpy` succeeds, but `import nichenetpy` raises `ModuleNotFoundError`. The sdist moved the package from `src/nichenetpy` to `nichenetpy`, and the wheel, which is built from the sdist, only looked for `src/nichenetpy`. The sdist keeps the `src` layout now. The build check in CI installs the wheel in a fresh environment and imports every module.
 
-## [Unreleased]
+## [2.1.0] - 2026-12-17
+
+### Added
+
+- File names can be given as an `os.PathLike` (e.g. a `pathlib.Path`) as well as a str: the `filename` of the read and write functions of `io` (`read_ligand_target_matrix`, `write_ligand_target_matrix`, `read_csc_matrix`, `read_csr_matrix`, `write_sparse_matrix`, `read_network`, `write_network`, `read_weighted_network`, `write_weighted_network`), of `utils` (`read_list_from_csv`, `read_matrix_from_csv`, `read_csv_rows`, `read_csv_cols`, `read_network_file`) and of `network.Network`, `network.LigandReceptorNetwork` and `network.WeightedNetwork`, and the file name `arg` of `gene_symbol.GeneAliasInfo` and `gene_symbol.GeneInfo`. `utils.read_network_file` checks the type of `filename` (it failed inside `os.path`).
+
+- `typing.validate_matrix_type` has an optional argument `name`: the name of the matrix in the message when its elements aren't bool, int or float.
 
 ### Changed
 
@@ -439,13 +445,13 @@ and this project adheres to [Semantic Versioning][].
 
 - `network.Network`, `network.LigandReceptorNetwork` and `network.WeightedNetwork` check the links of `mapping`. A dataframe without the required columns raised a bare `KeyError`, and links that weren't tuples of the right length or weights that weren't numbers were accepted and failed later, e.g. when writing or plotting the network (`ValueError`, or `TypeError` for a link that isn't a tuple or a weight that isn't a float, bools included).
 
-- Matrices (`ann.X`, layers and matrix arguments) with elements that aren't bool, int or float, e.g. str, object or complex, raise a `TypeError` that names the matrix. They passed the type check: a str layer gave wrong results in `extraction.get_expressed_genes` (every value counted as expressed), other functions failed with numpy or scipy errors, e.g. `wilcoxon.wilcoxon_rank_sum_test`, `extraction.average_expression` and `normalization.log_normalize`. `ann_utils.subset_ann` (and so `extraction.get_lfc_celltype`) names the layer or `ann.X` in its `TypeError` instead of `mat`. `typing.validate_matrix_type` has an optional argument `name` for the matrix in the message.
+- Matrices (`ann.X`, layers and matrix arguments) with elements that aren't bool, int or float, e.g. str, object or complex, raise a `TypeError` that names the matrix. They passed the type check: a str layer gave wrong results in `extraction.get_expressed_genes` (every value counted as expressed), other functions failed with numpy or scipy errors, e.g. `wilcoxon.wilcoxon_rank_sum_test`, `extraction.average_expression` and `normalization.log_normalize`. `ann_utils.subset_ann` (and so `extraction.get_lfc_celltype`) names the layer or `ann.X` in its `TypeError` instead of `mat`.
 
 - `metrics.calculate_auroc` returns NaN with an `UndefinedMetricWarning` for an empty response and prediction, as it does when there are no positives or no negatives, and as `metrics.calculate_aupr` does. It raised an `IndexError`.
 
 - Arguments documented as `float` reject a `bool` and a complex number with a `TypeError`. The checks accepted any number, so e.g. `pct=True` was taken as 1 and a complex number failed later with an unclear error.
 
-[Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...HEAD
+[2.1.0]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/saeyslab/nichenetpy/compare/v2.0.0...v2.0.1

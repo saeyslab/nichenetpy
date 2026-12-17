@@ -27,6 +27,17 @@ from nichenetpy.extraction import (
     get_weighted_ligand_receptor_links,
 )
 from nichenetpy.gene_symbol import GeneAliasInfo, GeneInfo
+from nichenetpy.io import (
+    read_csc_matrix,
+    read_csr_matrix,
+    read_ligand_target_matrix,
+    read_network,
+    read_weighted_network,
+    write_ligand_target_matrix,
+    write_network,
+    write_sparse_matrix,
+    write_weighted_network,
+)
 from nichenetpy.metrics import (
     average_precision_at_k,
     calculate_aupr,
@@ -40,7 +51,14 @@ from nichenetpy.model_construction import construct_model_from_source_weights
 from nichenetpy.network import LigandReceptorNetwork, Network, WeightedNetwork
 from nichenetpy.normalization import scale_quantile, scale_quantile_adapted, scaling_zscore
 from nichenetpy.prediction import LigandActivityPredictor
-from nichenetpy.utils import subset_matrix
+from nichenetpy.utils import (
+    read_csv_cols,
+    read_csv_rows,
+    read_list_from_csv,
+    read_matrix_from_csv,
+    read_network_file,
+    subset_matrix,
+)
 from nichenetpy.visualization import create_radar_plot, heatmap_1d, heatmap_2d
 from nichenetpy.wilcoxon import wilcoxon_rank_sum_test
 from nichenetpy.wrappers import run_nichenet, run_nichenet_cluster_de
@@ -739,3 +757,100 @@ def test_run_nichenet_ligand_not_in_model_left_out_with_warning(senders):
     with pytest.warns(UserWarning, match=r"1 potential ligands are not in the ligand-target matrix.*'L4'"):
         result = _run_nichenet(senders, extra_links=[("L4", "R2")])
     _assert_nichenet_output_equal(result, expected)
+
+
+# file names as a pathlib.Path (an os.PathLike) instead of a str
+
+
+def _same_result(tmp_path, write, read, name):
+    # written with a Path and with a str, read back with the other: the same content
+    path = tmp_path / name
+    write(path)
+    from_path = read(str(path))
+    other = tmp_path / ("str_" + name)
+    write(str(other))
+    from_str = read(other)
+    return from_path, from_str
+
+
+def test_ligand_target_matrix_path_same_as_str(tmp_path):
+    mat = np.array([[0.1, 0.2], [0.3, 0.4]])
+    a, b = _same_result(
+        tmp_path,
+        lambda f: write_ligand_target_matrix(f, mat=mat, row_names=["g0", "g1"], col_names=["L1", "L2"]),
+        read_ligand_target_matrix,
+        "ltm.bin",
+    )
+    np.testing.assert_array_equal(a[0], b[0])
+    assert a[1:] == b[1:] == (["g0", "g1"], ["L1", "L2"])
+
+
+@pytest.mark.parametrize(("matrix_type", "read"), [(csc_matrix, read_csc_matrix), (csr_matrix, read_csr_matrix)])
+def test_sparse_matrix_path_same_as_str(tmp_path, matrix_type, read):
+    mat = matrix_type(np.array([[0.0, 1.5], [2.0, 0.0]]))
+    a, b = _same_result(tmp_path, lambda f: write_sparse_matrix(f, mat, ["g0", "g1"], ["c0", "c1"]), read, "sparse.bin")
+    np.testing.assert_array_equal(a[0].toarray(), b[0].toarray())
+    assert a[1:] == b[1:]
+
+
+@pytest.mark.parametrize(
+    ("write", "read", "links"),
+    [
+        (write_network, read_network, [("L1", "R1"), ("L2", "R2")]),
+        (write_weighted_network, read_weighted_network, [("L1", "R1", 0.5), ("L2", "R2", 1.0)]),
+    ],
+    ids=["network", "weighted_network"],
+)
+def test_network_file_path_same_as_str(tmp_path, write, read, links):
+    a, b = _same_result(tmp_path, lambda f: write(f, links), read, "network.bin")
+    assert sorted(a) == sorted(b) == sorted(links)
+
+
+@pytest.mark.parametrize(
+    ("network_class", "write", "links"),
+    [
+        (Network, write_network, [("L1", "R1"), ("L2", "R2")]),
+        (LigandReceptorNetwork, write_network, [("L1", "R1"), ("L2", "R2")]),
+        (WeightedNetwork, write_weighted_network, [("L1", "R1", 0.5), ("L2", "R2", 1.0)]),
+    ],
+)
+def test_network_class_filename_path_same_as_str(tmp_path, network_class, write, links):
+    path = tmp_path / "network.bin"
+    write(path, links)
+    assert list(network_class(filename=path)) == list(network_class(filename=str(path))) == links
+
+
+def test_csv_readers_path_same_as_str(tmp_path):
+    path = tmp_path / "table.csv"
+    path.write_text('"",c0,c1\n"g0",1,2\n"g1",3,4\n')
+    a, b = read_matrix_from_csv(path), read_matrix_from_csv(str(path))
+    np.testing.assert_array_equal(a[0], b[0])
+    assert a[1:] == b[1:]
+    assert read_csv_rows(path) == read_csv_rows(str(path))
+    assert read_csv_cols(path) == read_csv_cols(str(path))
+    lst = tmp_path / "list.csv"
+    lst.write_text('"x"\n"g0"\n"g1"\n')
+    assert read_list_from_csv(lst) == read_list_from_csv(str(lst))
+
+
+@pytest.mark.parametrize("name", ["network.csv", "network.pkl"])
+def test_read_network_file_path_same_as_str(tmp_path, name):
+    path = tmp_path / name
+    df = pd.DataFrame({"from": ["L1", "L2"], "to": ["R1", "R2"]})
+    if name.endswith(".csv"):
+        df.to_csv(path, index=False)
+    else:
+        df.to_pickle(path)
+    pd.testing.assert_frame_equal(read_network_file(path), read_network_file(str(path)))
+
+
+def test_gene_info_files_path_same_as_str(tmp_path):
+    alias = tmp_path / "alias.csv"
+    alias.write_text('"symbol","entrez","alias"\n"SYM1",1,"alias1"\n"SYM2",2,"alias2"\n')
+    assert str(GeneAliasInfo(alias)) == str(GeneAliasInfo(str(alias)))
+    info = tmp_path / "geneinfo.csv"
+    info.write_text('"symbol","entrez","entrez_mouse","symbol_mouse"\n"A1BG","1","117586","A1bg"\n')
+    genes = ["A1BG", "OTHER"]
+    from_path = list(GeneInfo(info).convert_human_to_mouse_symbols(genes))
+    assert from_path == list(GeneInfo(str(info)).convert_human_to_mouse_symbols(genes))
+    assert from_path[0] == "A1bg"

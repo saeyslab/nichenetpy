@@ -1,3 +1,4 @@
+import os
 from collections.abc import Collection, Iterator
 from typing import Generic, Self, overload
 
@@ -47,7 +48,7 @@ class Network(Generic[GeneSymbol]):
     ----------
     mapping : list or pandas.DataFrame or None
         list of tuples (from, to) or pandas dataframe with keys ("from", "to")
-    filename : str or None
+    filename : str or os.PathLike or None
         name of the file to read the network from
 
     Raises
@@ -75,10 +76,12 @@ class Network(Generic[GeneSymbol]):
     def __init__(self, mapping: list[tuple[GeneSymbol, GeneSymbol]] | pd.DataFrame, filename: None = None) -> None: ...
 
     @overload
-    def __init__(self, mapping: None = None, *, filename: str) -> None: ...
+    def __init__(self, mapping: None = None, *, filename: str | os.PathLike[str]) -> None: ...
 
     def __init__(
-        self, mapping: list[tuple[GeneSymbol, GeneSymbol]] | pd.DataFrame | None = None, filename: str | None = None
+        self,
+        mapping: list[tuple[GeneSymbol, GeneSymbol]] | pd.DataFrame | None = None,
+        filename: str | os.PathLike[str] | None = None,
     ) -> None:
         self._mapping: list[tuple[GeneSymbol, GeneSymbol]]
         if mapping is not None:
@@ -87,8 +90,8 @@ class Network(Generic[GeneSymbol]):
             # mustn't be shared (sorting is stable and fast for a list that's already sorted)
             self._mapping = sorted(mapping, key=lambda x: x[0])  # type: ignore
         elif filename is not None:
-            if not isinstance(filename, str):
-                raise TypeError(f"filename should have type str, was {type(filename)}")
+            if not isinstance(filename, (str, os.PathLike)):
+                raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
             self._mapping = sorted(read_network(filename), key=lambda x: x[0])  # type: ignore # if filename is None then self._mapping has type list[tuple[str, str]]
         else:
             raise ValueError("either mapping or filename must be provided as arguments")
@@ -271,7 +274,7 @@ class LigandReceptorNetwork(Network[GeneSymbol]):
     ----------
     mapping : list or pandas.DataFrame or None
         list of tuples (from, to) or pandas dataframe with keys ("from", "to")
-    filename : str or None
+    filename : str or os.PathLike or None
         name of the file to read the network from
 
     Raises
@@ -326,7 +329,7 @@ class WeightedNetwork(Network[GeneSymbol]):
     mapping : list or pandas.DataFrame or None
         list of tuples (from, to, weight) or pandas dataframe with keys ("from", "to", "weight"); the network stores a
         copy sorted by "from"
-    filename : str or None
+    filename : str or os.PathLike or None
         name of the file to read the network from
 
     Raises
@@ -351,12 +354,12 @@ class WeightedNetwork(Network[GeneSymbol]):
     ) -> None: ...
 
     @overload
-    def __init__(self, mapping: None = None, *, filename: str) -> None: ...
+    def __init__(self, mapping: None = None, *, filename: str | os.PathLike[str]) -> None: ...
 
     def __init__(
         self,
         mapping: list[tuple[GeneSymbol, GeneSymbol, float]] | pd.DataFrame | None = None,
-        filename: str | None = None,
+        filename: str | os.PathLike[str] | None = None,
     ) -> None:
         self._mapping: list[tuple[GeneSymbol, GeneSymbol, float]]
         if mapping is not None:
@@ -364,8 +367,8 @@ class WeightedNetwork(Network[GeneSymbol]):
             # a sorted copy (see Network)
             self._mapping = sorted(mapping, key=lambda x: x[0])  # type: ignore
         elif filename is not None:
-            if not isinstance(filename, str):
-                raise TypeError(f"filename should have type str, was {type(filename)}")
+            if not isinstance(filename, (str, os.PathLike)):
+                raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
             self._mapping = sorted(read_weighted_network(filename), key=lambda x: x[0])  # type: ignore # if filename is None then self._mapping has type list[tuple[str, str, float]]
         else:
             raise ValueError("either mapping or filename must be provided as arguments")

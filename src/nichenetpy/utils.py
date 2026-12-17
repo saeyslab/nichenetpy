@@ -25,13 +25,13 @@ def _default_extract_col_names(line: str) -> list[str]:
     return next(csv.reader([line]))[1:]
 
 
-def read_list_from_csv(filename: str) -> list[str]:
+def read_list_from_csv(filename: str | os.PathLike[str]) -> list[str]:
     """
     Reads a sequence of strings from a csv file.
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         the name of the csv file to read from
 
     Returns
@@ -44,15 +44,15 @@ def read_list_from_csv(filename: str) -> list[str]:
     TypeError
         if the arguments have the wrong type
     """
-    if not isinstance(filename, str):
-        raise TypeError(f"filename should have type str, was {type(filename)}")
+    if not isinstance(filename, (str, os.PathLike)):
+        raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     with open(filename) as file:
         lines = file.readlines()
     return [line.rstrip().strip("\"'") for line in lines[1:]]
 
 
 def read_matrix_from_csv(
-    filename: str,
+    filename: str | os.PathLike[str],
     extract_row_name: Callable[[str], tuple[str, str]] | Pattern[str] | None = None,
     extract_col_name: Callable[[str], list[str]] | Pattern[str] | None = None,
 ) -> tuple[np.ndarray[Any, np.dtype[np.floating]], list[str], list[str]]:
@@ -61,7 +61,7 @@ def read_matrix_from_csv(
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         the name of the csv file to read from
     extract_row_name : Callable or re.Pattern or None
         function which extracts the row name and the rest of the string from a line or a search pattern; if both
@@ -88,8 +88,8 @@ def read_matrix_from_csv(
     ValueError
         if a row has a different number of values than there are column names
     """
-    if not isinstance(filename, str):
-        raise TypeError(f"filename should have type str, was {type(filename)}")
+    if not isinstance(filename, (str, os.PathLike)):
+        raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     if extract_row_name is None and extract_col_name is None:
         # pandas handles quoted and unquoted fields, commas in quoted names, a header without a cell for the row names
         # and Windows line endings; everything is read as str so that names stay as they are (e.g. a gene "NA" or "1")
@@ -126,13 +126,13 @@ def read_matrix_from_csv(
     return (np.array(rows, dtype=np.float64), [row_name[:-1].strip("'\"") for row_name in row_names], col_names)
 
 
-def read_csv_rows(filename: str, sep: str | Pattern = ",") -> tuple[list[str], list[list[str]]]:
+def read_csv_rows(filename: str | os.PathLike[str], sep: str | Pattern = ",") -> tuple[list[str], list[list[str]]]:
     """
     Reads the rows from a csv file.
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         the name of the csv file to read from
     sep : str or re.Pattern
         the separator
@@ -149,21 +149,21 @@ def read_csv_rows(filename: str, sep: str | Pattern = ",") -> tuple[list[str], l
     TypeError
         if the arguments have the wrong type
     """
-    if not isinstance(filename, str):
-        raise TypeError(f"filename should have type str, was {type(filename)}")
+    if not isinstance(filename, (str, os.PathLike)):
+        raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     with open(filename) as file:
         lines = file.readlines()
     lines = [[word.strip("\"'") for word in split(sep, line.rstrip())] for line in lines]  # type: ignore
     return (lines[0], lines[1:])  # type: ignore
 
 
-def read_csv_cols(filename: str, sep: str | Pattern = ",") -> dict[str, Sequence[str]]:
+def read_csv_cols(filename: str | os.PathLike[str], sep: str | Pattern = ",") -> dict[str, Sequence[str]]:
     """
     Reads the columns from a csv file.
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         the name of the csv file to read from
     sep : str or re.Pattern
         the separator
@@ -178,21 +178,21 @@ def read_csv_cols(filename: str, sep: str | Pattern = ",") -> dict[str, Sequence
     TypeError
         if the arguments have the wrong type
     """
-    if not isinstance(filename, str):
-        raise TypeError(f"filename should have type str, was {type(filename)}")
+    if not isinstance(filename, (str, os.PathLike)):
+        raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     with open(filename) as file:
         lines = file.readlines()
     lines = [[word.strip("\"'") for word in split(sep, line.rstrip())] for line in lines]  # type: ignore
     return dict(zip(lines[0], zip(*lines[1:], strict=True), strict=True))
 
 
-def read_network_file(filename: str) -> pd.DataFrame:
+def read_network_file(filename: str | os.PathLike[str]) -> pd.DataFrame:
     """
     Reads a network (pandas.DataFrame) from a csv or pickle file
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         the name of the file to read from
 
     Returns
@@ -204,7 +204,11 @@ def read_network_file(filename: str) -> pd.DataFrame:
     ------
     ValueError
         if the file name does not have an expected extension
+    TypeError
+        if filename has the wrong type
     """
+    if not isinstance(filename, (str, os.PathLike)):
+        raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     file_ext = (os.path.split(filename)[1]).split(".")[-1]
     if file_ext == "csv":
         return pd.DataFrame(read_csv_cols(filename))
