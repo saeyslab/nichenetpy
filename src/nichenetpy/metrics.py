@@ -188,7 +188,8 @@ def calculate_auroc(
     Returns
     -------
     float
-        the area under the roc-curve
+        the area under the roc-curve, NaN (with an UndefinedMetricWarning) if response is empty or has no positives or
+        no negatives
 
     Raises
     ------
@@ -202,6 +203,10 @@ def calculate_auroc(
         raise TypeError(f"response should be a Sequence or numpy.ndarray of floats, had type {type(response)}")
     if not isinstance(prediction, (Sequence, np.ndarray)):
         raise TypeError(f"prediction should be a Sequence or numpy.ndarray of floats, had type {type(prediction)}")
+    if len(response) == 0 and len(prediction) == 0:
+        # _binary_curve needs at least one prediction
+        warnings.warn("response is empty, AUROC is undefined", UndefinedMetricWarning, stacklevel=2)
+        return np.nan
     return _auroc_from_curve(*_binary_curve(response, prediction))
 
 

@@ -12,6 +12,7 @@ import pytest
 from anndata import AnnData
 from common import equals
 from scipy.sparse import csc_array, csc_matrix, csr_array, csr_matrix
+from sklearn.exceptions import UndefinedMetricWarning
 from sklearn.metrics import precision_recall_curve, roc_curve
 
 from nichenetpy.metrics import (
@@ -123,6 +124,15 @@ def test_auroc_without_negatives_nan():
         warnings.simplefilter("ignore")
         assert np.isnan(calculate_auroc([1, 1, 1], [0.1, 0.2, 0.3]))
         assert np.isnan(_sklearn_auroc([1, 1, 1], [0.1, 0.2, 0.3]))
+
+
+@pytest.mark.parametrize("empty", [[], np.array([])], ids=["list", "ndarray"])
+def test_auroc_empty_nan(empty):
+    # an empty response has no positives and no negatives, so the AUROC is undefined, as the AUPR is
+    with pytest.warns(UndefinedMetricWarning, match="response is empty, AUROC is undefined"):
+        assert np.isnan(calculate_auroc(empty, empty))
+    with pytest.warns(UserWarning, match="There are no true samples in response, AUPR is undefined"):
+        assert np.isnan(calculate_aupr(empty, empty))
 
 
 def _group_metrics(mat, groups, **kwargs):
