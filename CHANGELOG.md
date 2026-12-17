@@ -419,6 +419,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `wrappers.run_nichenet` and `wrappers.run_nichenet_cluster_de` check all their arguments before the analysis starts. Several arguments were only checked by the functions they're passed to, so a wrong value gave a message with another name (e.g. `celltype` for `receiver`, `pct` for `expression_pct`, `groupby` for `condition_col`), an `AttributeError` (`predictor`, `lr_network`) or a bare `KeyError` (`condition_col`, `target_evaluation_metric`), or was accepted (e.g. `get_ltl=7`). An `expression_pct` outside [0, 1] and an unknown `target_evaluation_metric` raise a `ValueError`. `extraction.get_lfc_celltype` checks the type of `condition_ref` as well.
 
+- `utils.subset_matrix` checks the type of `mat` first. Without `rows` and `cols` it returned any object unchecked, and an object without a shape (e.g. a list) raised an `AttributeError` instead of the documented `TypeError`.
+
 [Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...HEAD
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...v2.0.2

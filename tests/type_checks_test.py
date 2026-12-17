@@ -1045,6 +1045,8 @@ def test_read_csv(tmp_path, func, arg, value, match):
     ("arg", "value", "match"),
     [
         _case("mat", pd.DataFrame([[1.0, 0.0], [0.0, 2.0]]), match=r"^mat should have type nichenet_matrix"),
+        # an object without a shape
+        _case("mat", [[1.0, 0.0], [0.0, 2.0]], id="mat-list"),
         _case("rows", {0}),
         _case("cols", {1}),
         # the indices should be integers or booleans
@@ -1054,6 +1056,13 @@ def test_read_csv(tmp_path, func, arg, value, match):
 )
 def test_subset_matrix(arg, value, match):
     _check(subset_matrix, {"mat": np.array([[1.0, 0.0], [0.0, 2.0]]), "rows": [0], "cols": [1]}, arg, value, match)
+
+
+@pytest.mark.parametrize("mat", [None, "not a matrix", [[1.0, 0.0], [0.0, 2.0]]], ids=["None", "str", "list"])
+def test_subset_matrix_without_indices(mat):
+    # without rows and cols the matrix is returned as is, after the type check
+    with pytest.raises(TypeError, match=r"^mat should have type nichenet_matrix"):
+        subset_matrix(mat)
 
 
 @pytest.mark.parametrize(("arg", "value", "match"), [_case("dict1", [("a", 1)]), _case("dict2", [("b", 2)])])

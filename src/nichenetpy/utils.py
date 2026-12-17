@@ -13,7 +13,7 @@ import pandas as pd
 from anndata import AnnData
 from scipy.sparse import csc_array, csc_matrix, csr_array, csr_matrix
 
-from nichenetpy.typing import GeneSymbol, _combination_name, _reiterable, nichenet_matrix
+from nichenetpy.typing import GeneSymbol, _combination_name, _reiterable, nichenet_matrix, validate_matrix_type
 
 # the first field of a line, quoted (may contain commas) or unquoted (ends at the first comma), with its comma
 _default_row_name_pattern = compile(r"^(?:\"[^\"]*\"|[^,\"]*),")
@@ -351,6 +351,7 @@ def subset_matrix(
     if the rows of a numpy.ndarray are subsetted, the output is row-major
     if the columns of a numpy.ndarray are subsetted and the rows are not being subsetted, the output is column-major
     """
+    validate_matrix_type(mat, f"mat should have type nichenet_matrix, was {type(mat)}")
     if rows is not None and (isinstance(rows, str) or not isinstance(rows, (Sequence, np.ndarray, pd.Index))):
         raise TypeError(f"rows should be of type Sequence, numpy.ndarray or pandas.Index, was {type(rows)}")
     if cols is not None and (isinstance(cols, str) or not isinstance(cols, (Sequence, np.ndarray, pd.Index))):
@@ -366,14 +367,12 @@ def subset_matrix(
             output = mat[:, cols]
         else:
             output = mat[np.ix_(rows, np.arange(mat.shape[1]) if cols is None else cols)]
-    elif isinstance(mat, (csc_matrix, csc_array, csr_matrix, csr_array)):
+    else:
         output = mat
         if rows is not None:
             output = output[rows, :]
         if cols is not None:
             output = output[:, cols]
-    else:
-        raise TypeError(f"mat should have type nichenet_matrix, was {type(mat)}")
     return output
 
 
