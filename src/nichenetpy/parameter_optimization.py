@@ -553,7 +553,7 @@ def construct_and_evaluate(
         sig_network,
         # sorted, so the column order of the model (and the noise of replace_zero_col_by_noisy_scores) doesn't depend
         # on the iteration order of a set
-        ligands=sorted(evaluation_data.get_ligands(), key=_ligand_sort_key),
+        ligands=sorted(evaluation_data.get_ligands(), key=_ligand_sort_key),  # type: ignore[arg-type] # correct, mypy >= 2.5 infers the element type of the constrained GeneSymbol per constraint
         return_all_matrices=return_all_matrices,
         return_weighted_networks=return_weighted_networks,
         split_direct=split_direct,
