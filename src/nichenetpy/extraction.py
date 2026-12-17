@@ -29,12 +29,16 @@ def _get_expressed_features(
     if not isinstance(ann.obs, pd.DataFrame):
         raise TypeError(f"ann.obs should be of type pandas.DataFrame, was {type(ann.obs)}")
     if layer is None:
-        validate_matrix_type(ann.X, f"ann.X should be of type nichenet_matrix, was {type(ann.X)}")
+        validate_matrix_type(ann.X, f"ann.X should be of type nichenet_matrix, was {type(ann.X)}", "ann.X")
     else:
         if not isinstance(layer, str):
             raise TypeError(f"layer should be of type str, was {type(layer)}")
         sel_layer = ann.layers[layer]
-        validate_matrix_type(sel_layer, f"the selected layer should be of type nichenet_matrix, was {type(sel_layer)}")
+        validate_matrix_type(
+            sel_layer,
+            f"the selected layer should be of type nichenet_matrix, was {type(sel_layer)}",
+            "the selected layer",
+        )
     if not _is_float(pct):
         raise TypeError(f"pct should be of type float, was {type(pct)}")
     if not isinstance(celltype_col, str):
@@ -228,7 +232,9 @@ def get_lfc_celltype(
         # genes of features (in the order of features)
         mat = ann_sender.layers[layer]
         genes = ann_sender.var_names.tolist()
-        validate_matrix_type(mat, f"the selected layer should be of type nichenet_matrix, was {type(mat)}")
+        validate_matrix_type(
+            mat, f"the selected layer should be of type nichenet_matrix, was {type(mat)}", "the selected layer"
+        )
         # the positions of the cells of both conditions (by position, a cell name can occur more than once)
         conditions = ann_sender.obs[condition_col].to_numpy()
         lfc = log_fold_change(
@@ -283,12 +289,16 @@ def average_expression(
     if not isinstance(layer, str):
         raise TypeError(f"layer should be of type str, was {type(layer)}")
     data = ann.layers[layer]
-    validate_matrix_type(data, f"the selected layer should be of type nichenet_matrix, was {type(data)}")
+    validate_matrix_type(
+        data, f"the selected layer should be of type nichenet_matrix, was {type(data)}", "the selected layer"
+    )
     if norm_f is not None:
         if not isinstance(norm_f, Callable):  # type: ignore
             raise TypeError(f"norm_f should be of type Callable, was {type(norm_f)}")
         data = norm_f(data)  # type: ignore # data is type checked
-        validate_matrix_type(data, f"norm_f should return a nichenet_matrix, returned {type(data)}")
+        validate_matrix_type(
+            data, f"norm_f should return a nichenet_matrix, returned {type(data)}", "the result of norm_f"
+        )
     if keys is not None:
         _check_iterable(keys, "keys", "values of the groupby column")
     try:

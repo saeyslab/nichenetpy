@@ -178,7 +178,7 @@ def write_ligand_target_matrix(
     if type(column_major) is not bool:
         raise TypeError(f"column_major should have type bool, was {type(column_major)}")
     if predictor is None:
-        validate_matrix_type(mat, f"mat should have type nichenet_matrix, was {type(mat)}")
+        validate_matrix_type(mat, f"mat should have type nichenet_matrix, was {type(mat)}", "mat")
         names_source = ""
     else:
         if not isinstance(predictor, LigandActivityPredictor):

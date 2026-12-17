@@ -351,7 +351,7 @@ def subset_matrix(
     if the rows of a numpy.ndarray are subsetted, the output is row-major
     if the columns of a numpy.ndarray are subsetted and the rows are not being subsetted, the output is column-major
     """
-    validate_matrix_type(mat, f"mat should have type nichenet_matrix, was {type(mat)}")
+    validate_matrix_type(mat, f"mat should have type nichenet_matrix, was {type(mat)}", "mat")
     if rows is not None and (isinstance(rows, str) or not isinstance(rows, (Sequence, np.ndarray, pd.Index))):
         raise TypeError(f"rows should be of type Sequence, numpy.ndarray or pandas.Index, was {type(rows)}")
     if cols is not None and (isinstance(cols, str) or not isinstance(cols, (Sequence, np.ndarray, pd.Index))):

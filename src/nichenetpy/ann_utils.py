@@ -23,7 +23,9 @@ def _subset_layer(
     ann: AnnData, layer: str, features: Iterable[GeneSymbol], gene2index: dict[GeneSymbol, int] | None = None
 ) -> tuple[nichenet_matrix, Sequence[GeneSymbol]]:
     sel_layer = ann.layers[layer]
-    validate_matrix_type(sel_layer, f"the selected layer should be of type nichenet_matrix, was {type(sel_layer)}")
+    validate_matrix_type(
+        sel_layer, f"the selected layer should be of type nichenet_matrix, was {type(sel_layer)}", "the selected layer"
+    )
     if gene2index is None:
         gene2index = dict(zip(ann.var_names, range(len(ann.var_names)), strict=True))
     features = _as_gene_sequence(features)
@@ -149,11 +151,18 @@ def subset_ann(
             raise ValueError(f"The gene '{error.args[0]}' is not present in the AnnData object") from error
     if row_ids is None and col_ids is None:
         return None
-    new_layers = {layer: subset_matrix(ann.layers[layer], rows=row_ids, cols=col_ids) for layer in layers}  # type: ignore # let subset_matrix return TypeError
+    new_layers = {}
+    for layer in layers:
+        mat = ann.layers[layer]
+        validate_matrix_type(
+            mat, f"the layer '{layer}' should be of type nichenet_matrix, was {type(mat)}", f"the layer '{layer}'"
+        )
+        new_layers[layer] = subset_matrix(mat, rows=row_ids, cols=col_ids)  # type: ignore # mat is type checked
     # X is only kept if it's subsetted (the original X doesn't fit the subsetted shape)
     new_X = None
     if ann.X is not None and subset_X:
-        new_X = subset_matrix(ann.X, rows=row_ids, cols=col_ids)  # type: ignore # let subset_matrix return TypeError
+        validate_matrix_type(ann.X, f"ann.X should be of type nichenet_matrix, was {type(ann.X)}", "ann.X")
+        new_X = subset_matrix(ann.X, rows=row_ids, cols=col_ids)  # type: ignore # ann.X is type checked
     # subset categories if the column is categorical
     if cells_oi is not None and cells_oi[val_col].dtype.name == "category":
         # keep the selected categories in their original order (val is a set, which has no fixed order)

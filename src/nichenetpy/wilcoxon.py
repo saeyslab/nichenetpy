@@ -201,11 +201,13 @@ def wilcoxon_rank_sum_test(
     n_total = len(cell_groups)
     pvals = {}
     if layer is None:
-        validate_matrix_type(ann.X, f"ann.X should be of type nichenet_matrix, was {type(ann.X)}")
+        validate_matrix_type(ann.X, f"ann.X should be of type nichenet_matrix, was {type(ann.X)}", "ann.X")
         mat = ann.X
     else:
         mat = ann.layers[layer]
-        validate_matrix_type(mat, f"the selected layer should be of type nichenet_matrix, was {type(mat)}")
+        validate_matrix_type(
+            mat, f"the selected layer should be of type nichenet_matrix, was {type(mat)}", "the selected layer"
+        )
     if genes is None:
         genes = ann.var_names
     else:

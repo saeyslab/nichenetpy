@@ -1265,3 +1265,85 @@ def test_wilcoxon_rank_sum_test(arg, value, match):
 def test_wilcoxon_rank_sum_test_with_correlation(arg, value, match):
     valid = {"index": [0, 2], "statistics": [1.0, 0.5, 2.0, 0.1], "correlation": 0.1, "df": np.inf}
     _check(wilcoxon_rank_sum_test_with_correlation, valid, arg, value, match)
+
+
+# matrices with elements that aren't bool, int or float (nichenetpy.typing.validate_matrix_type)
+
+
+def _bad_matrix(dtype):
+    # the "counts" matrix of _ann with the elements as another dtype
+    return _ann().layers["counts"].astype(dtype)
+
+
+def _ann_bad_x(dtype):
+    ann = _ann()
+    ann.X = _bad_matrix(dtype)
+    return ann
+
+
+def _ann_bad_layer(dtype):
+    ann = _ann()
+    ann.layers["bad"] = _bad_matrix(dtype)
+    return ann
+
+
+_good = np.array([[1.0, 0.0], [2.0, 1.0]])
+_BAD_MATRIX_CALLS = [
+    pytest.param(
+        lambda d, tmp: subset_ann(_ann_bad_layer(d), "A", ["g0"], layers=["bad"]), "the layer 'bad'", id="subset_ann"
+    ),
+    pytest.param(
+        lambda d, tmp: get_expressed_genes("A", _ann_bad_layer(d), 0.1, layer="bad"),
+        "the selected layer",
+        id="get_expressed_genes",
+    ),
+    pytest.param(
+        lambda d, tmp: get_lfc_celltype(_ann_bad_layer(d), "A", "condition", "c", "d", layer="bad"),
+        "the layer 'bad'",
+        id="get_lfc_celltype",
+    ),
+    pytest.param(lambda d, tmp: subset_ann(_ann_bad_x(d), "A", ["g0"], layers=[]), "ann.X", id="subset_ann-X"),
+    pytest.param(
+        lambda d, tmp: average_expression(_ann_bad_layer(d), "celltype", layer="bad"),
+        "the selected layer",
+        id="average_expression",
+    ),
+    pytest.param(
+        lambda d, tmp: average_expression(_ann(), "celltype", norm_f=lambda m: m.astype(d)),
+        "the result of norm_f",
+        id="average_expression-norm_f",
+    ),
+    pytest.param(
+        lambda d, tmp: group_metrics(_ann_bad_layer(d), "celltype", "A", "B", layer="bad"),
+        "the selected layer",
+        id="group_metrics",
+    ),
+    pytest.param(
+        lambda d, tmp: wilcoxon_rank_sum_test(_ann_bad_layer(d), "celltype", layer="bad"),
+        "the selected layer",
+        id="wilcoxon_rank_sum_test",
+    ),
+    pytest.param(lambda d, tmp: log_fold_change(_good.astype(d), _good), "mat1", id="log_fold_change-mat1"),
+    pytest.param(lambda d, tmp: log_fold_change(_good, _good.astype(d)), "mat2", id="log_fold_change-mat2"),
+    pytest.param(
+        lambda d, tmp: log_fold_change(_good, _good, denormalize=lambda m: m.astype(d)),
+        "the result of denormalize",
+        id="log_fold_change-denormalize",
+    ),
+    pytest.param(lambda d, tmp: relative_counts(_bad_matrix(d)), "data", id="relative_counts"),
+    pytest.param(lambda d, tmp: subset_matrix(_bad_matrix(d), rows=[0]), "mat", id="subset_matrix"),
+    pytest.param(
+        lambda d, tmp: write_ligand_target_matrix(
+            str(tmp / "ltm.bin"), mat=_good.astype(d), row_names=["g0", "g1"], col_names=["L1", "L2"]
+        ),
+        "mat",
+        id="write_ligand_target_matrix",
+    ),
+]
+
+
+@pytest.mark.parametrize("dtype", [object, str, complex])
+@pytest.mark.parametrize(("call", "name"), _BAD_MATRIX_CALLS)
+def test_matrix_elements(tmp_path, call, name, dtype):
+    with pytest.raises(TypeError, match=rf"^{re.escape(name)} should have bool, int or float elements, had dtype"):
+        call(dtype, tmp_path)

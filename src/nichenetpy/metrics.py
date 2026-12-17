@@ -583,7 +583,9 @@ def _sub_log_fold_change(
 ) -> np.ndarray[Any, np.dtype[np.floating]]:
     if denormalize is not None:
         data = denormalize(data)
-        validate_matrix_type(data, f"denormalize should return a nichenet_matrix, returned {type(data)}")
+        validate_matrix_type(
+            data, f"denormalize should return a nichenet_matrix, returned {type(data)}", "the result of denormalize"
+        )
     return np.log2((data.sum(axis=0) + pseudocount) / data.shape[0])
 
 
@@ -618,8 +620,8 @@ def log_fold_change(
     TypeError
         if the arguments have the wrong type or denormalize doesn't return a nichenet_matrix
     """
-    validate_matrix_type(mat1, f"mat1 should have type nichenet_matrix, was {type(mat1)}")
-    validate_matrix_type(mat2, f"mat2 should have type nichenet_matrix, was {type(mat2)}")
+    validate_matrix_type(mat1, f"mat1 should have type nichenet_matrix, was {type(mat1)}", "mat1")
+    validate_matrix_type(mat2, f"mat2 should have type nichenet_matrix, was {type(mat2)}", "mat2")
     if denormalize is not None and not isinstance(denormalize, Callable):  # type: ignore
         raise TypeError(f"denormalize should be a Callable or None, had type {type(denormalize)}")
     if not _is_float(pseudocount):
@@ -813,7 +815,9 @@ def group_metrics(
     else:
         # select genes
         mat, genes = _subset_layer(ann, layer, features)
-    validate_matrix_type(mat, f"the selected layer should be of type nichenet_matrix, was {type(mat)}")
+    validate_matrix_type(
+        mat, f"the selected layer should be of type nichenet_matrix, was {type(mat)}", "the selected layer"
+    )
     groups = sorted(set(ann.obs[groupby]))
     cell_groups = ann.obs[groupby].to_numpy()
     if group_oi is not None and group_oi == group_ref:

@@ -20,7 +20,12 @@ from scipy.sparse import csc_matrix, csr_matrix
 
 from nichenetpy.ann_utils import subset_ann
 from nichenetpy.evaluation import EvaluationData
-from nichenetpy.extraction import get_expressed_genes, get_lfc_celltype, get_weighted_ligand_receptor_links
+from nichenetpy.extraction import (
+    average_expression,
+    get_expressed_genes,
+    get_lfc_celltype,
+    get_weighted_ligand_receptor_links,
+)
 from nichenetpy.gene_symbol import GeneAliasInfo, GeneInfo
 from nichenetpy.metrics import (
     average_precision_at_k,
@@ -37,6 +42,7 @@ from nichenetpy.normalization import scale_quantile, scale_quantile_adapted, sca
 from nichenetpy.prediction import LigandActivityPredictor
 from nichenetpy.utils import subset_matrix
 from nichenetpy.visualization import create_radar_plot, heatmap_1d, heatmap_2d
+from nichenetpy.wilcoxon import wilcoxon_rank_sum_test
 from nichenetpy.wrappers import run_nichenet, run_nichenet_cluster_de
 
 
@@ -162,6 +168,35 @@ def test_get_expressed_genes_celltypes_same_as_list(container):
 def test_get_expressed_genes_numpy_str_same_as_str():
     # a numpy str (an element of a numpy array of cell types) is a single cell type
     assert get_expressed_genes(np.str_("A"), _ann(), pct=0.5) == get_expressed_genes("A", _ann(), pct=0.5)
+
+
+@pytest.mark.parametrize("dtype", [np.int64, np.int32, np.uint8], ids=["int64", "int32", "uint8"])
+def test_int_layer_same_as_float(dtype):
+    # counts stored as integers give the same results as the same counts as floats (bool, int and float elements are
+    # accepted, see nichenetpy.typing.validate_matrix_type)
+    ann = _ann()
+    ann.layers["int"] = ann.layers["counts"].astype(dtype)
+    assert get_expressed_genes("B", ann, pct=0.5, layer="int") == get_expressed_genes("B", ann, pct=0.5, layer="counts")
+    pd.testing.assert_frame_equal(
+        wilcoxon_rank_sum_test(ann, "celltype", as_dataframe=True, layer="int"),
+        wilcoxon_rank_sum_test(ann, "celltype", as_dataframe=True, layer="counts"),
+    )
+    pd.testing.assert_frame_equal(
+        average_expression(ann, "celltype", layer="int"), average_expression(ann, "celltype", layer="counts")
+    )
+
+
+def test_bool_layer_same_as_0_1_floats():
+    ann = _ann()
+    ann.layers["bool"] = ann.layers["counts"] > 0
+    ann.layers["binary"] = (ann.layers["counts"] > 0).astype(np.float64)
+    assert get_expressed_genes("B", ann, pct=0.5, layer="bool") == get_expressed_genes(
+        "B", ann, pct=0.5, layer="binary"
+    )
+    pd.testing.assert_frame_equal(
+        wilcoxon_rank_sum_test(ann, "celltype", as_dataframe=True, layer="bool"),
+        wilcoxon_rank_sum_test(ann, "celltype", as_dataframe=True, layer="binary"),
+    )
 
 
 def test_get_expressed_genes_x_same_as_layer():

@@ -135,6 +135,9 @@ def test_heatmap_1d(arg, value):
         pytest.param("cbar_label", 5, id="cbar_label"),
         pytest.param("xtitle", 5, id="xtitle"),
         pytest.param("ytitle", 5, id="ytitle"),
+        pytest.param("mat", np.array([[0.1, 0.2], [0.3, 0.4]], dtype=object), id="mat-object"),
+        pytest.param("mat", np.array([["0.1", "0.2"], ["0.3", "0.4"]]), id="mat-str"),
+        pytest.param("mat", np.array([[0.1, 0.2], [0.3, 0.4j]]), id="mat-complex"),
     ],
 )
 def test_heatmap_2d(arg, value):

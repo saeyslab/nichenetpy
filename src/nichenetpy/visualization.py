@@ -348,7 +348,7 @@ def heatmap_2d(
         # a list (or tuple) of rows
         mat = np.asarray(mat, dtype=np.float64)
     else:
-        validate_matrix_type(mat, f"mat should have type nichenet_matrix or list, was {type(mat)}")
+        validate_matrix_type(mat, f"mat should have type nichenet_matrix or list, was {type(mat)}", "mat")
         if not isinstance(mat, np.ndarray):
             mat = mat.toarray()  # pcolormesh needs a dense matrix
     if mat.ndim != 2:

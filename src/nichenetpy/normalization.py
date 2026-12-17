@@ -33,7 +33,7 @@ def relative_counts(data: nichenet_matrix, scale_factor: float = 10000) -> niche
     TypeError
         if the arguments have the wrong type
     """
-    validate_matrix_type(data, f"data should have type nichenet_matrix, was {type(data)}")
+    validate_matrix_type(data, f"data should have type nichenet_matrix, was {type(data)}", "data")
     if not _is_float(scale_factor):
         raise TypeError(f"scale_factor should have type float, was {type(scale_factor)}")
     totals = np.asarray(data.sum(axis=1), dtype=np.float64).reshape(-1)
