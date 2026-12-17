@@ -423,6 +423,10 @@ and this project adheres to [Semantic Versioning][].
 
 - `io.write_ligand_target_matrix` checks the type of `filename`, as the other io functions do. `open()` takes an int as the descriptor of an open file, so an int filename wrote the matrix into that file and closed it.
 
+- `metrics.calculate_evaluation_metrics` raises a `ValueError` for a metric name that isn't one of the supported metrics, also with `allow_nan`. It raised a bare `KeyError` during the computation.
+
+- `metrics.dcg_at_k` checks the type of `k`, as the other metrics at k do (`k=1.0` failed with a slicing error, `k=True` was taken as 1). `normalization.scaling_modified_zscore` rejects a str with a `TypeError`, as `scaling_zscore` does; it failed inside numpy.
+
 [Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...HEAD
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...v2.0.2

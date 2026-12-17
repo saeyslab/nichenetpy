@@ -46,6 +46,7 @@ from nichenetpy.metrics import (
     calculate_auroc,
     calculate_evaluation_metrics,
     calculate_prediction_evaluation_metrics,
+    dcg_at_k,
     gene_expression_pct,
     group_metrics,
     log_fold_change,
@@ -474,6 +475,11 @@ def test_calculate_evaluation_metrics(arg, value, match):
     _check(calculate_evaluation_metrics, valid, arg, value, match)
 
 
+@pytest.mark.parametrize(("arg", "value", "match"), [_case("k", 1.0), _case("k", True, id="k-bool")])
+def test_dcg_at_k(arg, value, match):
+    _check(dcg_at_k, {"ranking": [1, 0, 2], "response": [1.0, 0.0, 1.0], "k": 1}, arg, value, match)
+
+
 @pytest.mark.parametrize(("arg", "value", "match"), [_case("prediction", 5), _case("response", 5)])
 def test_calculate_prediction_evaluation_metrics(arg, value, match):
     valid = {"prediction": [0.9, 0.2, 0.5], "response": [1.0, 0.0, 1.0]}
@@ -705,7 +711,7 @@ def test_scale_quantile_adapted(arg, value, match):
     _check(scale_quantile_adapted, valid, arg, value, match)
 
 
-@pytest.mark.parametrize(("arg", "value", "match"), [_case("data", 5)])
+@pytest.mark.parametrize(("arg", "value", "match"), [_case("data", 5), _case("data", "abc", id="data-str")])
 def test_scaling_modified_zscore(arg, value, match):
     _check(scaling_modified_zscore, {"data": [1.0, 2.0, 4.0]}, arg, value, match)
 

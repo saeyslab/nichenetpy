@@ -202,6 +202,19 @@ def test_metrics_no_true_samples(call):
         call()
 
 
+@pytest.mark.parametrize("allow_nan", [False, True])
+@pytest.mark.parametrize(
+    "metrics",
+    # a function, so that each test gets a new generator
+    [lambda: ["auroc", "nonsense"], lambda: ("aupr", "AUROC"), lambda: (name for name in ["nonsense"])],
+    ids=["list", "tuple", "generator"],
+)
+def test_calculate_evaluation_metrics_unknown_metric(metrics, allow_nan):
+    # an unknown metric name is an error, also with allow_nan (which turns undefined metrics into NaN)
+    with pytest.raises(ValueError, match=_match("metrics should be a subset of 'aupr', 'aupr_corrected', 'auroc'")):
+        calculate_evaluation_metrics([0.1, 0.9, 0.4], [0, 1, 0], metrics(), allow_nan=allow_nan)
+
+
 def _group_metrics_kwargs():
     return {"ann": _ann(), "groupby": "group", "group_oi": "A", "group_ref": "B", "layer": "data"}
 

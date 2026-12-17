@@ -270,7 +270,7 @@ def scaling_modified_zscore(
     A NaN value makes all values NaN: the check for a median absolute deviation of 0 ignores NaN values, but the
     median and median absolute deviation used in the computation don't (as in NicheNetR).
     """
-    if isinstance(data, Sequence):
+    if isinstance(data, Sequence) and not isinstance(data, str):
         md = np.median(data)
         if median_abs_deviation(data, nan_policy="omit", scale=scale_factor) == 0:
             return [scale_factor * (x - md) for x in data]

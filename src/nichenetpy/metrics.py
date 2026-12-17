@@ -16,6 +16,7 @@ from nichenetpy.typing import (
     EvalMetric,
     GeneSymbol,
     _check_iterable,
+    _reiterable,
     eval_metric_t,
     nichenet_matrix,
     validate_matrix_type,
@@ -345,11 +346,18 @@ def dcg_at_k(
     -------
     float
         the discounted cumulative gain at k
+
+    Raises
+    ------
+    TypeError
+        if the arguments have the wrong type
     """
     if not isinstance(response, (Sequence, np.ndarray)):
         raise TypeError(f"response should be a Sequence or numpy.ndarray of floats, had type {type(response)}")
     if not isinstance(ranking, (Sequence, np.ndarray)):
         raise TypeError(f"ranking should be a Sequence or numpy.ndarray of floats, had type {type(ranking)}")
+    if type(k) is not int:
+        raise TypeError(f"k should be of type int, had type {type(k)}")
     top = np.asarray(ranking[: k + 1], dtype=np.intp)
     return _dcg(np.asarray(response, dtype=np.float64)[top])
 
@@ -460,6 +468,8 @@ def calculate_evaluation_metrics(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if metrics contains a name that isn't one of the metrics above (also with allow_nan)
     nichenetpy.exception.NoTrueSamplesError
         if response doesn't contain any true samples (a ValueError)
     """
@@ -468,6 +478,11 @@ def calculate_evaluation_metrics(
     if not isinstance(prediction, (Sequence, np.ndarray)):
         raise TypeError(f"prediction should be a list or tuple or numpy.ndarray of floats, had type {type(prediction)}")
     _check_iterable(metrics, "metrics", "metric names")
+    # iterated twice: checked here (before the loop below, where allow_nan would turn the error into NaN) and computed
+    metrics = _reiterable(metrics)
+    unknown = [metric for metric in metrics if metric not in _metric_dct]
+    if len(unknown) > 0:
+        raise ValueError(f"metrics should be a subset of {', '.join(map(repr, _metric_dct))}, contained {unknown}")
     if np.sum(response) == 0:
         raise NoTrueSamplesError(
             "There are no true samples in response. aupr, auroc and pearson correlation coëfficient are undefined."
