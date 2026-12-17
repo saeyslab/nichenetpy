@@ -1,0 +1,653 @@
+# type: ignore
+
+"""
+Input variants: a function called with an alternative documented input form (another container type, a single str
+instead of an Iterable of str, a Colormap instead of its name, X instead of a layer with the same data, ...) gives the
+same result as with the input form the other tests use. The ground truth is the result of that tested input form.
+"""
+
+import matplotlib
+
+matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import pytest
+from anndata import AnnData
+from matplotlib import colormaps
+from scipy.sparse import csc_matrix, csr_matrix
+
+from nichenetpy.ann_utils import subset_ann
+from nichenetpy.evaluation import EvaluationData
+from nichenetpy.extraction import get_expressed_genes, get_lfc_celltype, get_weighted_ligand_receptor_links
+from nichenetpy.gene_symbol import GeneAliasInfo, GeneInfo
+from nichenetpy.metrics import (
+    average_precision_at_k,
+    calculate_aupr,
+    calculate_auroc,
+    calculate_evaluation_metrics,
+    dcg_at_k,
+    ndcg_at_k,
+    precision_at_k,
+)
+from nichenetpy.model_construction import construct_model_from_source_weights
+from nichenetpy.network import LigandReceptorNetwork, Network, WeightedNetwork
+from nichenetpy.normalization import scale_quantile, scale_quantile_adapted, scaling_zscore
+from nichenetpy.prediction import LigandActivityPredictor
+from nichenetpy.utils import subset_matrix
+from nichenetpy.visualization import create_radar_plot, heatmap_1d, heatmap_2d
+from nichenetpy.wrappers import run_nichenet
+
+
+@pytest.fixture(autouse=True)
+def _close_figures():
+    yield
+    plt.close("all")
+
+
+def _ann(categorical=False):
+    # 6 cells of the cell types A, B and C (two conditions each) x 4 genes, the same data in X and the "data" layer
+    celltypes = ["A", "A", "B", "B", "C", "C"]
+    obs = pd.DataFrame(
+        {
+            "celltype": pd.Categorical(celltypes, categories=["C", "B", "A"]) if categorical else celltypes,
+            "condition": ["x", "y", "x", "y", "x", "y"],
+        },
+        index=[f"cell{i}" for i in range(6)],
+    )
+    mat = np.array(
+        [
+            [1.0, 0.0, 2.0, 0.0],
+            [0.0, 1.0, 1.0, 0.0],
+            [3.0, 1.0, 0.0, 0.0],
+            [2.0, 0.0, 1.0, 1.0],
+            [0.0, 0.0, 4.0, 2.0],
+            [0.0, 2.0, 3.0, 0.0],
+        ]
+    )
+    ann = AnnData(X=mat.copy(), obs=obs, var=pd.DataFrame(index=["g0", "g1", "g2", "g3"]))
+    ann.layers["data"] = mat.copy()
+    ann.layers["counts"] = mat.copy()
+    return ann
+
+
+def _assert_ann_equal(result, expected):
+    pd.testing.assert_frame_equal(result.obs, expected.obs)
+    assert result.var_names.tolist() == expected.var_names.tolist()
+    # the named layers (X is the layer None)
+    layers = sorted(key for key in expected.layers.keys() if key is not None)
+    assert sorted(key for key in result.layers.keys() if key is not None) == layers
+    for layer in layers:
+        np.testing.assert_array_equal(_dense(result.layers[layer]), _dense(expected.layers[layer]))
+    if expected.X is None:
+        assert result.X is None
+    else:
+        np.testing.assert_array_equal(_dense(result.X), _dense(expected.X))
+
+
+def _dense(mat):
+    return mat.toarray() if hasattr(mat, "toarray") else np.asarray(mat)
+
+
+# EvaluationData: a DataFrame, an ItemsView or an Iterable of dicts instead of a dict of settings
+
+SETTINGS = {
+    "s1": {"name": "s1", "from": "L1", "response": {"g1": True, "g2": False}},
+    "s2": {"name": "s2", "from": ["L1", "L2"], "response": {"g1": False, "g2": True}},
+}
+
+
+def _evaluation_data_variants():
+    return [
+        ("DataFrame", lambda: EvaluationData(pd.DataFrame(list(SETTINGS.values())))),
+        ("ItemsView of a dict", lambda: EvaluationData(SETTINGS.items())),
+        ("ItemsView of an EvaluationData", lambda: EvaluationData(EvaluationData(SETTINGS).items())),
+        ("list of dicts", lambda: EvaluationData(list(SETTINGS.values()))),
+        ("generator of dicts", lambda: EvaluationData(setting for setting in SETTINGS.values())),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "create"), _evaluation_data_variants(), ids=[name for name, _ in _evaluation_data_variants()]
+)
+def test_evaluation_data_variants_same_as_dict(name, create):
+    expected = EvaluationData(SETTINGS)
+    result = create()
+    assert list(result.keys()) == list(expected.keys())
+    assert [dict(item) for item in result.values()] == [dict(item) for item in expected.values()]
+    assert result.get_ligands() == expected.get_ligands()
+    assert result.get_ligands(combination=False) == expected.get_ligands(combination=False)
+    pd.testing.assert_frame_equal(result.to_dataframe(), expected.to_dataframe())
+
+
+# Network and LigandReceptorNetwork: a DataFrame with "from" and "to" columns instead of a list of (from, to) tuples
+
+LINKS = [("B", "R1"), ("A", "R2"), ("B", "R3"), ("A", "R2")]
+
+
+@pytest.mark.parametrize("network_class", [Network, LigandReceptorNetwork], ids=["Network", "LigandReceptorNetwork"])
+def test_network_from_dataframe_same_as_list(network_class):
+    expected = network_class(LINKS)
+    result = network_class(pd.DataFrame(LINKS, columns=["from", "to"]))
+    assert list(result) == list(expected)
+    assert str(result) == str(expected)
+    assert dict(result.item_iter()) == dict(expected.item_iter())
+    pd.testing.assert_frame_equal(result.to_dataframe(), expected.to_dataframe())
+    if network_class is LigandReceptorNetwork:
+        assert result.get_ligands() == expected.get_ligands()
+        assert result.get_receptors() == expected.get_receptors()
+
+
+# get_expressed_genes: an Iterable of cell types instead of a single str, X instead of a layer, a sparse layer
+
+
+# the containers that the variants put the values in (a generator is created in each test, so it isn't exhausted)
+CONTAINERS = [tuple, set, np.array, pd.Index, lambda values: (value for value in values)]
+CONTAINER_IDS = ["tuple", "set", "ndarray", "Index", "generator"]
+
+
+@pytest.mark.parametrize("container", [list, *CONTAINERS], ids=["list", *CONTAINER_IDS])
+def test_get_expressed_genes_iterable_of_one_celltype_same_as_str(container):
+    expected = get_expressed_genes("A", _ann(), pct=0.5)
+    assert get_expressed_genes(container(["A"]), _ann(), pct=0.5) == expected
+
+
+@pytest.mark.parametrize("container", CONTAINERS, ids=CONTAINER_IDS)
+def test_get_expressed_genes_celltypes_same_as_list(container):
+    expected = get_expressed_genes(["A", "C"], _ann(), pct=0.5)
+    assert get_expressed_genes(container(["A", "C"]), _ann(), pct=0.5) == expected
+
+
+def test_get_expressed_genes_x_same_as_layer():
+    expected = get_expressed_genes(["A", "B"], _ann(), pct=0.5, layer="data")
+    assert get_expressed_genes(["A", "B"], _ann(), pct=0.5, layer=None) == expected
+
+
+@pytest.mark.parametrize("matrix_type", [csr_matrix, csc_matrix])
+def test_get_expressed_genes_sparse_same_as_dense(matrix_type):
+    expected = get_expressed_genes("B", _ann(), pct=0.5)
+    ann = _ann()
+    ann.layers["data"] = matrix_type(ann.layers["data"])
+    ann.X = matrix_type(ann.X)
+    assert get_expressed_genes("B", ann, pct=0.5) == expected
+    assert get_expressed_genes("B", ann, pct=0.5, layer=None) == expected
+
+
+# get_weighted_ligand_receptor_links: ligands and receptors as another Iterable than a list
+
+LR_LINKS = [("L1", "R1"), ("L1", "R2"), ("L2", "R2"), ("L3", "R3")]
+LR_SIG = [("L1", "R1", 0.5), ("L1", "R2", 0.25), ("L2", "R2", 1.0), ("L3", "R3", 0.75), ("L1", "S1", 0.1)]
+
+
+@pytest.mark.parametrize(
+    "container",
+    [tuple, set, frozenset, np.array, pd.Index, lambda genes: (gene for gene in genes)],
+    ids=["tuple", "set", "frozenset", "ndarray", "Index", "generator"],
+)
+def test_get_weighted_ligand_receptor_links_same_as_lists(container):
+    lr_network = LigandReceptorNetwork(LR_LINKS)
+    lr_sig = WeightedNetwork(LR_SIG)
+    expected = get_weighted_ligand_receptor_links(["L1", "L2"], ["R1", "R2", "R3"], lr_network, lr_sig)
+    result = get_weighted_ligand_receptor_links(
+        container(["L1", "L2"]), container(["R1", "R2", "R3"]), lr_network, lr_sig
+    )
+    assert len(list(expected)) > 0
+    assert sorted(result) == sorted(expected)
+
+
+# get_lfc_celltype: features as another Iterable than a list
+
+
+@pytest.mark.parametrize(
+    "container",
+    [tuple, np.array, pd.Index, lambda genes: (gene for gene in genes)],
+    ids=["tuple", "ndarray", "Index", "generator"],
+)
+def test_get_lfc_celltype_features_same_as_list(container):
+    expected = get_lfc_celltype(_ann(), "A", "condition", "x", "y", "data", features=["g2", "g0"])
+    result = get_lfc_celltype(_ann(), "A", "condition", "x", "y", "data", features=container(["g2", "g0"]))
+    assert result[0] == expected[0] == ["g2", "g0"]
+    assert result[1] == pytest.approx(expected[1])
+
+
+# subset_ann: a single value instead of a list, genes as another Iterable than a list, subset_X=False
+
+
+@pytest.mark.parametrize("categorical", [False, True], ids=["object column", "categorical column"])
+def test_subset_ann_single_val_same_as_list(categorical):
+    expected = subset_ann(_ann(categorical), val=["B"], val_col="celltype")
+    _assert_ann_equal(subset_ann(_ann(categorical), val="B", val_col="celltype"), expected)
+
+
+@pytest.mark.parametrize("container", CONTAINERS, ids=CONTAINER_IDS)
+@pytest.mark.parametrize("categorical", [False, True], ids=["object column", "categorical column"])
+def test_subset_ann_vals_same_as_list(container, categorical):
+    expected = subset_ann(_ann(categorical), val=["A", "C"], val_col="celltype")
+    _assert_ann_equal(subset_ann(_ann(categorical), val=container(["A", "C"]), val_col="celltype"), expected)
+
+
+@pytest.mark.parametrize(
+    "genes",
+    [("g2", "g0"), np.array(["g2", "g0"]), pd.Index(["g2", "g0"])],
+    ids=["tuple", "ndarray", "Index"],
+)
+def test_subset_ann_genes_same_as_list(genes):
+    expected = subset_ann(_ann(), val="A", genes=["g2", "g0"])
+    result = subset_ann(_ann(), val="A", genes=genes)
+    assert result.var_names.tolist() == ["g2", "g0"]
+    _assert_ann_equal(result, expected)
+
+
+def test_subset_ann_genes_set_same_as_sorted_list():
+    # a set of genes has no order: the genes are sorted
+    expected = subset_ann(_ann(), genes=["g0", "g2", "g3"])
+    _assert_ann_equal(subset_ann(_ann(), genes={"g3", "g0", "g2"}), expected)
+
+
+@pytest.mark.parametrize("genes", [None, ["g3", "g1"]], ids=["all genes", "selected genes"])
+def test_subset_ann_without_x_same_layers(genes):
+    # subset_X=False: the same layers, but no X
+    expected = subset_ann(_ann(), val=["A", "B"], genes=genes)
+    result = subset_ann(_ann(), val=["A", "B"], genes=genes, subset_X=False)
+    assert result.X is None
+    expected.X = None
+    _assert_ann_equal(result, expected)
+
+
+# GeneAliasInfo and GeneInfo: read from a file instead of a dict / list, other Iterables of gene symbols
+
+ALIASES = {"alias1": ("SYM1", 1), "alias2": ("SYM2", 2), "alias3": ("SYM1", 3)}
+HUMAN_MOUSE = [("A", "a1"), ("A", "a2"), ("B", "b"), ("NA", "x"), ("C", "NA")]
+
+
+def test_gene_alias_info_file_same_as_dict(tmp_path):
+    # the columns symbol, entrez, alias (quoted strings, as written by R's write.csv)
+    filename = tmp_path / "alias.csv"
+    lines = ['"symbol","entrez","alias"'] + [
+        f'"{symbol}",{entrez},"{alias}"' for alias, (symbol, entrez) in ALIASES.items()
+    ]
+    filename.write_text("\n".join(lines) + "\n")
+    expected = GeneAliasInfo(ALIASES)
+    result = GeneAliasInfo(str(filename))
+    assert str(result) == str(expected)
+    genes = ["alias1", "alias2", "alias3", "other"]
+    assert result.alias_to_symbol(genes) == expected.alias_to_symbol(genes)
+
+
+@pytest.mark.parametrize(
+    "container",
+    [tuple, np.array, pd.Index, pd.Series, lambda genes: (gene for gene in genes)],
+    ids=["tuple", "ndarray", "Index", "Series", "generator"],
+)
+def test_alias_to_symbol_same_as_list(container):
+    # alias3 maps to the same symbol as alias1, so both keep their alias
+    genes = ["alias1", "alias2", "alias3", "other"]
+    expected = GeneAliasInfo(ALIASES).alias_to_symbol(genes)
+    assert expected == ["alias1", "SYM2", "alias3", "other"]
+    assert GeneAliasInfo(ALIASES).alias_to_symbol(container(genes)) == expected
+
+
+def test_alias_to_symbol_ann_same_as_list():
+    # an AnnData object: its var_names and var["gene"] are converted as a list of the same genes
+    genes = ["alias1", "alias2", "other"]
+    expected = GeneAliasInfo(ALIASES).alias_to_symbol(genes)
+    ann = AnnData(np.zeros((2, 3)), var=pd.DataFrame({"gene": genes}, index=genes))
+    assert GeneAliasInfo(ALIASES).alias_to_symbol(ann) is None
+    assert ann.var_names.tolist() == expected
+    assert ann.var["gene"].tolist() == expected
+
+
+def _quoted(symbol):
+    # a missing symbol is an unquoted NA
+    return symbol if symbol == "NA" else f'"{symbol}"'
+
+
+def test_gene_info_file_same_as_list(tmp_path):
+    # the columns symbol, entrez, entrez_mouse, symbol_mouse (quoted strings, as written by R's write.csv)
+    filename = tmp_path / "geneinfo.csv"
+    lines = ['"symbol","entrez","entrez_mouse","symbol_mouse"'] + [
+        f"{_quoted(human)},{i},{i + 100},{_quoted(mouse)}" for i, (human, mouse) in enumerate(HUMAN_MOUSE)
+    ]
+    filename.write_text("\n".join(lines) + "\n")
+    _assert_gene_info_equal(GeneInfo(str(filename)), GeneInfo(HUMAN_MOUSE))
+
+
+def test_gene_info_generator_same_as_list():
+    _assert_gene_info_equal(GeneInfo(pair for pair in HUMAN_MOUSE), GeneInfo(HUMAN_MOUSE))
+
+
+def _assert_gene_info_equal(result, expected):
+    human = ["A", "B", "C", "NA", "unknown"]
+    mouse = ["a1", "a2", "b", "x", "NA", "unknown"]
+    assert list(result.convert_human_to_mouse_symbols(human)) == list(expected.convert_human_to_mouse_symbols(human))
+    assert list(result.convert_mouse_to_human_symbols(mouse)) == list(expected.convert_mouse_to_human_symbols(mouse))
+    for gene in human + mouse:
+        assert (gene in result) == (gene in expected)
+
+
+@pytest.mark.parametrize(
+    "container",
+    [tuple, np.array, pd.Index, lambda genes: (gene for gene in genes)],
+    ids=["tuple", "ndarray", "Index", "generator"],
+)
+def test_convert_symbols_same_as_list(container):
+    info = GeneInfo(HUMAN_MOUSE)
+    human = ["B", "A", "unknown"]
+    mouse = ["b", "a2", "unknown"]
+    expected_mouse = list(info.convert_human_to_mouse_symbols(human))
+    expected_human = list(info.convert_mouse_to_human_symbols(mouse))
+    assert list(info.convert_human_to_mouse_symbols(container(human))) == expected_mouse
+    assert list(info.convert_mouse_to_human_symbols(container(mouse))) == expected_human
+
+
+# LigandActivityPredictor: the row and column names as a tuple, numpy array or pandas Index instead of a list
+
+GENES = ["g0", "g1", "g2", "g3", "g4"]
+LIGANDS = ["L1", "L2", "L3"]
+LIGAND_TARGET = np.asfortranarray([[0.1, 0.5, 0.2], [0.4, 0.2, 0.9], [0.3, 0.9, 0.1], [0.8, 0.1, 0.4], [0.2, 0.6, 0.7]])
+
+
+@pytest.mark.parametrize("container", [tuple, np.array, pd.Index], ids=["tuple", "ndarray", "Index"])
+def test_predictor_names_same_as_list(container):
+    expected = LigandActivityPredictor(LIGAND_TARGET, GENES, LIGANDS)
+    result = LigandActivityPredictor(LIGAND_TARGET, container(GENES), container(LIGANDS))
+    assert result.row_names == expected.row_names
+    assert result.col_names == expected.col_names
+    # Python str names (not numpy str)
+    assert {type(name) for name in result.row_names + result.col_names} == {str}
+    kwargs = {"geneset": {"g1", "g3"}, "background_expressed_genes": set(GENES), "potential_ligands": LIGANDS}
+    assert result.predict_ligand_activities(**kwargs) == expected.predict_ligand_activities(**kwargs)
+
+
+# metrics: the metrics as another Iterable than a list, prediction and response as a tuple or numpy array
+
+RESPONSE = [1, 0, 1, 0, 0, 1, 0]
+PREDICTION = [0.9, 0.8, 0.3, 0.3, 0.1, 0.6, 0.2]
+METRICS = ["aupr", "aupr_corrected", "auroc", "pearson", "map", "ndcg"]
+
+
+@pytest.mark.parametrize(
+    "container",
+    [tuple, set, frozenset, dict.fromkeys, lambda metrics: (metric for metric in metrics)],
+    ids=["tuple", "set", "frozenset", "dict", "generator"],
+)
+def test_calculate_evaluation_metrics_metrics_same_as_list(container):
+    expected = calculate_evaluation_metrics(PREDICTION, RESPONSE, METRICS)
+    result = calculate_evaluation_metrics(PREDICTION, RESPONSE, container(METRICS))
+    assert result == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("container", [tuple, np.array], ids=["tuple", "ndarray"])
+def test_calculate_evaluation_metrics_vectors_same_as_lists(container):
+    expected = calculate_evaluation_metrics(PREDICTION, RESPONSE, METRICS)
+    result = calculate_evaluation_metrics(container(PREDICTION), container(RESPONSE), METRICS)
+    assert result == pytest.approx(expected)
+
+
+def _metric_calls():
+    # (name, function of (response, prediction))
+    ranking = np.argsort(-np.asarray(PREDICTION), kind="stable").tolist()
+    return [
+        ("calculate_aupr", lambda response, prediction: calculate_aupr(response, prediction)),
+        ("calculate_auroc", lambda response, prediction: calculate_auroc(response, prediction)),
+        ("average_precision_at_k", lambda response, prediction: average_precision_at_k(response, prediction, 4)),
+        ("ndcg_at_k", lambda response, prediction: ndcg_at_k(response, prediction, 4)),
+        # the ranking (indices of the genes from the highest to the lowest prediction) in the container of prediction
+        (
+            "precision_at_k",
+            lambda response, prediction: precision_at_k(_like(prediction, ranking), response, 3),
+        ),
+        ("dcg_at_k", lambda response, prediction: dcg_at_k(_like(prediction, ranking), response, 3)),
+    ]
+
+
+def _like(template, values):
+    if isinstance(template, np.ndarray):
+        return np.array(values)
+    return type(template)(values)
+
+
+@pytest.mark.parametrize("container", [tuple, np.array], ids=["tuple", "ndarray"])
+@pytest.mark.parametrize(("name", "call"), _metric_calls(), ids=[name for name, _ in _metric_calls()])
+def test_metric_vectors_same_as_lists(name, call, container):
+    expected = call(RESPONSE, PREDICTION)
+    assert call(container(RESPONSE), container(PREDICTION)) == pytest.approx(expected)
+
+
+# subset_matrix: the indices as a tuple, range, numpy array or pandas Index instead of a list
+
+MATRIX = np.arange(20, dtype=float).reshape(4, 5)
+
+
+@pytest.mark.parametrize("matrix_type", [np.asarray, csr_matrix, csc_matrix], ids=["ndarray", "csr", "csc"])
+@pytest.mark.parametrize(
+    ("rows", "cols"),
+    [
+        ((3, 1), (4, 0, 2)),
+        (np.array([3, 1]), np.array([4, 0, 2])),
+        (pd.Index([3, 1]), pd.Index([4, 0, 2])),
+        (range(3, 0, -2), range(4, -1, -2)),
+    ],
+    ids=["tuple", "ndarray", "Index", "range"],
+)
+def test_subset_matrix_indices_same_as_lists(matrix_type, rows, cols):
+    # range(4, -1, -2) is 4, 2, 0: the reference uses the same indices as a list
+    expected = subset_matrix(matrix_type(MATRIX), rows=list(rows), cols=list(cols))
+    result = subset_matrix(matrix_type(MATRIX), rows=rows, cols=cols)
+    assert type(result) is type(expected)
+    np.testing.assert_array_equal(_dense(result), _dense(expected))
+
+
+@pytest.mark.parametrize("matrix_type", [np.asarray, csr_matrix, csc_matrix], ids=["ndarray", "csr", "csc"])
+@pytest.mark.parametrize("container", [tuple, np.array, pd.Index], ids=["tuple", "ndarray", "Index"])
+def test_subset_matrix_mask_same_as_list(matrix_type, container):
+    rows = [True, False, True, True]
+    cols = [False, True, False, True, True]
+    expected = subset_matrix(matrix_type(MATRIX), rows=rows, cols=cols)
+    result = subset_matrix(matrix_type(MATRIX), rows=container(rows), cols=container(cols))
+    np.testing.assert_array_equal(_dense(result), _dense(expected))
+
+
+# scale_quantile, scale_quantile_adapted and scaling_zscore: a tuple, numpy array or pandas Series instead of a list
+
+VALUES = [0.1, 0.25, 0.3, 0.5, 0.75, 0.9, 1.2]
+
+
+@pytest.mark.parametrize("container", [tuple, np.array, pd.Series], ids=["tuple", "ndarray", "Series"])
+@pytest.mark.parametrize(
+    "function",
+    [
+        lambda data: scale_quantile(data, 0.2),
+        lambda data: scale_quantile_adapted(data, 0.2),
+        lambda data: np.asarray(scaling_zscore(data), dtype=float),
+    ],
+    ids=["scale_quantile", "scale_quantile_adapted", "scaling_zscore"],
+)
+def test_normalization_vector_same_as_list(function, container):
+    expected = function(VALUES)
+    np.testing.assert_allclose(function(container(VALUES)), expected)
+
+
+@pytest.mark.parametrize("by_row", [False, True])
+@pytest.mark.parametrize(
+    "container",
+    [np.array, lambda rows: tuple(tuple(row) for row in rows), lambda rows: [np.array(row) for row in rows]],
+    ids=["2d ndarray", "tuple of tuples", "list of ndarrays"],
+)
+def test_scale_quantile_matrix_same_as_list_of_lists(container, by_row):
+    rows = [[0.1, 2.0, 0.3], [0.4, 0.5, 6.0], [7.0, 0.8, 0.9], [1.0, 1.5, 0.2]]
+    expected = scale_quantile(rows, 0.2, by_row=by_row)
+    np.testing.assert_allclose(scale_quantile(container(rows), 0.2, by_row=by_row), expected)
+
+
+# construct_model_from_source_weights: the source weights as a DataFrame instead of a dict
+
+
+def test_model_from_source_weights_dataframe_same_as_dict():
+    lr = pd.DataFrame({"from": ["A", "B"], "to": ["R1", "R2"], "source": ["lr_a", "lr_b"]})
+    sig = pd.DataFrame({"from": ["R1", "R2", "R1"], "to": ["T1", "T2", "T2"], "source": ["sig", "sig", "sig"]})
+    gr = pd.DataFrame({"from": ["T1", "T2", "T2"], "to": ["G1", "G2", "G1"], "source": ["gr", "gr", "gr"]})
+    weights = {"lr_a": 1.0, "lr_b": 0.5, "sig": 0.8, "gr": 1.0}
+    kwargs = {"lr_sig_hub": 0.25, "gr_hub": 0.5, "ltf_cutoff": 0, "damping_factor": 0.5}
+    expected = construct_model_from_source_weights(weights, lr_network=lr, gr_network=gr, sig_network=sig, **kwargs)
+    weights_df = pd.DataFrame({"source": list(weights.keys()), "weight": list(weights.values())})
+    result = construct_model_from_source_weights(weights_df, lr_network=lr, gr_network=gr, sig_network=sig, **kwargs)
+    assert list(result) == list(expected)
+    for key in ("ligand-target matrix", "ltf matrix", "grn matrix"):
+        mat, rows, cols = result[key]
+        expected_mat, expected_rows, expected_cols = expected[key]
+        assert (list(rows), list(cols)) == (list(expected_rows), list(expected_cols))
+        np.testing.assert_allclose(_dense(mat), _dense(expected_mat))
+    for name in list(expected["weighted networks"]):
+        pd.testing.assert_frame_equal(result["weighted networks"][name], expected["weighted networks"][name])
+
+
+# visualization: a Colormap instead of the name of a color map, a numpy array instead of a list of rows
+
+
+def _mesh_colors(ax):
+    ax.figure.canvas.draw()
+    return np.asarray(ax.collections[0].get_facecolors())
+
+
+@pytest.mark.parametrize("cmap", ["Blues", "viridis"])
+def test_heatmap_1d_colormap_same_as_name(cmap):
+    fig, ax = heatmap_1d([3.0, 1.0, 2.0], ["a", "b", "c"], cmap=cmap)
+    expected = _mesh_colors(ax)
+    fig, ax = heatmap_1d([3.0, 1.0, 2.0], ["a", "b", "c"], cmap=colormaps[cmap])
+    np.testing.assert_array_equal(_mesh_colors(ax), expected)
+    assert ax.collections[0].get_cmap().name == cmap
+
+
+@pytest.mark.parametrize(
+    "mat", [[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], [[1.0], [4.0]]], ids=["two-dimensional", "single column"]
+)
+def test_heatmap_2d_colormap_same_as_name(mat):
+    xlabels = [f"x{i}" for i in range(len(mat[0]))]
+    fig, ax = heatmap_2d(mat, xlabels, ["y1", "y2"], cmap="Reds")
+    expected = _mesh_colors(ax)
+    fig, ax = heatmap_2d(mat, xlabels, ["y1", "y2"], cmap=colormaps["Reds"])
+    np.testing.assert_array_equal(_mesh_colors(ax), expected)
+
+
+def _radar_colors(ax):
+    return [line.get_color() for line in ax.lines], [patch.get_facecolor() for patch in ax.patches]
+
+
+def test_create_radar_plot_colormap_same_as_name():
+    data = [[1.0, 2.0, 3.0], [3.0, 2.0, 1.0]]
+    fig, ax = create_radar_plot(data, ["a", "b", "c"], cmap="viridis")
+    expected = _radar_colors(ax)
+    fig, ax = create_radar_plot(data, ["a", "b", "c"], cmap=colormaps["viridis"])
+    assert _radar_colors(ax) == expected
+
+
+def test_create_radar_plot_ndarray_same_as_list():
+    data = [[1.0, 2.0, 3.0], [3.0, 2.0, 1.0]]
+    fig, ax = create_radar_plot(data, ["a", "b", "c"])
+    expected = [line.get_data()[1].tolist() for line in ax.lines]
+    expected_ticks = list(ax.get_yticks())
+    fig, ax = create_radar_plot(np.array(data), ["a", "b", "c"])
+    assert [line.get_data()[1].tolist() for line in ax.lines] == expected
+    assert list(ax.get_yticks()) == expected_ticks
+
+
+# run_nichenet: sender_celltypes as a single str or another Iterable than a list; ligands that aren't in the
+# ligand-target matrix are left out with a warning
+
+
+def _nichenet_inputs():
+    # receiver R: 10 cells of the condition "case" and 10 of "ctrl", the targets t0, t1 and t2 are up in "case"; the
+    # senders S1 (expresses L1 and L3) and S2 (expresses L2 and L3) have both conditions
+    rng = np.random.default_rng(0)
+    genes = ["L1", "L2", "L3", "R1", "R2", "t0", "t1", "t2", "t3", "t4"]
+    n_receiver, n_sender = 20, 6
+    celltypes = ["R"] * n_receiver + ["S1"] * n_sender + ["S2"] * n_sender
+    conditions = (["case", "ctrl"] * ((n_receiver + 2 * n_sender) // 2))[: len(celltypes)]
+    mat = np.zeros((len(celltypes), len(genes)))
+    receiver = np.arange(n_receiver)
+    case = receiver[np.array(conditions[:n_receiver]) == "case"]
+    ctrl = receiver[np.array(conditions[:n_receiver]) == "ctrl"]
+    # receptors in all receiver cells, the targets t0-t2 high in case, t3 and t4 similar in both conditions
+    mat[np.ix_(receiver, [3, 4])] = rng.uniform(1, 2, (n_receiver, 2))
+    mat[np.ix_(case, [5, 6, 7])] = rng.uniform(2, 3, (len(case), 3))
+    mat[np.ix_(ctrl, [5, 6, 7])] = rng.uniform(0, 0.1, (len(ctrl), 3))
+    mat[np.ix_(receiver, [8, 9])] = rng.uniform(1, 2, (n_receiver, 2))
+    s1 = np.arange(n_receiver, n_receiver + n_sender)
+    s2 = np.arange(n_receiver + n_sender, n_receiver + 2 * n_sender)
+    mat[np.ix_(s1, [0, 2])] = rng.uniform(1, 3, (n_sender, 2))
+    mat[np.ix_(s2, [1, 2])] = rng.uniform(1, 3, (n_sender, 2))
+    obs = pd.DataFrame(
+        {"celltype": celltypes, "condition": conditions}, index=[f"cell{i}" for i in range(len(celltypes))]
+    )
+    ann = AnnData(X=mat.copy(), obs=obs, var=pd.DataFrame(index=genes))
+    ann.layers["data"] = mat.copy()
+    ligand_target = np.asfortranarray(rng.uniform(0, 1, (len(genes), 3)))
+    predictor = LigandActivityPredictor(ligand_target, genes, ["L1", "L2", "L3"])
+    links = [("L1", "R1"), ("L2", "R2"), ("L3", "R1")]
+    lr_sig = WeightedNetwork([("L1", "R1", 0.5), ("L2", "R2", 0.8), ("L3", "R1", 0.3)])
+    return ann, predictor, links, lr_sig
+
+
+def _run_nichenet(sender_celltypes, extra_links=()):
+    ann, predictor, links, lr_sig = _nichenet_inputs()
+    return run_nichenet(
+        ann,
+        predictor,
+        LigandReceptorNetwork(links + list(extra_links)),
+        "R",
+        "condition",
+        "case",
+        "ctrl",
+        sender_celltypes=sender_celltypes,
+        lr_sig=lr_sig,
+        get_ltl=True,
+        get_lfc=True,
+        get_prioritization_table=sender_celltypes is not None,
+    )
+
+
+def _assert_nichenet_output_equal(result, expected):
+    assert list(result) == list(expected)
+    for key in list(expected):
+        if isinstance(expected[key], WeightedNetwork):
+            assert list(result[key]) == list(expected[key])
+        elif isinstance(expected[key], AnnData):
+            _assert_ann_equal(result[key], expected[key])
+        elif isinstance(expected[key], pd.DataFrame):
+            pd.testing.assert_frame_equal(result[key], expected[key])
+        else:
+            assert result[key] == expected[key], key
+
+
+def test_run_nichenet_inputs_give_a_sender_focused_result():
+    # the inputs give a gene set of interest, ligand activities and a prioritization table to compare
+    output = _run_nichenet(["S1", "S2"])
+    assert output["geneset_oi"] == {"t0", "t1", "t2"}
+    assert output["best_upstream_ligands_focused"] != []
+    assert output["expressed_ligands"] == {"L1", "L2", "L3"}
+    assert len(output["prioritization_table"]) > 0
+
+
+def test_run_nichenet_single_sender_str_same_as_list():
+    _assert_nichenet_output_equal(_run_nichenet("S1"), _run_nichenet(["S1"]))
+
+
+@pytest.mark.parametrize(
+    "container",
+    [tuple, pd.Index, lambda values: (value for value in values)],
+    ids=["tuple", "Index", "generator"],
+)
+def test_run_nichenet_senders_same_as_list(container):
+    _assert_nichenet_output_equal(_run_nichenet(container(["S1", "S2"])), _run_nichenet(["S1", "S2"]))
+
+
+@pytest.mark.parametrize("senders", [None, ["S1", "S2"]], ids=["sender-agnostic", "sender-focused"])
+def test_run_nichenet_ligand_not_in_model_left_out_with_warning(senders):
+    # L4 binds an expressed receptor but isn't in the ligand-target matrix (nor in the data): it is left out, the
+    # result is the one without L4
+    expected = _run_nichenet(senders)
+    with pytest.warns(UserWarning, match=r"1 potential ligands are not in the ligand-target matrix.*'L4'"):
+        result = _run_nichenet(senders, extra_links=[("L4", "R2")])
+    _assert_nichenet_output_equal(result, expected)
