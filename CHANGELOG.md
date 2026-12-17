@@ -411,6 +411,8 @@ and this project adheres to [Semantic Versioning][].
 
 ### Changed
 
+- `ann_utils.prepare_ann`: the docstring listed an `AnnError`, which the function doesn't raise, and the check for missing `var_names` is removed, because an AnnData object always has them. The docstring says what the function does.
+
 - Docstrings list the errors the functions raise: the `ValueError` of `metrics.calculate_aupr`, `metrics.calculate_auroc`, `network.WeightedNetwork` and `prioritization.process_table_to_ic`, the `TypeError` of `metrics.precision_at_k`, `metrics.average_precision_at_k`, `metrics.ndcg_at_k`, `normalization.log_normalize` and `evaluation.EvaluationData.get_applicable_evaluation_datasets`, and the `KeyError` of `network.Network.mapping_iter`. `network.Network.__getitem__`, `gene_symbol.GeneAliasInfo.__getitem__` and `evaluation.EvaluationData.__setitem__` have a docstring.
 
 ### Fixed
