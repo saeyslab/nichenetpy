@@ -3,7 +3,6 @@ from __future__ import annotations  # Index[T] typehint can throw an Error at ru
 import warnings
 from collections.abc import Collection, Iterable, Sequence
 from itertools import chain, repeat
-from numbers import Number
 from typing import Any, Generic, Literal, overload
 
 import numpy as np
@@ -21,6 +20,7 @@ from nichenetpy.typing import (
     _as_ligand,
     _as_metrics,
     _check_iterable,
+    _is_float,
     nichenet_matrix,
     target_eval_metric_t,
 )
@@ -538,7 +538,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             )
         if not isinstance(potential_ligands, Collection):
             raise TypeError(f"potential_ligands should have type Collection[gene_t], was {type(potential_ligands)}")
-        if not isinstance(quantile_cutoff, Number):
+        if not _is_float(quantile_cutoff):
             raise TypeError(f"quantile_cutoff should have type float, was {type(quantile_cutoff)}")
         if type(calc_aupr) is not bool:
             raise TypeError(f"calc_aupr should have type bool, was {type(calc_aupr)}")

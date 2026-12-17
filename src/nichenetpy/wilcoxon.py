@@ -3,7 +3,6 @@ from __future__ import annotations  # Series[T] typehint can throw an Error at r
 import warnings
 from collections.abc import Iterable, Sequence
 from math import erfc, sqrt
-from numbers import Number
 from typing import Any, Literal, overload
 
 import numpy as np
@@ -12,7 +11,7 @@ from anndata import AnnData
 from scipy.sparse import csc_array, csc_matrix
 from scipy.stats import rankdata, t
 
-from nichenetpy.typing import GeneSymbol, nichenet_matrix, validate_matrix_type
+from nichenetpy.typing import GeneSymbol, _is_float, nichenet_matrix, validate_matrix_type
 from nichenetpy.utils import subset_matrix
 
 
@@ -298,9 +297,9 @@ def wilcoxon_rank_sum_test_with_correlation(
         raise TypeError(f"index should have type Iterable[int] or Iterable[bool], was {type(index)}")
     if not isinstance(statistics, Iterable):
         raise TypeError(f"statistics should have type Iterable[float], was {type(statistics)}")
-    if not isinstance(correlation, Number):
+    if not _is_float(correlation):
         raise TypeError(f"correlation should have type float, was {type(correlation)}")
-    if not isinstance(df, Number):
+    if not _is_float(df):
         raise TypeError(f"df should have type float, was {type(df)}")
     # a numpy array is used as it is (no copy per call), anything else (a list, tuple or generator) is converted once;
     # the dtype tells a mask (bool) from positions (int)

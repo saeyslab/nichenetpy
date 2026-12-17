@@ -245,6 +245,8 @@ def test_evaluate_single_importances_ligand_prediction(arg, value, match):
         # layer is None: the expression values are taken from X
         _case("ann", _ann(x=False), match=r"^ann\.X should", id="ann.X"),
         _case("pct", "0.1"),
+        _case("pct", True, id="pct-bool"),
+        _case("pct", 1j, id="pct-complex"),
         _case("celltype_col", 5),
         _case("layer", 5),
     ],
@@ -493,6 +495,8 @@ def test_calculate_prediction_evaluation_metrics(arg, value, match):
         _case("mat2", [[0.0, 2.0]]),
         _case("denormalize", 5),
         _case("pseudocount", "1"),
+        _case("pseudocount", True, id="pseudocount-bool"),
+        _case("pseudocount", 1j, id="pseudocount-complex"),
     ],
 )
 def test_log_fold_change(arg, value, match):
@@ -519,11 +523,19 @@ def test_gene_expression_pct(arg, value, match):
         _case("group_ref", 5),
         _case("layer", 5),
         _case("lfc_pseudocount", "1"),
+        _case("lfc_pseudocount", True, id="lfc_pseudocount-bool"),
+        _case("lfc_pseudocount", 1j, id="lfc_pseudocount-complex"),
         _case("tie_correction", 1),
         _case("features", 5),
         _case("min_abs_lfc", "0"),
+        _case("min_abs_lfc", True, id="min_abs_lfc-bool"),
+        _case("min_abs_lfc", 1j, id="min_abs_lfc-complex"),
         _case("min_pct", "0"),
+        _case("min_pct", True, id="min_pct-bool"),
+        _case("min_pct", 1j, id="min_pct-complex"),
         _case("pval_thresh", "0.01"),
+        _case("pval_thresh", True, id="pval_thresh-bool"),
+        _case("pval_thresh", 1j, id="pval_thresh-complex"),
         _case("lfc_denormalize", 5),
     ],
 )
@@ -568,7 +580,15 @@ def test_construct_weighted_networks(arg, value, match):
     _check(construct_weighted_networks, valid, arg, value, match)
 
 
-@pytest.mark.parametrize(("arg", "value", "match"), [_case("df", {"to": ["G1"]}), _case("hub", "0.5")])
+@pytest.mark.parametrize(
+    ("arg", "value", "match"),
+    [
+        _case("df", {"to": ["G1"]}),
+        _case("hub", "0.5"),
+        _case("hub", True, id="hub-bool"),
+        _case("hub", 1j, id="hub-complex"),
+    ],
+)
 def test_apply_hub_correction(arg, value, match):
     valid = {"df": _weighted_networks()["gr"], "hub": 0.5}
     _check(apply_hub_correction, valid, arg, value, match)
@@ -588,8 +608,12 @@ def test_apply_hub_correction(arg, value, match):
         ),
         _case("ligands", [[1.5]], match=r"^ligand should", id="ligands-gene"),
         _case("ltf_cutoff", "0.5"),
+        _case("ltf_cutoff", True, id="ltf_cutoff-bool"),
+        _case("ltf_cutoff", 1j, id="ltf_cutoff-complex"),
         _case("algorithm", 5),
         _case("damping_factor", "0.5"),
+        _case("damping_factor", True, id="damping_factor-bool"),
+        _case("damping_factor", 1j, id="damping_factor-complex"),
         _case("column_major", 1),
         _case("split_ppr", 1),
         _case("ppr_implementation", 5),
@@ -629,13 +653,19 @@ def test_construct_tf_target_matrix(arg, value, match):
         _case("lr_network", {"from": ["L1"], "to": ["R1"]}),
         _case("ligands", 5),
         _case("ltf_cutoff", "0.5"),
+        _case("ltf_cutoff", True, id="ltf_cutoff-bool"),
+        _case("ltf_cutoff", 1j, id="ltf_cutoff-complex"),
         _case("algorithm", 5),
         _case("damping_factor", "0.5"),
+        _case("damping_factor", True, id="damping_factor-bool"),
+        _case("damping_factor", 1j, id="damping_factor-complex"),
         _case("secondary_targets", 1),
         _case("ligands_as_cols", 1),
         _case("remove_direct_links", 5),
         _case("split_direct", 5),
         _case("direct_coef", "0"),
+        _case("direct_coef", True, id="direct_coef-bool"),
+        _case("direct_coef", 1j, id="direct_coef-complex"),
         _case("ppr_implementation", 5),
     ],
 )
@@ -692,20 +722,40 @@ def test_network_subset_sep(arg, value, match):
 
 
 @pytest.mark.parametrize(
-    ("arg", "value", "match"), [_case("data", [[1.0, 2.0], [3.0, 0.0]]), _case("scale_factor", "10000")]
+    ("arg", "value", "match"),
+    [
+        _case("data", [[1.0, 2.0], [3.0, 0.0]]),
+        _case("scale_factor", "10000"),
+        _case("scale_factor", True, id="scale_factor-bool"),
+        _case("scale_factor", 1j, id="scale_factor-complex"),
+    ],
 )
 def test_relative_counts(arg, value, match):
     _check(relative_counts, {"data": np.array([[1.0, 2.0], [3.0, 0.0]]), "scale_factor": 10000}, arg, value, match)
 
 
 @pytest.mark.parametrize(
-    ("arg", "value", "match"), [_case("data", {1.0, 2.0, 3.0}), _case("cutoff", "0.05"), _case("by_row", 1)]
+    ("arg", "value", "match"),
+    [
+        _case("data", {1.0, 2.0, 3.0}),
+        _case("cutoff", "0.05"),
+        _case("cutoff", True, id="cutoff-bool"),
+        _case("cutoff", 1j, id="cutoff-complex"),
+        _case("by_row", 1),
+    ],
 )
 def test_scale_quantile(arg, value, match):
     _check(scale_quantile, {"data": [1.0, 2.0, 3.0], "cutoff": 0.05, "by_row": False}, arg, value, match)
 
 
-@pytest.mark.parametrize(("arg", "value", "match"), [_case("pseudo_count", "0.001")])
+@pytest.mark.parametrize(
+    ("arg", "value", "match"),
+    [
+        _case("pseudo_count", "0.001"),
+        _case("pseudo_count", True, id="pseudo_count-bool"),
+        _case("pseudo_count", 1j, id="pseudo_count-complex"),
+    ],
+)
 def test_scale_quantile_adapted(arg, value, match):
     valid = {"data": [1.0, 2.0, 3.0], "cutoff": 0, "by_row": False, "pseudo_count": 0.001}
     _check(scale_quantile_adapted, valid, arg, value, match)
@@ -857,6 +907,8 @@ def test_predict_ligand_activities(arg, value, match):
         _case("expression_scaled_cols", _not_a_collection()),
         _case("potential_ligands", _not_a_collection()),
         _case("quantile_cutoff", "0.5"),
+        _case("quantile_cutoff", True, id="quantile_cutoff-bool"),
+        _case("quantile_cutoff", 1j, id="quantile_cutoff-complex"),
         _case("calc_aupr", 1),
         _case("calc_auroc", 1),
         _case("calc_pearson", 1),
@@ -937,8 +989,14 @@ def test_assess_rf_class_probabilities(arg, value, match):
         _case("layer", 5),
         _case("features", 5),
         _case("min_abs_lfc", "0"),
+        _case("min_abs_lfc", True, id="min_abs_lfc-bool"),
+        _case("min_abs_lfc", 1j, id="min_abs_lfc-complex"),
         _case("min_pct", "0"),
+        _case("min_pct", True, id="min_pct-bool"),
+        _case("min_pct", 1j, id="min_pct-complex"),
         _case("pval_thresh", "1"),
+        _case("pval_thresh", True, id="pval_thresh-bool"),
+        _case("pval_thresh", 1j, id="pval_thresh-complex"),
         _case("use_scanpy", 1),
     ],
 )
@@ -1161,7 +1219,16 @@ def test_wilcoxon_rank_sum_test(arg, value, match):
 
 @pytest.mark.parametrize(
     ("arg", "value", "match"),
-    [_case("index", 5), _case("statistics", 5), _case("correlation", "0"), _case("df", "inf")],
+    [
+        _case("index", 5),
+        _case("statistics", 5),
+        _case("correlation", "0"),
+        _case("correlation", True, id="correlation-bool"),
+        _case("correlation", 1j, id="correlation-complex"),
+        _case("df", "inf"),
+        _case("df", True, id="df-bool"),
+        _case("df", 1j, id="df-complex"),
+    ],
 )
 def test_wilcoxon_rank_sum_test_with_correlation(arg, value, match):
     valid = {"index": [0, 2], "statistics": [1.0, 0.5, 2.0, 0.1], "correlation": 0.1, "df": np.inf}

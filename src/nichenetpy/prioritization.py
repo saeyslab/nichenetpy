@@ -1,5 +1,4 @@
 from collections.abc import Collection, Iterable
-from numbers import Number
 from typing import overload
 
 import numpy as np
@@ -12,7 +11,7 @@ from nichenetpy.extraction import average_expression
 from nichenetpy.metrics import group_metrics
 from nichenetpy.network import LigandReceptorNetwork
 from nichenetpy.normalization import relative_counts, scale_quantile_adapted, scaling_zscore
-from nichenetpy.typing import GeneSymbol, _check_iterable, nichenet_matrix, target_eval_metric_t
+from nichenetpy.typing import GeneSymbol, _check_iterable, _is_float, nichenet_matrix, target_eval_metric_t
 from nichenetpy.utils import df_grouped_apply, ligand_activities_df, rank_genes_groups_to_dataframe
 
 
@@ -84,11 +83,11 @@ def calculate_de(
         raise TypeError(f"layer should have type str, was {type(layer)}")
     if features is not None:
         _check_iterable(features, "features", "gene symbols")
-    if not isinstance(min_abs_lfc, Number):
+    if not _is_float(min_abs_lfc):
         raise TypeError(f"min_abs_lfc should have type float, was {type(min_abs_lfc)}")
-    if not isinstance(min_pct, Number):
+    if not _is_float(min_pct):
         raise TypeError(f"min_pct should have type float, was {type(min_pct)}")
-    if not isinstance(pval_thresh, Number):
+    if not _is_float(pval_thresh):
         raise TypeError(f"pval_thresh should have type float, was {type(pval_thresh)}")
     if type(use_scanpy) is not bool:
         raise TypeError(f"use_scanpy should have type bool, was {type(use_scanpy)}")

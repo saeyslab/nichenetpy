@@ -1,7 +1,6 @@
 import warnings
 from collections.abc import Callable, Collection, Iterable, Sequence
 from itertools import chain, cycle, repeat
-from numbers import Number
 from typing import TYPE_CHECKING, Any, Literal
 
 import matplotlib.pyplot as plt
@@ -23,7 +22,7 @@ from nichenetpy.network import LigandReceptorNetwork, WeightedNetwork
 from nichenetpy.normalization import scaling_modified_zscore
 from nichenetpy.prediction import LigandActivityPredictor
 from nichenetpy.prioritization import calculate_de, generate_prioritization_table, get_avg_exp, process_table_to_ic
-from nichenetpy.typing import GeneSymbol, _check_iterable, nichenet_matrix, target_eval_metric_t
+from nichenetpy.typing import GeneSymbol, _check_iterable, _is_float, nichenet_matrix, target_eval_metric_t
 from nichenetpy.utils import combine_by_key, combine_dicts, df_grouped_apply, rank_genes_groups_to_dataframe
 from nichenetpy.visualization import (
     heatmap_1d,
@@ -202,9 +201,9 @@ def _check_common_arguments(
         raise TypeError(f"predictor should have type LigandActivityPredictor, was {type(predictor)}")
     if not isinstance(lr_network, LigandReceptorNetwork):
         raise TypeError(f"lr_network should have type LigandReceptorNetwork, was {type(lr_network)}")
-    if not isinstance(max_pval_adj, Number):
+    if not _is_float(max_pval_adj):
         raise TypeError(f"max_pval_adj should have type float, was {type(max_pval_adj)}")
-    if not isinstance(expression_pct, Number):
+    if not _is_float(expression_pct):
         raise TypeError(f"expression_pct should have type float, was {type(expression_pct)}")
     if not 0 <= expression_pct <= 1:
         raise ValueError(f"expression_pct should be between 0 and 1, was {expression_pct}")
@@ -391,7 +390,7 @@ def run_nichenet(
     ):
         if not isinstance(value, str):
             raise TypeError(f"{name} should have type str, was {type(value)}")
-    if not isinstance(min_abs_lfc, Number):
+    if not _is_float(min_abs_lfc):
         raise TypeError(f"min_abs_lfc should have type float, was {type(min_abs_lfc)}")
     if type(ligands_top_n) is not int:
         raise TypeError(f"ligands_top_n should have type int, was {type(ligands_top_n)}")
@@ -636,7 +635,7 @@ def run_nichenet_cluster_de(
     for name, value in (("receiver_affected", receiver_affected), ("receiver_reference", receiver_reference)):
         if not isinstance(value, str):
             raise TypeError(f"{name} should have type str, was {type(value)}")
-    if not isinstance(lfc_cutoff, Number):
+    if not _is_float(lfc_cutoff):
         raise TypeError(f"lfc_cutoff should have type float, was {type(lfc_cutoff)}")
     if ligands_top_n is not None and type(ligands_top_n) is not int:
         raise TypeError(f"ligands_top_n should have type int or None, was {type(ligands_top_n)}")
@@ -1182,9 +1181,9 @@ def create_ligand_receptor_links_prioritization_circos_plot(
     _check_iterable(receptors, "receptors", "gene symbols")
     if not isinstance(colors, dict):
         raise TypeError(f"colors should have type dict[str, str], was {type(colors)}")
-    if not isinstance(inter_space, Number):
+    if not _is_float(inter_space):
         raise TypeError(f"inter_space should have type float, was {type(inter_space)}")
-    if not isinstance(intra_space, Number):
+    if not _is_float(intra_space):
         raise TypeError(f"intra_space should have type float, was {type(intra_space)}")
     if opacity is not None and not isinstance(opacity, Iterable):
         raise TypeError(f"opacity should have type Iterable[float], was {type(opacity)}")
@@ -1249,9 +1248,9 @@ def create_ligand_links_circos_plot(
         raise TypeError(f"colors should have type dict[str, str], was {type(colors)}")
     if not isinstance(dest_name, str):
         raise TypeError(f"dest_name should have type str, was {type(dest_name)}")
-    if not isinstance(inter_space, Number):
+    if not _is_float(inter_space):
         raise TypeError(f"inter_space should have type float, was {type(inter_space)}")
-    if not isinstance(intra_space, Number):
+    if not _is_float(intra_space):
         raise TypeError(f"intra_space should have type float, was {type(intra_space)}")
     if opacity is not None and not isinstance(opacity, Iterable):
         raise TypeError(f"opacity should have type Iterable[float], was {type(opacity)}")
@@ -1456,7 +1455,7 @@ def calculate_fraction_top_predicted(
         raise TypeError(
             f"affected_gene_predictions should have type pandas.DataFrame, was {type(affected_gene_predictions)}"
         )
-    if not isinstance(quantile_cutoff, Number):
+    if not _is_float(quantile_cutoff):
         raise TypeError(f"quantile_cutoff should have type float, was {type(quantile_cutoff)}")
     prediction = affected_gene_predictions["prediction"]
     predicted_positive = (
@@ -1508,7 +1507,7 @@ def calculate_fraction_top_predicted_fisher(
         raise TypeError(
             f"affected_gene_predictions should have type pandas.DataFrame, was {type(affected_gene_predictions)}"
         )
-    if not isinstance(quantile_cutoff, Number):
+    if not _is_float(quantile_cutoff):
         raise TypeError(f"quantile_cutoff should have type float, was {type(quantile_cutoff)}")
     prediction = affected_gene_predictions["prediction"]
     predicted_positive = (
@@ -1564,7 +1563,7 @@ def get_top_predicted_genes(affected_gene_predictions: pd.DataFrame, quantile_cu
         raise TypeError(
             f"affected_gene_predictions should have type pandas.DataFrame, was {type(affected_gene_predictions)}"
         )
-    if not isinstance(quantile_cutoff, Number):
+    if not _is_float(quantile_cutoff):
         raise TypeError(f"quantile_cutoff should have type float, was {type(quantile_cutoff)}")
     prediction = affected_gene_predictions["prediction"]
     predicted_positive = affected_gene_predictions.copy()

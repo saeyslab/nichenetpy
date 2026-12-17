@@ -427,6 +427,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `metrics.dcg_at_k` checks the type of `k`, as the other metrics at k do (`k=1.0` failed with a slicing error, `k=True` was taken as 1). `normalization.scaling_modified_zscore` rejects a str with a `TypeError`, as `scaling_zscore` does; it failed inside numpy.
 
+- Arguments documented as `float` reject a `bool` and a complex number with a `TypeError`. The checks accepted any number, so e.g. `pct=True` was taken as 1 and a complex number failed later with an unclear error.
+
 [Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...HEAD
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...v2.0.2

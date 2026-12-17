@@ -1,4 +1,5 @@
 from collections.abc import Callable, Collection, Iterable, Sequence
+from numbers import Real
 from typing import Any, Literal, Protocol, TypeVar, overload
 
 from numpy import bool_, dtype, floating, integer, ndarray
@@ -153,6 +154,24 @@ def _as_ligand(
             raise TypeError(f"{name} should be a gene or a non-empty tuple of genes, was an empty tuple")
         return members[0] if len(members) == 1 else _combination_name(members)
     return _as_gene(obj, name)
+
+
+def _is_float(x: object) -> bool:
+    """
+    Whether x is accepted where a float is documented.
+
+    Parameters
+    ----------
+    x : object
+        the value to check
+
+    Returns
+    -------
+    bool
+        True for a real number (int, float, a numpy integer or float, Fraction), False for a bool (an int subclass), a
+        complex number, a Decimal or anything else
+    """
+    return isinstance(x, Real) and not isinstance(x, bool)
 
 
 def _check_iterable(values: object, name: str, elements: str) -> None:

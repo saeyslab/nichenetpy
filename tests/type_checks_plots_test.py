@@ -38,6 +38,7 @@ from nichenetpy.wrappers import (
     create_ligand_activity_hist,
     create_ligand_links_circos_plot,
     create_ligand_receptor_links_prioritization_circos_plot,
+    get_top_predicted_genes,
     normalize_single_cell_ligand_activities,
     run_nichenet,
     run_nichenet_cluster_de,
@@ -97,6 +98,8 @@ def _predictions():
         pytest.param("predictor", "predictor", id="predictor"),
         pytest.param("ligand_target_links", 5, id="ligand_target_links"),
         pytest.param("cutoff", "0.25", id="cutoff"),
+        pytest.param("cutoff", True, id="cutoff-bool"),
+        pytest.param("cutoff", 1j, id="cutoff-complex"),
     ],
 )
 def test_prepare_ligand_target_visualization(arg, value):
@@ -212,10 +215,20 @@ def test_assign_ligands_to_celltype(arg, value):
         pytest.param("ligand_activities_agnostic", 5, id="ligand_activities_agnostic"),
         pytest.param("ligand_activities_focused", 5, id="ligand_activities_focused"),
         pytest.param("x_col_barcode", "0.1", id="x_col_barcode"),
+        pytest.param("x_col_barcode", True, id="x_col_barcode-bool"),
+        pytest.param("x_col_barcode", 1j, id="x_col_barcode-complex"),
         pytest.param("x_col_rank", "0.4", id="x_col_rank"),
+        pytest.param("x_col_rank", True, id="x_col_rank-bool"),
+        pytest.param("x_col_rank", 1j, id="x_col_rank-complex"),
         pytest.param("x_col_agnostic", "0.6", id="x_col_agnostic"),
+        pytest.param("x_col_agnostic", True, id="x_col_agnostic-bool"),
+        pytest.param("x_col_agnostic", 1j, id="x_col_agnostic-complex"),
         pytest.param("x_col_focused", "0.9", id="x_col_focused"),
+        pytest.param("x_col_focused", True, id="x_col_focused-bool"),
+        pytest.param("x_col_focused", 1j, id="x_col_focused-complex"),
         pytest.param("r", "0.005", id="r"),
+        pytest.param("r", True, id="r-bool"),
+        pytest.param("r", 1j, id="r-complex"),
         pytest.param("max_ligands", 20.0, id="max_ligands"),
     ],
 )
@@ -229,6 +242,8 @@ def test_create_barcode_plot(arg, value):
     [
         pytest.param("df", {"prioritization_rank": [1]}, id="df"),
         pytest.param("figsize_scale", "4", id="figsize_scale"),
+        pytest.param("figsize_scale", True, id="figsize_scale-bool"),
+        pytest.param("figsize_scale", 1j, id="figsize_scale-complex"),
         pytest.param("top_n", 30.0, id="top_n"),
         pytest.param("use_absolute_rank", 0, id="use_absolute_rank"),
         pytest.param("size_prefix", 5, id="size_prefix"),
@@ -254,6 +269,7 @@ def test_create_mushroom_plot(arg, value):
         pytest.param("clabel", 5, id="clabel"),
         # a bool is a Number, but isn't accepted as a marker size
         pytest.param("max_marker_size", True, id="max_marker_size"),
+        pytest.param("max_marker_size", 1j, id="max_marker_size-complex"),
         pytest.param("num_ticks_x", 10.0, id="num_ticks_x"),
         pytest.param("num_ticks_y", 10.0, id="num_ticks_y"),
         pytest.param("c", 5, id="c"),
@@ -280,6 +296,8 @@ def test_marker_plot(arg, value):
         pytest.param("cmap", 5, id="cmap"),
         pytest.param("figsize", 9, id="figsize"),
         pytest.param("max_val", "1", id="max_val"),
+        pytest.param("max_val", True, id="max_val-bool"),
+        pytest.param("max_val", 1j, id="max_val-complex"),
     ],
 )
 def test_create_radar_plot(arg, value):
@@ -301,7 +319,11 @@ def test_create_ligand_activity_hist(arg, value):
     [
         pytest.param("colors", ["red", "blue"], id="colors"),
         pytest.param("inter_space", "5", id="inter_space"),
+        pytest.param("inter_space", True, id="inter_space-bool"),
+        pytest.param("inter_space", 1j, id="inter_space-complex"),
         pytest.param("intra_space", "1", id="intra_space"),
+        pytest.param("intra_space", True, id="intra_space-bool"),
+        pytest.param("intra_space", 1j, id="intra_space-complex"),
         pytest.param("opacity", 0.5, id="opacity"),
     ],
 )
@@ -323,7 +345,11 @@ def test_create_ligand_receptor_links_prioritization_circos_plot(arg, value):
         pytest.param("colors", ["red", "blue"], id="colors"),
         pytest.param("dest_name", 5, id="dest_name"),
         pytest.param("inter_space", "5", id="inter_space"),
+        pytest.param("inter_space", True, id="inter_space-bool"),
+        pytest.param("inter_space", 1j, id="inter_space-complex"),
         pytest.param("intra_space", "1", id="intra_space"),
+        pytest.param("intra_space", True, id="intra_space-bool"),
+        pytest.param("intra_space", 1j, id="intra_space-complex"),
         pytest.param("opacity", 0.5, id="opacity"),
     ],
 )
@@ -341,6 +367,8 @@ def test_create_ligand_links_circos_plot(arg, value):
     [
         pytest.param("affected_gene_predictions", {"response": [1, 0]}, id="affected_gene_predictions"),
         pytest.param("quantile_cutoff", "0.95", id="quantile_cutoff"),
+        pytest.param("quantile_cutoff", True, id="quantile_cutoff-bool"),
+        pytest.param("quantile_cutoff", 1j, id="quantile_cutoff-complex"),
     ],
 )
 def test_calculate_fraction_top_predicted(arg, value):
@@ -352,10 +380,24 @@ def test_calculate_fraction_top_predicted(arg, value):
     [
         pytest.param("affected_gene_predictions", {"response": [1, 0]}, id="affected_gene_predictions"),
         pytest.param("quantile_cutoff", "0.95", id="quantile_cutoff"),
+        pytest.param("quantile_cutoff", True, id="quantile_cutoff-bool"),
+        pytest.param("quantile_cutoff", 1j, id="quantile_cutoff-complex"),
     ],
 )
 def test_calculate_fraction_top_predicted_fisher(arg, value):
     _check(calculate_fraction_top_predicted_fisher, {"affected_gene_predictions": _predictions()}, arg, value)
+
+
+@pytest.mark.parametrize(
+    ("arg", "value"),
+    [
+        pytest.param("quantile_cutoff", "0.95", id="quantile_cutoff"),
+        pytest.param("quantile_cutoff", True, id="quantile_cutoff-bool"),
+        pytest.param("quantile_cutoff", 1j, id="quantile_cutoff-complex"),
+    ],
+)
+def test_get_top_predicted_genes(arg, value):
+    _check(get_top_predicted_genes, {"affected_gene_predictions": _predictions()}, arg, value)
 
 
 @pytest.mark.parametrize(
@@ -399,8 +441,14 @@ def _nichenet_args():
         pytest.param("layer", 5, id="layer"),
         pytest.param("celltype_col", 5, id="celltype_col"),
         pytest.param("max_pval_adj", "0.05", id="max_pval_adj"),
+        pytest.param("max_pval_adj", True, id="max_pval_adj-bool"),
+        pytest.param("max_pval_adj", 1j, id="max_pval_adj-complex"),
         pytest.param("min_abs_lfc", "0.25", id="min_abs_lfc"),
+        pytest.param("min_abs_lfc", True, id="min_abs_lfc-bool"),
+        pytest.param("min_abs_lfc", 1j, id="min_abs_lfc-complex"),
         pytest.param("expression_pct", "0.1", id="expression_pct"),
+        pytest.param("expression_pct", True, id="expression_pct-bool"),
+        pytest.param("expression_pct", 1j, id="expression_pct-complex"),
         pytest.param("ligands_top_n", 1.5, id="ligands_top_n"),
         pytest.param("targets_top_n", 1.5, id="targets_top_n"),
         pytest.param("lr_sig", [("L1", "R1", 1.0)], id="lr_sig"),
@@ -438,8 +486,14 @@ def test_run_nichenet(arg, value):
         pytest.param("layer", 5, id="layer"),
         pytest.param("celltype_col", 5, id="celltype_col"),
         pytest.param("max_pval_adj", "0.05", id="max_pval_adj"),
+        pytest.param("max_pval_adj", True, id="max_pval_adj-bool"),
+        pytest.param("max_pval_adj", 1j, id="max_pval_adj-complex"),
         pytest.param("lfc_cutoff", "0.25", id="lfc_cutoff"),
+        pytest.param("lfc_cutoff", True, id="lfc_cutoff-bool"),
+        pytest.param("lfc_cutoff", 1j, id="lfc_cutoff-complex"),
         pytest.param("expression_pct", "0.1", id="expression_pct"),
+        pytest.param("expression_pct", True, id="expression_pct-bool"),
+        pytest.param("expression_pct", 1j, id="expression_pct-complex"),
         pytest.param("ligands_top_n", 1.5, id="ligands_top_n"),
         pytest.param("targets_top_n", 1.5, id="targets_top_n"),
         pytest.param("lfc_denormalize", 5, id="lfc_denormalize"),

@@ -1,7 +1,6 @@
 from __future__ import annotations  # Series[T] typehint can throw an Error at runtime
 
 from collections.abc import Sequence
-from numbers import Number
 from typing import Any
 
 import numpy as np
@@ -9,7 +8,7 @@ import pandas as pd
 from scipy.sparse import diags_array
 from scipy.stats import median_abs_deviation
 
-from nichenetpy.typing import nichenet_matrix, validate_matrix_type
+from nichenetpy.typing import _is_float, nichenet_matrix, validate_matrix_type
 
 
 def relative_counts(data: nichenet_matrix, scale_factor: float = 10000) -> nichenet_matrix:
@@ -35,7 +34,7 @@ def relative_counts(data: nichenet_matrix, scale_factor: float = 10000) -> niche
         if the arguments have the wrong type
     """
     validate_matrix_type(data, f"data should have type nichenet_matrix, was {type(data)}")
-    if not isinstance(scale_factor, Number):
+    if not _is_float(scale_factor):
         raise TypeError(f"scale_factor should have type float, was {type(scale_factor)}")
     totals = np.asarray(data.sum(axis=1), dtype=np.float64).reshape(-1)
     # the multiplier of each cell, 0 for cells without counts
@@ -112,7 +111,7 @@ def scale_quantile(
     ValueError
         if data is invalid
     """
-    if not isinstance(cutoff, Number):
+    if not _is_float(cutoff):
         raise TypeError(f"cutoff should have type float, was {type(cutoff)}")
     if type(by_row) is not bool:
         raise TypeError(f"by_row should have type bool, was {type(by_row)}")
@@ -185,7 +184,7 @@ def scale_quantile_adapted(
     ValueError
         if data is invalid
     """
-    if not isinstance(pseudo_count, Number):
+    if not _is_float(pseudo_count):
         raise TypeError(f"pseudo_count should have type float, was {type(pseudo_count)}")
     return scale_quantile(data, cutoff=cutoff, by_row=by_row) + pseudo_count
 

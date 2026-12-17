@@ -1,6 +1,5 @@
 import warnings
 from collections.abc import Callable, Iterable, Sequence
-from numbers import Number
 from typing import Any
 
 import numpy as np
@@ -16,6 +15,7 @@ from nichenetpy.typing import (
     EvalMetric,
     GeneSymbol,
     _check_iterable,
+    _is_float,
     _reiterable,
     eval_metric_t,
     nichenet_matrix,
@@ -605,7 +605,7 @@ def log_fold_change(
     validate_matrix_type(mat2, f"mat2 should have type nichenet_matrix, was {type(mat2)}")
     if denormalize is not None and not isinstance(denormalize, Callable):  # type: ignore
         raise TypeError(f"denormalize should be a Callable or None, had type {type(denormalize)}")
-    if not isinstance(pseudocount, Number):
+    if not _is_float(pseudocount):
         raise TypeError(f"pseudocount should have type float, was {type(pseudocount)}")
     # make sure the output is a 1D array
     return np.asarray(
@@ -761,17 +761,17 @@ def group_metrics(
         raise TypeError(f"group_ref should be of type str, was {type(group_ref)}")
     if not isinstance(layer, str):
         raise TypeError(f"layer should be of type str, was {type(layer)}")
-    if not isinstance(lfc_pseudocount, Number):
+    if not _is_float(lfc_pseudocount):
         raise TypeError(f"lfc_pseudocount should be of type float, was {type(lfc_pseudocount)}")
     if type(tie_correction) is not bool:
         raise TypeError(f"tie_correction should be of type bool, was {type(tie_correction)}")
     if features is not None:
         _check_iterable(features, "features", "gene symbols")
-    if not isinstance(min_abs_lfc, Number):
+    if not _is_float(min_abs_lfc):
         raise TypeError(f"min_abs_lfc should be of type float, was {type(min_abs_lfc)}")
-    if not isinstance(min_pct, Number):
+    if not _is_float(min_pct):
         raise TypeError(f"min_pct should be of type float, was {type(min_pct)}")
-    if pval_thresh is not None and not isinstance(pval_thresh, Number):
+    if pval_thresh is not None and not _is_float(pval_thresh):
         raise TypeError(f"pval_thresh should be of type float, was {type(pval_thresh)}")
     if lfc_denormalize is not None and not isinstance(lfc_denormalize, Callable):  # type: ignore
         raise TypeError(f"lfc_denormalize should be a Callable or None, had type {type(lfc_denormalize)}")

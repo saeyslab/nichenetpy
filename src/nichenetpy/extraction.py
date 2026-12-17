@@ -1,5 +1,4 @@
 from collections.abc import Callable, Iterable
-from numbers import Number
 
 import numpy as np
 import pandas as pd
@@ -9,7 +8,7 @@ from anndata import AnnData
 from nichenetpy.ann_utils import subset_ann
 from nichenetpy.metrics import gene_expression_pct, log_fold_change
 from nichenetpy.network import LigandReceptorNetwork, WeightedNetwork
-from nichenetpy.typing import GeneSymbol, _check_iterable, gene_t, nichenet_matrix, validate_matrix_type
+from nichenetpy.typing import GeneSymbol, _check_iterable, _is_float, gene_t, nichenet_matrix, validate_matrix_type
 from nichenetpy.utils import subset_matrix
 
 
@@ -36,7 +35,7 @@ def _get_expressed_features(
             raise TypeError(f"layer should be of type str, was {type(layer)}")
         sel_layer = ann.layers[layer]
         validate_matrix_type(sel_layer, f"the selected layer should be of type nichenet_matrix, was {type(sel_layer)}")
-    if not isinstance(pct, Number):
+    if not _is_float(pct):
         raise TypeError(f"pct should be of type float, was {type(pct)}")
     if not isinstance(celltype_col, str):
         raise TypeError(f"celltype_col should be of type str, was {type(celltype_col)}")

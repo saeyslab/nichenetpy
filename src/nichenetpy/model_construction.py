@@ -1,7 +1,6 @@
 from collections import Counter
 from collections.abc import Iterable
 from itertools import chain
-from numbers import Number
 from typing import Any, Literal, overload
 
 import numpy as np
@@ -15,6 +14,7 @@ from nichenetpy.typing import (
     _as_gene,
     _check_iterable,
     _combination_name,
+    _is_float,
     _reiterable,
     gene_t,
     nichenet_matrix,
@@ -148,7 +148,7 @@ def apply_hub_correction(df: pd.DataFrame, hub: float) -> pd.DataFrame:
     """
     if type(df) is not pd.DataFrame:
         raise TypeError(f"df should have type pandas.DataFrame, was {type(df)}")
-    if not isinstance(hub, Number):
+    if not _is_float(hub):
         raise TypeError(f"hub should have type float, was {type(hub)}")
     if not 0 <= hub <= 1:
         raise ValueError(f"hub should be in the interval [0, 1], was {hub}")
@@ -465,11 +465,11 @@ def construct_ligand_tf_matrix(
             f"weighted_networks should have type dict[str, pandas.DataFrame], was {type(weighted_networks)}"
         )
     _check_iterable(ligands, "ligands", "ligands (Iterables of genes)")
-    if not isinstance(ltf_cutoff, Number):
+    if not _is_float(ltf_cutoff):
         raise TypeError(f"ltf_cutoff should have type float, was {type(ltf_cutoff)}")
     if not isinstance(algorithm, str):
         raise TypeError(f"algorithm should have type str, was {type(algorithm)}")
-    if not isinstance(damping_factor, Number):
+    if not _is_float(damping_factor):
         raise TypeError(f"damping_factor should have type float, was {type(damping_factor)}")
     if type(column_major) is not bool:
         raise TypeError(f"column_major should have type bool, was {type(column_major)}")
@@ -987,11 +987,11 @@ def construct_ligand_target_matrix(
     if type(lr_network) is not pd.DataFrame:
         raise TypeError(f"lr_network should have type pandas.DataFrame, was {type(lr_network)}")
     _check_iterable(ligands, "ligands", "ligands and combinations of ligands")
-    if not isinstance(ltf_cutoff, Number):
+    if not _is_float(ltf_cutoff):
         raise TypeError(f"ltf_cutoff should have type float, was {type(ltf_cutoff)}")
     if not isinstance(algorithm, str):
         raise TypeError(f"algorithm should have type str, was {type(algorithm)}")
-    if not isinstance(damping_factor, Number):
+    if not _is_float(damping_factor):
         raise TypeError(f"damping_factor should have type float, was {type(damping_factor)}")
     if type(secondary_targets) is not bool:
         raise TypeError(f"secondary_targets should have type bool, was {type(secondary_targets)}")
@@ -1022,7 +1022,7 @@ def construct_ligand_target_matrix(
         raise ValueError(f"split_direct should be in ['no', 'ltf', 'tft', 'ltf-tft'], was {split_direct}")
     if split_direct[:3] == "ltf" and algorithm != "PPR":
         raise ValueError("When split_direct is 'ltf' or 'ltf-tft' algorithm must be 'PPR'")
-    if not isinstance(direct_coef, Number):
+    if not _is_float(direct_coef):
         raise TypeError(f"direct_coef should have type float, was {type(direct_coef)}")
     elif not 0 <= direct_coef <= 1:
         raise ValueError(f"direct_coef should be between 0 and 1, was {direct_coef}")

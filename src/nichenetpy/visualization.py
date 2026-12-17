@@ -5,7 +5,6 @@ from collections.abc import Callable, Collection, Iterable, Sequence
 from contextlib import redirect_stdout
 from itertools import chain, groupby, repeat
 from math import isnan, sqrt
-from numbers import Number
 from typing import Any
 
 import matplotlib.pyplot as plt
@@ -38,7 +37,14 @@ from scipy.sparse.csgraph import dijkstra
 from nichenetpy.ann_utils import subset_ann
 from nichenetpy.network import WeightedNetwork
 from nichenetpy.prediction import LigandActivityPredictor
-from nichenetpy.typing import GeneSymbol, _check_iterable, _reiterable, target_eval_metric_t, validate_matrix_type
+from nichenetpy.typing import (
+    GeneSymbol,
+    _check_iterable,
+    _is_float,
+    _reiterable,
+    target_eval_metric_t,
+    validate_matrix_type,
+)
 from nichenetpy.utils import get_ties, linked_iter, subset_matrix
 
 
@@ -153,7 +159,7 @@ def prepare_ligand_target_visualization(
         raise TypeError(f"predictor should have type LigandActivityPredictor, was {type(predictor)}")
     if not isinstance(ligand_target_links, Iterable):
         raise TypeError(f"ligand_target_links should have type Iterable, was {type(ligand_target_links)}")
-    if not isinstance(cutoff, Number):
+    if not _is_float(cutoff):
         raise TypeError(f"cutoff should have type float, was {type(cutoff)}")
     ligands, targets, weights = zip(*ligand_target_links, strict=True)
     ligands = sorted(set(ligands))
@@ -903,15 +909,15 @@ def create_barcode_plot(
         raise TypeError(
             f"ligand_activities_focused should be a dictionary or an iterable of (key, value) tuples, was {type(ligand_activities_focused)}"
         )
-    if not isinstance(x_col_barcode, Number):
+    if not _is_float(x_col_barcode):
         raise TypeError(f"x_col_barcode should have type float, was {type(x_col_barcode)}")
-    if not isinstance(x_col_rank, Number):
+    if not _is_float(x_col_rank):
         raise TypeError(f"x_col_rank should have type float, was {type(x_col_rank)}")
-    if not isinstance(x_col_agnostic, Number):
+    if not _is_float(x_col_agnostic):
         raise TypeError(f"x_col_agnostic should have type float, was {type(x_col_agnostic)}")
-    if not isinstance(x_col_focused, Number):
+    if not _is_float(x_col_focused):
         raise TypeError(f"x_col_focused should have type float, was {type(x_col_focused)}")
-    if not isinstance(r, Number):
+    if not _is_float(r):
         raise TypeError(f"r should have type float, was {type(r)}")
     if type(max_ligands) is not int:
         raise TypeError(f"max_ligands should have type int, was {type(max_ligands)}")
@@ -1197,7 +1203,7 @@ def create_mushroom_plot(
     """
     if type(df) is not pd.DataFrame:
         raise TypeError(f"df should have type pandas.DataFrame, was {type(df)}")
-    if not isinstance(figsize_scale, Number):
+    if not _is_float(figsize_scale):
         raise TypeError(f"figsize_scale should have type float, was {type(figsize_scale)}")
     if type(top_n) is not int:
         raise TypeError(f"top_n should have type int, was {type(top_n)}")
@@ -1442,7 +1448,7 @@ def marker_plot(
         raise TypeError(f"alabel should have type str, was {type(alabel)}")
     if clabel is not None and not isinstance(clabel, str):
         raise TypeError(f"clabel should have type str, was {type(clabel)}")
-    if not isinstance(max_marker_size, Number) or type(max_marker_size) is bool:
+    if not _is_float(max_marker_size):
         raise TypeError(f"max_marker_size should have type float, was {type(max_marker_size)}")
     max_marker_size = float(max_marker_size)
     if type(num_ticks_x) is not int:
@@ -1747,7 +1753,7 @@ def create_radar_plot(
         value_labels = tuple(value_labels)
     if max_val is None:
         max_val = max(max(e) for e in data)
-    elif not isinstance(max_val, Number):
+    elif not _is_float(max_val):
         raise TypeError(f"max_val should have type float, was {type(max_val)}")
     theta = _radar_factory(len(value_labels))
     fig, ax = plt.subplots(figsize=figsize, nrows=1, ncols=1, subplot_kw={"projection": "radar"})
