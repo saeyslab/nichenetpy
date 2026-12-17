@@ -437,6 +437,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `metrics.dcg_at_k` checks the type of `k`, as the other metrics at k do (`k=1.0` failed with a slicing error, `k=True` was taken as 1). `normalization.scaling_modified_zscore` rejects a str with a `TypeError`, as `scaling_zscore` does; it failed inside numpy.
 
+- `network.Network`, `network.LigandReceptorNetwork` and `network.WeightedNetwork` check the links of `mapping`. A dataframe without the required columns raised a bare `KeyError`, and links that weren't tuples of the right length or weights that weren't numbers were accepted and failed later, e.g. when writing or plotting the network (`ValueError`, or `TypeError` for a link that isn't a tuple or a weight that isn't a float, bools included).
+
 - `metrics.calculate_auroc` returns NaN with an `UndefinedMetricWarning` for an empty response and prediction, as it does when there are no positives or no negatives, and as `metrics.calculate_aupr` does. It raised an `IndexError`.
 
 - Arguments documented as `float` reject a `bool` and a complex number with a `TypeError`. The checks accepted any number, so e.g. `pct=True` was taken as 1 and a complex number failed later with an unclear error.

@@ -691,9 +691,41 @@ def test_construct_ligand_target_matrix(arg, value, match):
 
 
 @pytest.mark.parametrize("network_type", [Network, LigandReceptorNetwork, WeightedNetwork])
-@pytest.mark.parametrize(("arg", "value", "match"), [_case("mapping", (("L1", "R1", 1.0),))])
+@pytest.mark.parametrize(
+    ("arg", "value", "match"),
+    [
+        _case("mapping", (("L1", "R1", 1.0),)),
+        _case("mapping", [["L1", "R1", 1.0]], match=r"^the links in mapping should have type tuple", id="mapping-list"),
+        _case("mapping", ["L1R1"], match=r"^the links in mapping should have type tuple", id="mapping-str"),
+    ],
+)
 def test_network_mapping(network_type, arg, value, match):
-    _check(network_type, {"mapping": [("L1", "R1", 1.0)]}, arg, value, match)
+    valid = [("L1", "R1", 1.0)] if network_type is WeightedNetwork else [("L1", "R1")]
+    _check(network_type, {"mapping": valid}, arg, value, match)
+
+
+@pytest.mark.parametrize(
+    ("arg", "value", "match"),
+    [
+        _case("mapping", [("L1", "R1", "1.0")], match=r"^the weights in mapping should have type float", id="str"),
+        _case("mapping", [("L1", "R1", True)], match=r"^the weights in mapping should have type float", id="bool"),
+        _case("mapping", [("L1", "R1", 1j)], match=r"^the weights in mapping should have type float", id="complex"),
+        _case(
+            "mapping",
+            pd.DataFrame({"from": ["L1"], "to": ["R1"], "weight": ["1.0"]}),
+            match=r"^the weights in mapping should have type float",
+            id="dataframe-str",
+        ),
+        _case(
+            "mapping",
+            pd.DataFrame({"from": ["L1"], "to": ["R1"], "weight": [True]}),
+            match=r"^the weights in mapping should have type float",
+            id="dataframe-bool",
+        ),
+    ],
+)
+def test_weighted_network_weights(arg, value, match):
+    _check(WeightedNetwork, {"mapping": [("L1", "R1", 1.0)]}, arg, value, match)
 
 
 @pytest.mark.parametrize("network_type", [Network, LigandReceptorNetwork, WeightedNetwork])

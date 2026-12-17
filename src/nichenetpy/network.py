@@ -4,7 +4,39 @@ from typing import Generic, Self, overload
 import pandas as pd
 
 from nichenetpy.io import read_network, read_weighted_network
-from nichenetpy.typing import GeneSymbol
+from nichenetpy.typing import GeneSymbol, _is_float
+
+
+def _links_from_mapping(mapping: object, columns: list[str]) -> list[tuple]:
+    # the links of a mapping (a list of tuples or a DataFrame with the columns), checked: tuples with one element per
+    # column, the third element (weight) a float
+    if type(mapping) is pd.DataFrame:
+        missing = [column for column in columns if column not in mapping.columns]
+        if len(missing) > 0:
+            raise ValueError(
+                f"mapping should have the columns {', '.join(map(repr, columns))}, "
+                f"is missing {', '.join(map(repr, missing))}"
+            )
+        links = list(zip(*(mapping[column].tolist() for column in columns), strict=True))
+        # the links are tuples of the right length; with a numeric (not bool) weight column, the weights are floats
+        # or ints, so the links don't need to be checked one by one
+        if len(columns) == 2 or (
+            pd.api.types.is_numeric_dtype(mapping["weight"]) and not pd.api.types.is_bool_dtype(mapping["weight"])
+        ):
+            return links
+    elif type(mapping) is list:
+        links = mapping
+    else:
+        raise TypeError(f"mapping should have type list or pandas.DataFrame, was {type(mapping)}")
+    for link in links:
+        if not isinstance(link, tuple):
+            raise TypeError(f"the links in mapping should have type tuple, was {type(link)}")
+        if len(link) != len(columns):
+            raise ValueError(f"the links in mapping should be tuples ({', '.join(columns)}), was {link!r}")
+        # type(...) is float first: _is_float (an isinstance check against numbers.Real) is slower
+        if len(columns) == 3 and type(link[2]) is not float and not _is_float(link[2]):
+            raise TypeError(f"the weights in mapping should have type float, was {type(link[2])} in {link!r}")
+    return links
 
 
 class Network(Generic[GeneSymbol]):
@@ -21,9 +53,10 @@ class Network(Generic[GeneSymbol]):
     Raises
     ------
     TypeError
-        if the arguments have the wrong type
+        if the arguments have the wrong type, or a link in mapping isn't a tuple
     ValueError
-        if neither mapping nor filename is provided
+        if neither mapping nor filename is provided, a link in mapping doesn't have 2 elements, or the dataframe
+        doesn't have the "from" and "to" columns
 
     Attributes
     ----------
@@ -49,10 +82,7 @@ class Network(Generic[GeneSymbol]):
     ) -> None:
         self._mapping: list[tuple[GeneSymbol, GeneSymbol]]
         if mapping is not None:
-            if type(mapping) is pd.DataFrame:
-                mapping = list(zip(mapping["from"].tolist(), mapping["to"].tolist(), strict=True))
-            elif type(mapping) is not list:
-                raise TypeError(f"mapping should have type list or pandas.DataFrame, was {type(mapping)}")
+            mapping = _links_from_mapping(mapping, ["from", "to"])
             # a sorted copy: the index needs the links of a "from" value next to each other, and the caller's list
             # mustn't be shared (sorting is stable and fast for a list that's already sorted)
             self._mapping = sorted(mapping, key=lambda x: x[0])  # type: ignore
@@ -247,9 +277,10 @@ class LigandReceptorNetwork(Network[GeneSymbol]):
     Raises
     ------
     TypeError
-        if the arguments have the wrong type
+        if the arguments have the wrong type, or a link in mapping isn't a tuple
     ValueError
-        if neither mapping nor filename is provided
+        if neither mapping nor filename is provided, a link in mapping doesn't have 2 elements, or the dataframe
+        doesn't have the "from" and "to" columns
 
     Attributes
     ----------
@@ -301,9 +332,10 @@ class WeightedNetwork(Network[GeneSymbol]):
     Raises
     ------
     TypeError
-        if the arguments have the wrong type
+        if the arguments have the wrong type, a link in mapping isn't a tuple or a weight isn't a float
     ValueError
-        if neither mapping nor filename is provided
+        if neither mapping nor filename is provided, a link in mapping doesn't have 3 elements, or the dataframe
+        doesn't have the "from", "to" and "weight" columns
 
     Attributes
     ----------
@@ -328,12 +360,7 @@ class WeightedNetwork(Network[GeneSymbol]):
     ) -> None:
         self._mapping: list[tuple[GeneSymbol, GeneSymbol, float]]
         if mapping is not None:
-            if type(mapping) is pd.DataFrame:
-                mapping = list(
-                    zip(mapping["from"].tolist(), mapping["to"].tolist(), mapping["weight"].tolist(), strict=True)
-                )
-            elif type(mapping) is not list:
-                raise TypeError(f"mapping should have type list or pandas.DataFrame, was {type(mapping)}")
+            mapping = _links_from_mapping(mapping, ["from", "to", "weight"])
             # a sorted copy (see Network)
             self._mapping = sorted(mapping, key=lambda x: x[0])  # type: ignore
         elif filename is not None:

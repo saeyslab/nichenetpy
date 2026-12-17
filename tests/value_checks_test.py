@@ -28,7 +28,7 @@ from nichenetpy.model_construction import (
     construct_ligand_target_matrix,
     construct_ligand_tf_matrix,
 )
-from nichenetpy.network import LigandReceptorNetwork, Network
+from nichenetpy.network import LigandReceptorNetwork, Network, WeightedNetwork
 from nichenetpy.normalization import scale_quantile
 from nichenetpy.parameter_optimization import compute_evaluation_scores
 from nichenetpy.prediction import LigandActivityPredictor
@@ -367,6 +367,40 @@ def test_construct_ligand_target_matrix_value_checks(overrides, message):
 def test_network_without_mapping_or_filename(cls):
     with pytest.raises(ValueError, match=_match("either mapping or filename must be provided as arguments")):
         cls()
+
+
+@pytest.mark.parametrize(
+    ("cls", "mapping", "message"),
+    [
+        pytest.param(
+            Network,
+            pd.DataFrame({"from": ["L1"], "x": ["R1"]}),
+            "mapping should have the columns 'from', 'to', is missing 'to'",
+            id="Network-column",
+        ),
+        pytest.param(
+            WeightedNetwork,
+            pd.DataFrame({"from": ["L1"], "to": ["R1"]}),
+            "mapping should have the columns 'from', 'to', 'weight', is missing 'weight'",
+            id="Weighted-column",
+        ),
+        pytest.param(
+            LigandReceptorNetwork,
+            [("L1", "R1", 1.0)],
+            "the links in mapping should be tuples (from, to), was ('L1', 'R1', 1.0)",
+            id="LR-length",
+        ),
+        pytest.param(
+            WeightedNetwork,
+            [("L1", "R1")],
+            "the links in mapping should be tuples (from, to, weight), was ('L1', 'R1')",
+            id="Weighted-length",
+        ),
+    ],
+)
+def test_network_mapping_value_checks(cls, mapping, message):
+    with pytest.raises(ValueError, match=_match(message)):
+        cls(mapping)
 
 
 @pytest.mark.parametrize(
