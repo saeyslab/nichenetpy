@@ -89,6 +89,9 @@ def calculate_aupr(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if response and prediction aren't 1-dimensional or have different lengths, prediction contains NaN or infinity,
+        or response isn't binary (0/1 or -1/1)
 
     Examples
     --------
@@ -200,6 +203,9 @@ def calculate_auroc(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if response and prediction aren't 1-dimensional or have different lengths, prediction contains NaN or infinity,
+        or response isn't binary (0/1 or -1/1)
     """
     if not isinstance(response, (Sequence, np.ndarray)):
         raise TypeError(f"response should be a Sequence or numpy.ndarray of floats, had type {type(response)}")
@@ -252,6 +258,11 @@ def precision_at_k(
     -------
     float
         the precision at k
+
+    Raises
+    ------
+    TypeError
+        if the arguments have the wrong type
     """
     if not isinstance(ranking, (Sequence, np.ndarray)):
         raise TypeError(f"ranking should be a Sequence or numpy.ndarray of floats, had type {type(ranking)}")
@@ -286,6 +297,11 @@ def average_precision_at_k(
     -------
     float
         the precision at k
+
+    Raises
+    ------
+    TypeError
+        if the arguments have the wrong type
     """
     if not isinstance(response, (Sequence, np.ndarray)):
         raise TypeError(f"response should be a Sequence or numpy.ndarray of floats, had type {type(response)}")
@@ -385,6 +401,11 @@ def ndcg_at_k(
     -------
     float
         the normalized discounted cumulative gain at k
+
+    Raises
+    ------
+    TypeError
+        if the arguments have the wrong type
     """
     if not isinstance(response, (Sequence, np.ndarray)):
         raise TypeError(f"response should be a Sequence or numpy.ndarray of floats, had type {type(response)}")

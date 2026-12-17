@@ -278,6 +278,8 @@ def process_table_to_ic(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if table_type isn't 'expression', 'celltype_DE' or 'group_DE'
     """
     if type(tab) is not pd.DataFrame:
         raise TypeError(f"tab should have type pandas.DataFrame, was {type(tab)}")

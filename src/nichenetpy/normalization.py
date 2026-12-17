@@ -60,6 +60,11 @@ def log_normalize(data: nichenet_matrix, scale_factor: float = 10000) -> nichene
     -------
     numpy.ndarray or scipy.sparse.csc_matrix or scipy.sparse.csr_matrix
         the normalized data
+
+    Raises
+    ------
+    TypeError
+        if the arguments have the wrong type
     """
     data_rc = relative_counts(data, scale_factor)
     if isinstance(data_rc, np.ndarray):

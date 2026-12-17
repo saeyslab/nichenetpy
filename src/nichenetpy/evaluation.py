@@ -111,6 +111,23 @@ class EvaluationData(Generic[GeneSymbol]):
         return self._data[key]
 
     def __setitem__(self, key: str, val: dict[str, Any]) -> None:
+        """
+        Set the data element with the specified key; the key replaces the key_name value of the element.
+
+        Parameters
+        ----------
+        key : str
+            the name of the data element
+        val : dict
+            the data element, with the ligand_name and de_genes_name keys
+
+        Raises
+        ------
+        TypeError
+            if the arguments have the wrong type
+        ValueError
+            if the data element is invalid
+        """
         if not isinstance(key, str):
             raise TypeError(f"the key of a data element should have type str, was {type(key)}")
         if not isinstance(val, dict):
@@ -312,6 +329,11 @@ class EvaluationData(Generic[GeneSymbol]):
             the key of the dataset
         dict
             the applicable dataset
+
+        Raises
+        ------
+        TypeError
+            if predictor doesn't have type LigandActivityPredictor (when the iteration starts)
         """
         if not isinstance(predictor, LigandActivityPredictor):
             raise TypeError(f"predictor should have type LigandActivityPredictor, was {type(predictor)}")

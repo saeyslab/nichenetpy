@@ -409,6 +409,10 @@ and this project adheres to [Semantic Versioning][].
 
 ## [Unreleased]
 
+### Changed
+
+- Docstrings list the errors the functions raise: the `ValueError` of `metrics.calculate_aupr`, `metrics.calculate_auroc`, `network.WeightedNetwork` and `prioritization.process_table_to_ic`, the `TypeError` of `metrics.precision_at_k`, `metrics.average_precision_at_k`, `metrics.ndcg_at_k`, `normalization.log_normalize` and `evaluation.EvaluationData.get_applicable_evaluation_datasets`, and the `KeyError` of `network.Network.mapping_iter`. `network.Network.__getitem__`, `gene_symbol.GeneAliasInfo.__getitem__` and `evaluation.EvaluationData.__setitem__` have a docstring.
+
 ### Fixed
 
 - Some `TypeError` messages named the wrong argument or didn't say what was expected: `visualization.visualize_ligand_signaling_graph` named `font_size` instead of `label_size`, `parameter_optimization.evaluate_model` named `settings` instead of `evaluation_data`, and `evaluation.EvaluationData` named `key` and `val` for a dict `obj` whose keys aren't str or whose values aren't dicts (it names the key and the data element now). `visualization.create_radar_plot` accepts a tuple or a list for `figsize`, its message and docstring said only a tuple. `utils.ncycle` showed the value of `it` instead of its type.

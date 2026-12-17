@@ -49,6 +49,24 @@ class GeneAliasInfo:
         return self._mapping.__str__()
 
     def __getitem__(self, key: str) -> tuple[str, int | None]:
+        """
+        The gene symbol and entrez id of the specified alias.
+
+        Parameters
+        ----------
+        key : str
+            the alias
+
+        Returns
+        -------
+        tuple
+            the gene symbol and the entrez id (None if unknown)
+
+        Raises
+        ------
+        KeyError
+            if key isn't a known alias
+        """
         try:
             return self._mapping[key]
         except KeyError as error:

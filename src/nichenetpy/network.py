@@ -69,6 +69,24 @@ class Network(Generic[GeneSymbol]):
         return self._mapping.__str__()
 
     def __getitem__(self, key: GeneSymbol) -> set[GeneSymbol]:
+        """
+        The "to" values that correspond with the specified "from" value.
+
+        Parameters
+        ----------
+        key : gene_t
+            the "from" value
+
+        Returns
+        -------
+        set
+            the "to" values in the mapping
+
+        Raises
+        ------
+        KeyError
+            if there is no link with key as "from" value
+        """
         return set(self.mapping_iter(key))
 
     def __len__(self) -> int:
@@ -126,6 +144,11 @@ class Network(Generic[GeneSymbol]):
         ------
         tuple
             the "to" values in the mapping
+
+        Raises
+        ------
+        KeyError
+            if there is no link with key as "from" value (when the iteration starts)
         """
         try:
             start, count = self._index[key]
@@ -279,6 +302,8 @@ class WeightedNetwork(Network[GeneSymbol]):
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if neither mapping nor filename is provided
 
     Attributes
     ----------
