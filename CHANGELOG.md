@@ -411,6 +411,8 @@ and this project adheres to [Semantic Versioning][].
 
 ### Changed
 
+- Two internal checks that can't fail are removed: the length checks of the trapezoid rule behind the AUPR (`metrics.calculate_aupr`, `metrics.calculate_evaluation_metrics`) and the `TypeError` around the conversion of the matrix to a sparse matrix in `wilcoxon.wilcoxon_rank_sum_test`.
+
 - `model_construction.construct_ligand_tf_matrix`: the second check of `algorithm` is removed, because the first one already rejects every other value.
 
 - `ann_utils.prepare_ann`: the docstring listed an `AnnError`, which the function doesn't raise, and the check for missing `var_names` is removed, because an AnnData object always has them. The docstring says what the function does.

@@ -22,10 +22,7 @@ def _rank_cells(
         # indexing series is slow and deprecated (warning is thrown)
         cell_groups = cell_groups.tolist()
     if not isinstance(mat, (csc_matrix, csc_array)):
-        try:
-            mat = csc_array(mat)
-        except TypeError as error:
-            raise TypeError(f"mat should be a 2-D np.ndarray or a sparse matrix/array, was {type(mat)}") from error
+        mat = csc_array(mat)
     if (mat.data == 0).any():
         # explicitly stored zeros would be ranked above the implicit zeros, remove them from a copy (the caller's
         # matrix is not changed)

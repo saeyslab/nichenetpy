@@ -44,11 +44,6 @@ def _auc_reverse(
     float
         the area under the curve
 
-    Raises
-    ------
-    ValueError
-        if x and y do not have matching length of at least 2
-
     Examples
     --------
     >>> _auc_reverse(
@@ -57,10 +52,6 @@ def _auc_reverse(
     )
     0.8851473922902493
     """
-    if len(x) != len(y):
-        raise ValueError("x and y should have the same length")
-    if len(x) < 2:
-        raise ValueError("x and y should have a length of at least 2")
     if type(x) is np.ndarray and type(y) is np.ndarray:
         return ((x[:-1] - x[1:]) * (y[1:] + y[:-1])).sum() / 2
     return sum((x[i - 1] - x[i]) * (y[i] + y[i - 1]) for i in range(1, len(x))) / 2
