@@ -407,6 +407,15 @@ and this project adheres to [Semantic Versioning][].
 
 - The wheels of 2.0.0, 2.0.1 and 2.0.2 on PyPI contain no code: `pip install nichenetpy` succeeds, but `import nichenetpy` raises `ModuleNotFoundError`. The sdist moved the package from `src/nichenetpy` to `nichenetpy`, and the wheel, which is built from the sdist, only looked for `src/nichenetpy`. The sdist keeps the `src` layout now. The build check in CI installs the wheel in a fresh environment and imports every module.
 
+## [Unreleased]
+
+### Fixed
+
+- Some `TypeError` messages named the wrong argument or didn't say what was expected: `visualization.visualize_ligand_signaling_graph` named `font_size` instead of `label_size`, `parameter_optimization.evaluate_model` named `settings` instead of `evaluation_data`, and `evaluation.EvaluationData` named `key` and `val` for a dict `obj` whose keys aren't str or whose values aren't dicts (it names the key and the data element now). `visualization.create_radar_plot` accepts a tuple or a list for `figsize`, its message and docstring said only a tuple. `utils.ncycle` showed the value of `it` instead of its type.
+
+- The `TypeError` messages of `io.write_ligand_target_matrix`, `io.write_sparse_matrix`, `io.write_network`, `io.write_weighted_network` and `utils.subset_matrix` follow the "<argument> should have type ..., was ..." form of the other messages; a name that isn't a gene symbol (str) is reported with the argument it comes from (`row_names`, `col_names`, `predictor.row_names`, `predictor.col_names` or `mapping`).
+
+[Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...HEAD
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/saeyslab/nichenetpy/compare/v2.0.0...v2.0.1

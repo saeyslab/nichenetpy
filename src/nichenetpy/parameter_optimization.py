@@ -160,7 +160,7 @@ def evaluate_model(
     if not isinstance(predictor, LigandActivityPredictor):
         raise TypeError(f"predictor should have type LigandActivityPredictor, was {type(predictor)}")
     if type(evaluation_data) is not EvaluationData:
-        raise TypeError(f"settings should have type EvaluationData, was {type(evaluation_data)}")
+        raise TypeError(f"evaluation_data should have type EvaluationData, was {type(evaluation_data)}")
     performances_target_prediction = {"setting": [], "ligand": []}
     for met in target_evaluation_metrics:
         performances_target_prediction[met] = []

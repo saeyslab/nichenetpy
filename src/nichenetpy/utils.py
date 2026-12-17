@@ -373,7 +373,7 @@ def subset_matrix(
         if cols is not None:
             output = output[:, cols]
     else:
-        raise TypeError(f"mat needs to be of type nichenet_matrix, not {type(mat)}")
+        raise TypeError(f"mat should have type nichenet_matrix, was {type(mat)}")
     return output
 
 
@@ -635,7 +635,7 @@ def ncycle(it: Iterable, n: int) -> Iterator:
         if the arguments have the wrong type
     """
     if not isinstance(it, Iterable):
-        raise TypeError(f"it should have type Iterable, was {it}")
+        raise TypeError(f"it should have type Iterable, was {type(it)}")
     if type(n) is not int:
         raise TypeError(f"n should have type int, was {type(n)}")
     # iterated n times

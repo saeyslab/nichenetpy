@@ -55,12 +55,12 @@ def _write_chunks(
             file.write(chunk)
 
 
-def _encode_names(names: Sequence[str]) -> bytes:
+def _encode_names(names: Sequence[str], arg_name: str) -> bytes:
     # the file formats store gene symbols, a model or network with int gene ids (or combinations of them) can't be written
     for name in names:
         if not isinstance(name, str):
             raise TypeError(
-                f"only gene symbols (str) can be written, got a name of type {type(name).__name__}: {name!r}"
+                f"{arg_name} should contain only gene symbols (str), contained {name!r} of type {type(name).__name__}"
             )
     # the names are separated by newlines, so a name can't contain one
     if any("\n" in name for name in names):
@@ -176,13 +176,15 @@ def write_ligand_target_matrix(
     if type(column_major) is not bool:
         raise TypeError(f"column_major should have type bool, was {type(column_major)}")
     if predictor is None:
-        validate_matrix_type(mat, f"expected a nichenet_matrix for mat, got {type(mat)}")
+        validate_matrix_type(mat, f"mat should have type nichenet_matrix, was {type(mat)}")
+        names_source = ""
     else:
         if not isinstance(predictor, LigandActivityPredictor):
-            raise TypeError(f"expected a LigandActivityPredictor for predictor, got {type(predictor)}")
+            raise TypeError(f"predictor should have type LigandActivityPredictor, was {type(predictor)}")
         mat = predictor.ligand_target_matrix
         row_names = predictor.row_names
         col_names = predictor.col_names
+        names_source = "predictor."
     row_names = _name_list(row_names, "row_names")
     col_names = _name_list(col_names, "col_names")
     _check_names_shape(row_names, col_names, mat.shape)  # type: ignore # mat can't be None at this point
@@ -190,8 +192,8 @@ def write_ligand_target_matrix(
         mat = mat.toarray(order="F" if column_major else "C")  # type: ignore # mat can't be None at this point
     _write_chunks(
         filename,
-        _encode_names(row_names),
-        _encode_names(col_names),
+        _encode_names(row_names, f"{names_source}row_names"),
+        _encode_names(col_names, f"{names_source}col_names"),
         # the reader assumes float64 data (np.frombuffer default), so other float types are converted
         # ravel returns a view (no copy) if the matrix is already in the requested order
         mat.astype(np.float64, copy=False).ravel(order=("F" if column_major else "C")),
@@ -290,8 +292,8 @@ def write_sparse_matrix(
     sparse_format = b"CSC" if isinstance(mat, (csc_matrix, csc_array)) else b"CSR"
     _write_chunks(
         filename,
-        _encode_names(row_names),
-        _encode_names(col_names),
+        _encode_names(row_names, "row_names"),
+        _encode_names(col_names, "col_names"),
         # the reader assumes float64 data (np.frombuffer default), so other float types are converted
         mat.data.astype(np.float64, copy=False),
         mat.indices.astype(np.int32, copy=False),
@@ -511,7 +513,7 @@ def write_network(filename: str, mapping: Iterable[tuple[str, str]]) -> None:
         data.extend(len(tos).to_bytes(length=_INT_SIZE))
         for to in tos:
             data.extend(name2id[to].to_bytes(length=id_size))
-    _write_chunks(filename, _encode_names(list(name2id)), data, header=id_size.to_bytes(_INT_SIZE))
+    _write_chunks(filename, _encode_names(list(name2id), "mapping"), data, header=id_size.to_bytes(_INT_SIZE))
 
 
 def write_weighted_network(filename: str, mapping: Iterable[tuple[str, str, float]]) -> None:
@@ -569,7 +571,7 @@ def write_weighted_network(filename: str, mapping: Iterable[tuple[str, str, floa
         for to, w in group:
             data.extend(name2id[to].to_bytes(length=id_size))
             data.extend(struct.pack("d", w))
-    _write_chunks(filename, _encode_names(list(name2id)), data, header=id_size.to_bytes(_INT_SIZE))
+    _write_chunks(filename, _encode_names(list(name2id), "mapping"), data, header=id_size.to_bytes(_INT_SIZE))
 
 
 def read_network(filename: str) -> list[tuple[str, str]]:

@@ -647,7 +647,7 @@ def visualize_ligand_signaling_graph(
     if type(arrow_size) is not int:
         raise TypeError(f"arrow_size should have type int, was {type(arrow_size)}")
     if type(label_size) is not int:
-        raise TypeError(f"font_size should have type int, was {type(label_size)}")
+        raise TypeError(f"label_size should have type int, was {type(label_size)}")
     if seed is not None and type(seed) is not int:
         raise TypeError(f"seed should have type int, was {type(seed)}")
     # the weights of duplicate links within a dataframe are summed (as in get_ligand_signaling_path), a link in both
@@ -1713,7 +1713,7 @@ def create_radar_plot(
         the labels of the values to be plotted (not a single str)
     cmap : str or Colormap
         the name of the color map
-    figsize : tuple of int
+    figsize : tuple or list of int
         the size of the figure
     max_val : float
         the largest possible value
@@ -1740,7 +1740,7 @@ def create_radar_plot(
     elif not isinstance(cmap, Colormap):
         raise TypeError(f"cmap should have type str or Colormap, was {type(cmap)}")
     if type(figsize) is not tuple and type(figsize) is not list:
-        raise TypeError(f"figsize should have type tuple, was {type(figsize)}")
+        raise TypeError(f"figsize should have type tuple or list, was {type(figsize)}")
     data = tuple(tuple(e) if not isinstance(e, Sequence) else e for e in data)
     # its len is needed
     if not isinstance(value_labels, Collection):

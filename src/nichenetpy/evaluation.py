@@ -112,9 +112,9 @@ class EvaluationData(Generic[GeneSymbol]):
 
     def __setitem__(self, key: str, val: dict[str, Any]) -> None:
         if type(key) is not str:
-            raise TypeError(f"key should have type str, was {type(key)}")
+            raise TypeError(f"the key of a data element should have type str, was {type(key)}")
         if not isinstance(val, dict):
-            raise TypeError(f"val should have type dict, was {type(val)}")
+            raise TypeError(f"a data element should have type dict, was {type(val)}")
         self._data[key] = self._validated(val, key)
 
     def _validated(self, item: dict[str, Any], key: str) -> dict[str, Any]:
