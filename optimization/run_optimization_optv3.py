@@ -1439,9 +1439,7 @@ def run_compare(args):
     solutions = load(args.solution, "solution")
     references = load(args.baseline, "reference")
     if set(solutions) != set(references):
-        raise ValueError(
-            f"the solution files are on {sorted(solutions)}, the reference files on {sorted(references)}"
-        )
+        raise ValueError(f"the solution files are on {sorted(solutions)}, the reference files on {sorted(references)}")
     is_baseline_model = all(
         res["model"] == "all weights 1" and res["hyperparameters"] == NNV2_HYPERPARAMETERS
         for _, res in references.values()

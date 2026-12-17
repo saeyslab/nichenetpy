@@ -50,8 +50,8 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
     This stops with an error if a dataset is assigned twice or not at all, or if the datasets of a ligand are in
     more than one part. It warns if a data source is missing from the evaluation data or if the folds are unbalanced.
 
-   Copy `split/optv3.json` and `split/optv3_data.pkl` to `$VSC_SCRATCH_VO_USER/nichenetpy/optv3/split/` and the
-   script to `$VSC_HOME/nichenetpy`.
+    Copy `split/optv3.json` and `split/optv3_data.pkl` to `$VSC_SCRATCH_VO_USER/nichenetpy/optv3/split/` and the
+    script to `$VSC_HOME/nichenetpy`.
 2. Check the margins, before any search (§9.1, point 9). The margins of the held-out test are fixed in advance: 10%
    of the baseline model's gain over a random ranking per objective (`--gain_fraction 0.1`; for the AUPR
    (corrected) the baseline model's mean score, for the NDCG its mean score minus the mean expected NDCG of a random
@@ -60,20 +60,20 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
    training data (each fold scored with its own direct links removed); only the spread of the differences is used,
    not how good nichenetr's model is:
 
-   ```
-   NETWORKS="gr_human_optimization.csv lr_network_human.csv lr_sig_human.csv"
-   python run_optimization_optv3.py score $NETWORKS --split split/optv3.json --on training \
-       --source_weights optimized_source_weights.csv --out results/nichenetr_training.json
-   python run_optimization_optv3.py score $NETWORKS --split split/optv3.json --on training \
-       --out results/baseline_training.json
-   python run_optimization_optv3.py compare --solution results/nichenetr_training.json \
-       --baseline results/baseline_training.json --gain_fraction 0.1 --power_target 0.9 \
-       --out results/margin_check.json
-   ```
+    ```
+    NETWORKS="gr_human_optimization.csv lr_network_human.csv lr_sig_human.csv"
+    python run_optimization_optv3.py score $NETWORKS --split split/optv3.json --on training \
+        --source_weights optimized_source_weights.csv --out results/nichenetr_training.json
+    python run_optimization_optv3.py score $NETWORKS --split split/optv3.json --on training \
+        --out results/baseline_training.json
+    python run_optimization_optv3.py compare --solution results/nichenetr_training.json \
+        --baseline results/baseline_training.json --gain_fraction 0.1 --power_target 0.9 \
+        --out results/margin_check.json
+    ```
 
-   `power_check` in the output gives, per objective, the margin in standard errors, the number needed for the
-   power target and whether the margin is large enough (the test result in that output means nothing here). If a
-   margin is too small, the margins are reconsidered with Ruth before the run.
+    `power_check` in the output gives, per objective, the margin in standard errors, the number needed for the
+    power target and whether the margin is large enough (the test result in that output means nothing here). If a
+    margin is too small, the margins are reconsidered with Ruth before the run.
 3. Run the searches: 5 held-out folds × 3 seeds (`outer` is the held-out fold; the other 4 are the training folds),
    and the final run on all training data with 3 seeds (it can run at the same time; it is only used if step 6
    decides so). Every search stops when it has converged (at least 500 trials, then less than 1% growth of the
@@ -104,18 +104,18 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
         $LOG/_standard_outer0_seed2.log --out results/outer0.json
     ```
 
-   The alternative settings that are compared on the held-out folds are replayed on the same logs, without new
-   searches: `--wsf_weights 0.5 0.5` (the weights of the stress function) and `--solution compromise` (the plain
-   compromise solution instead of the medoid).
+    The alternative settings that are compared on the held-out folds are replayed on the same logs, without new
+    searches: `--wsf_weights 0.5 0.5` (the weights of the stress function) and `--solution compromise` (the plain
+    compromise solution instead of the medoid).
 5. Score the solution of every pooled search of the outer loop on its held-out fold, and the baseline model (all
    weights 1) on the same fold; these scores are validation data:
 
-   ```
-   python run_optimization_optv3.py score $NETWORKS --split split/optv3.json --on fold:0 \
-       --params results/outer0.json --out results/outer0_fold0.json
-   python run_optimization_optv3.py score $NETWORKS --split split/optv3.json --on fold:0 \
-       --out results/all_ones_fold0.json
-   ```
+    ```
+    python run_optimization_optv3.py score $NETWORKS --split split/optv3.json --on fold:0 \
+        --params results/outer0.json --out results/outer0_fold0.json
+    python run_optimization_optv3.py score $NETWORKS --split split/optv3.json --on fold:0 \
+        --out results/all_ones_fold0.json
+    ```
 
 6. Choose the settings and decide whether the optimization is shipped, with the score files of all 5 held-out folds
    (fixed in advance: §9.1, points 8 and 9). Per ligand, `compare` takes the paired difference between the solutions
@@ -123,25 +123,25 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
    samples by default): statistical dominance is superiority on at least one objective (97.5% interval above 0) and
    non-inferiority on both (95% interval above −margin).
 
-   a. The shipping decision, against the baseline model, with the margins of step 2: the final model is the
-   solution of the final run if the solutions statistically dominate the baseline model; otherwise the baseline
-   model is shipped. The output gives the margins in score units (`margin`), for b:
+    a. The shipping decision, against the baseline model, with the margins of step 2: the final model is the
+    solution of the final run if the solutions statistically dominate the baseline model; otherwise the baseline
+    model is shipped. The output gives the margins in score units (`margin`), for b:
 
-   ```
-   python run_optimization_optv3.py compare --solution results/outer?_fold?.json \
-       --baseline results/all_ones_fold?.json --gain_fraction 0.1 --out results/compare.json
-   ```
+    ```
+    python run_optimization_optv3.py compare --solution results/outer?_fold?.json \
+        --baseline results/all_ones_fold?.json --gain_fraction 0.1 --out results/compare.json
+    ```
 
-   b. The choice between settings, one at a time (the weights of the stress function, then the medoid or the plain
-   compromise solution): the default setting is kept unless the solutions with the alternative statistically
-   dominate those with the default setting. `--baseline` gets the default setting's score files and `--margin` the
-   margins in score units of a; the settings chosen are used in the final run, and the shipping decision (a) uses the
-   solutions with the chosen settings:
+    b. The choice between settings, one at a time (the weights of the stress function, then the medoid or the plain
+    compromise solution): the default setting is kept unless the solutions with the alternative statistically
+    dominate those with the default setting. `--baseline` gets the default setting's score files and `--margin` the
+    margins in score units of a; the settings chosen are used in the final run, and the shipping decision (a) uses the
+    solutions with the chosen settings:
 
-   ```
-   python run_optimization_optv3.py compare --solution results/equal_weights_outer?_fold?.json \
-       --baseline results/outer?_fold?.json --margin <target margin> <ligand margin> --out results/compare_wsf.json
-   ```
+    ```
+    python run_optimization_optv3.py compare --solution results/equal_weights_outer?_fold?.json \
+        --baseline results/outer?_fold?.json --margin <target margin> <ligand margin> --out results/compare_wsf.json
+    ```
 
 7. Evaluate the final model and the baseline model once on the evaluation data (`--on evaluation`), at the very end;
    no decision follows from it.
