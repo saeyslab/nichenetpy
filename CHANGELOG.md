@@ -421,6 +421,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `utils.subset_matrix` checks the type of `mat` first. Without `rows` and `cols` it returned any object unchecked, and an object without a shape (e.g. a list) raised an `AttributeError` instead of the documented `TypeError`.
 
+- `io.write_ligand_target_matrix` checks the type of `filename`, as the other io functions do. `open()` takes an int as the descriptor of an open file, so an int filename wrote the matrix into that file and closed it.
+
 [Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...HEAD
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...v2.0.2

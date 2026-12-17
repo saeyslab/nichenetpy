@@ -341,6 +341,7 @@ def test_gene_info_convert(method, arg, value, match):
 @pytest.mark.parametrize(
     ("arg", "value", "match"),
     [
+        _case("filename", None),
         _case("predictor", np.zeros((2, 2))),
         _case("mat", [[0.1, 0.2], [0.3, 0.4]]),
         _case("row_names", {"g0", "g1"}),
@@ -366,6 +367,19 @@ def test_write_ligand_target_matrix(tmp_path, arg, value, match):
         "column_major": True,
     }
     _check(write_ligand_target_matrix, valid, arg, value, match)
+
+
+def test_write_ligand_target_matrix_int_filename(tmp_path):
+    # open() would take an int as the descriptor of an open file: the TypeError comes before anything is written
+    path = tmp_path / "other.bin"
+    with open(path, "wb") as other:
+        with pytest.raises(TypeError, match=r"^filename should have type str"):
+            write_ligand_target_matrix(
+                other.fileno(), mat=np.array([[0.1, 0.2]]), row_names=["g0"], col_names=["L1", "L2"]
+            )
+        assert not other.closed
+        other.write(b"still open")
+    assert path.read_bytes() == b"still open"
 
 
 @pytest.mark.parametrize(("arg", "value", "match"), [_case("filename", 5), _case("column_major", 1)])

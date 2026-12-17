@@ -173,6 +173,8 @@ def write_ligand_target_matrix(
         if a name contains a newline character
         if the only name is an empty string (it would be read back as no names)
     """
+    if not isinstance(filename, str):
+        raise TypeError(f"filename should have type str, was {type(filename)}")
     if type(column_major) is not bool:
         raise TypeError(f"column_major should have type bool, was {type(column_major)}")
     if predictor is None:
