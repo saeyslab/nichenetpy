@@ -362,12 +362,12 @@ and this project adheres to [Semantic Versioning][].
 - The docstring of `LigandActivityPredictor.matrix_density` documents the result for an empty ligand-target matrix (0 rows or 0 columns): nan, with a `RuntimeWarning` from numpy, as before.
 
 - Corrected docstrings and error messages, the behaviour is the same:
-  - `model_construction.construct_model_from_source_weights`: `ltf_cutoff` has no default (0.99 is the default of `construct_ligand_target_matrix`), and the model is always constructed with PPR (`damping_factor` and `ppr_implementation` mentioned an `algorithm` parameter that doesn't exist);
-  - `model_construction.construct_tf_target_matrix`: `standalone_output` keeps only the rows of the regulators (it described the ligand-tf matrix);
-  - `parameter_optimization.compute_evaluation_scores`: the summary (it said "Construct and evaluate the ligand-target matrix") and the `ValueError` and `KeyError` it raises;
-  - `prediction.LigandActivityPredictor.predict_single_cell_ligand_activities` returns a `pandas.DataFrame` (it said a dict);
-  - `wrappers.create_ligand_receptor_links_prioritization_circos_plot`: the keys of `colors` are the sender and receiver cell types (it said ligands, with 'General' and 'target'); the `TypeError` of `colors` in this function and in `create_ligand_links_circos_plot` says `dict[str, str]` instead of `dict[gene_t, str]`;
-  - `model_construction.apply_hub_correction`: a typo in the `TypeError` of `df`.
+    - `model_construction.construct_model_from_source_weights`: `ltf_cutoff` has no default (0.99 is the default of `construct_ligand_target_matrix`), and the model is always constructed with PPR (`damping_factor` and `ppr_implementation` mentioned an `algorithm` parameter that doesn't exist);
+    - `model_construction.construct_tf_target_matrix`: `standalone_output` keeps only the rows of the regulators (it described the ligand-tf matrix);
+    - `parameter_optimization.compute_evaluation_scores`: the summary (it said "Construct and evaluate the ligand-target matrix") and the `ValueError` and `KeyError` it raises;
+    - `prediction.LigandActivityPredictor.predict_single_cell_ligand_activities` returns a `pandas.DataFrame` (it said a dict);
+    - `wrappers.create_ligand_receptor_links_prioritization_circos_plot`: the keys of `colors` are the sender and receiver cell types (it said ligands, with 'General' and 'target'); the `TypeError` of `colors` in this function and in `create_ligand_links_circos_plot` says `dict[str, str]` instead of `dict[gene_t, str]`;
+    - `model_construction.apply_hub_correction`: a typo in the `TypeError` of `df`.
 
 - `model_construction.construct_ligand_tf_matrix` with `algorithm="SPL"` computes the link costs (1 / weight) with pandas instead of a Python loop, with the same results. A ligand-signaling link with weight 0, which only a network made by hand can contain (`construct_weighted_networks` drops sources with weight 0), counts as no link, as for `algorithm="PPR"`, instead of raising a `ZeroDivisionError`.
 

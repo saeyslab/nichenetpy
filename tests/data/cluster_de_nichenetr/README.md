@@ -11,18 +11,18 @@ nichenetr counterparts.
 > nichenetr are not needed to run it. The script documents where the values come from and is only run by hand, to
 > regenerate them after changing the data or the settings.
 
-| File                            | Content                                                                    |
-| ------------------------------- | -------------------------------------------------------------------------- |
-| `generate_reference.R`          | computes the reference values with nichenetr and writes the CSV files      |
-| `<geneset>_geneset.csv`         | the gene set of interest (`gene`)                                          |
-| `<geneset>_background.csv`      | the background expressed genes (`gene`)                                    |
-| `<geneset>_ligand_activities.csv` | the activities of all potential ligands (`test_ligand`, `auroc`, `aupr`, `aupr_corrected`, `pearson`) |
-| `<geneset>_ligand_target_links.csv` | the ligand-target links of the top 30 ligands (`ligand`, `target`, `weight`) |
-| `DE_vis_ligand_target.csv`      | `prepare_ligand_target_visualization` of the DE links (`cutoff = 0.33`), targets as rows |
-| `DE_vis_ligand_target_*_clusters.csv` | the clustering trees of its targets and ligands: one row per merge (`height`, `members` separated by `\|`) |
-| `DE_ligand_receptor_links.csv`  | the ligand-receptor links of the top ligands (`from`, `to`, `weight`)      |
-| `DE_vis_ligand_receptor.csv`    | `prepare_ligand_receptor_visualization` of these links (`order_hclust = "both"`), receptors as rows |
-| `DE_vis_ligand_receptor_*_clusters.csv` | the clustering trees of its receptors and ligands, as above |
+| File                                    | Content                                                                                                    |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `generate_reference.R`                  | computes the reference values with nichenetr and writes the CSV files                                      |
+| `<geneset>_geneset.csv`                 | the gene set of interest (`gene`)                                                                          |
+| `<geneset>_background.csv`              | the background expressed genes (`gene`)                                                                    |
+| `<geneset>_ligand_activities.csv`       | the activities of all potential ligands (`test_ligand`, `auroc`, `aupr`, `aupr_corrected`, `pearson`)      |
+| `<geneset>_ligand_target_links.csv`     | the ligand-target links of the top 30 ligands (`ligand`, `target`, `weight`)                               |
+| `DE_vis_ligand_target.csv`              | `prepare_ligand_target_visualization` of the DE links (`cutoff = 0.33`), targets as rows                   |
+| `DE_vis_ligand_target_*_clusters.csv`   | the clustering trees of its targets and ligands: one row per merge (`height`, `members` separated by `\|`) |
+| `DE_ligand_receptor_links.csv`          | the ligand-receptor links of the top ligands (`from`, `to`, `weight`)                                      |
+| `DE_vis_ligand_receptor.csv`            | `prepare_ligand_receptor_visualization` of these links (`order_hclust = "both"`), receptors as rows        |
+| `DE_vis_ligand_receptor_*_clusters.csv` | the clustering trees of its receptors and ligands, as above                                                |
 
 The left/right order of two merged branches is a convention that differs between R's `hclust` and scipy, so the test
 doesn't compare the order itself: it checks that every cluster of nichenetr's tree that was merged at a unique height

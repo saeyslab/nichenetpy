@@ -8,9 +8,9 @@ nichenetr's `construct_ligand_target_matrix(secondary_targets = TRUE)` on the sa
 > nichenetr are not needed to run it. The script documents where the values come from and is only run by hand
 > (`Rscript generate_reference.R`, from this directory), to regenerate them after changing the network or the settings.
 
-| File                                     | Content                                                                    |
-| ---------------------------------------- | -------------------------------------------------------------------------- |
-| `generate_reference.R`                   | computes the matrices with nichenetr and writes the CSV files              |
+| File                                           | Content                                                                       |
+| ---------------------------------------------- | ----------------------------------------------------------------------------- |
+| `generate_reference.R`                         | computes the matrices with nichenetr and writes the CSV files                 |
 | `secondary_<algorithm>_cutoff<ltf_cutoff>.csv` | the ligand-target matrix (genes as rows, the ligands `L` and `L2` as columns) |
 
 The network is small and written in the script and the test: the ligand-signaling and gene regulatory networks of the
