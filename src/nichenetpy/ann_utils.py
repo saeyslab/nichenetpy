@@ -109,7 +109,7 @@ def subset_ann(
         raise TypeError(f"ann should be of type AnnData, was {type(ann)}")
     if not isinstance(ann.obs, pd.DataFrame):
         raise TypeError(f"ann.obs should be of type pandas.DataFrame, was {type(ann.obs)}")
-    if val_col is not None and type(val_col) is not str:
+    if val_col is not None and not isinstance(val_col, str):
         raise TypeError(f"val_col should be of type str, was {type(val_col)}")
     if genes is not None:
         _check_iterable(genes, "genes", "gene symbols")

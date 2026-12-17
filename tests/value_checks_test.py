@@ -600,6 +600,27 @@ def test_run_nichenet_prioritization_table_without_senders():
         )
 
 
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        pytest.param({"expression_pct": 1.5}, "expression_pct should be between 0 and 1, was 1.5", id="expression_pct"),
+        pytest.param(
+            {"target_evaluation_metric": "pearsonr"},
+            "target_evaluation_metric should be 'aupr', 'aupr_corrected', 'auroc' or 'pearson', was 'pearsonr'",
+            id="target_evaluation_metric",
+        ),
+    ],
+)
+@pytest.mark.parametrize("wrapper", ["run_nichenet", "run_nichenet_cluster_de"])
+def test_run_nichenet_arguments(wrapper, overrides, message):
+    network = LigandReceptorNetwork([("L1", "g0"), ("L2", "g1")])
+    with pytest.raises(ValueError, match=_match(message)):
+        if wrapper == "run_nichenet":
+            run_nichenet(_ann(), _predictor(), network, "R", "group", "A", "B", **overrides)
+        else:
+            run_nichenet_cluster_de(_ann(), _predictor(), network, "R", "S", **overrides)
+
+
 def test_run_nichenet_cluster_de_geneset():
     with pytest.raises(ValueError, match=_match("geneset should be 'DE', 'up' or 'down', was all")):
         run_nichenet_cluster_de(

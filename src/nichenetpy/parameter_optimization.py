@@ -86,7 +86,7 @@ def _average_performances(
         [
             any(
                 ligand in true_ligand
-                if isinstance(true_ligand, Sequence) and type(true_ligand) is not str
+                if isinstance(true_ligand, Sequence) and not isinstance(true_ligand, str)
                 else ligand == true_ligand
                 for ligand in (
                     ligand_oi if isinstance(ligand_oi, Iterable) and not isinstance(ligand_oi, str) else (ligand_oi,)

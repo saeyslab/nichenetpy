@@ -180,14 +180,14 @@ def wilcoxon_rank_sum_test(
     """
     if type(ann) is not AnnData:
         raise TypeError(f"ann should have type AnnData, was {type(ann)}")
-    if type(groupby) is not str:
+    if not isinstance(groupby, str):
         raise TypeError(f"groupby should have type str, was {type(groupby)}")
     if type(as_dataframe) is not bool:
         raise TypeError(f"as_dataframe should have type bool, was {type(as_dataframe)}")
     if type(tie_correction) is not bool:
         raise TypeError(f"tie_correction should have type bool, was {type(tie_correction)}")
     if layer is not None:
-        if type(layer) is not str:
+        if not isinstance(layer, str):
             raise TypeError(f"layer should have type str, was {type(layer)}")
         if layer not in ann.layers:
             raise ValueError(f"There is no layer '{layer}' in the AnnData object")

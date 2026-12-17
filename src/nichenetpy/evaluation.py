@@ -111,7 +111,7 @@ class EvaluationData(Generic[GeneSymbol]):
         return self._data[key]
 
     def __setitem__(self, key: str, val: dict[str, Any]) -> None:
-        if type(key) is not str:
+        if not isinstance(key, str):
             raise TypeError(f"the key of a data element should have type str, was {type(key)}")
         if not isinstance(val, dict):
             raise TypeError(f"a data element should have type dict, was {type(val)}")
@@ -157,7 +157,7 @@ class EvaluationData(Generic[GeneSymbol]):
             raise TypeError(f"item should have type dict, was {type(item)}")
         if self._key_name not in item:
             raise ValueError(f"item should have a '{self._key_name}' key")
-        if type(item[self._key_name]) is not str:
+        if not isinstance(item[self._key_name], str):
             raise ValueError(f"'{self._key_name}' does not map to a string")
         self._data[item[self._key_name]] = self._validated(item, item[self._key_name])
 
@@ -462,7 +462,7 @@ def evaluate_single_importances_ligand_prediction(
     target_evaluation_metrics = _as_metrics(target_evaluation_metrics, "target_evaluation_metrics")
     if type(importances) is not pd.DataFrame:
         raise TypeError(f"importances should have type pandas.DataFrame, was {type(importances)}")
-    if type(group) is not str:
+    if not isinstance(group, str):
         raise TypeError(f"group should have type str, was {type(group)}")
     importances = importances[importances["setting"] == group]
     added = is_ligand_active(importances)

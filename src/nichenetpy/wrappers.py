@@ -187,6 +187,40 @@ def _senders(sender_celltypes: Iterable[str] | str | None) -> Iterable[str] | No
     return sender_celltypes
 
 
+def _check_common_arguments(
+    predictor: LigandActivityPredictor[str],
+    lr_network: LigandReceptorNetwork[str],
+    max_pval_adj: float,
+    expression_pct: float,
+    targets_top_n: int,
+    lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None,
+    target_evaluation_metric: target_eval_metric_t,
+) -> None:
+    # the arguments that run_nichenet and run_nichenet_cluster_de share, checked before the analysis starts so that a
+    # message names the argument as the caller passed it (and not the parameter of an inner function)
+    if not isinstance(predictor, LigandActivityPredictor):
+        raise TypeError(f"predictor should have type LigandActivityPredictor, was {type(predictor)}")
+    if not isinstance(lr_network, LigandReceptorNetwork):
+        raise TypeError(f"lr_network should have type LigandReceptorNetwork, was {type(lr_network)}")
+    if not isinstance(max_pval_adj, Number):
+        raise TypeError(f"max_pval_adj should have type float, was {type(max_pval_adj)}")
+    if not isinstance(expression_pct, Number):
+        raise TypeError(f"expression_pct should have type float, was {type(expression_pct)}")
+    if not 0 <= expression_pct <= 1:
+        raise ValueError(f"expression_pct should be between 0 and 1, was {expression_pct}")
+    if type(targets_top_n) is not int:
+        raise TypeError(f"targets_top_n should have type int, was {type(targets_top_n)}")
+    if lfc_denormalize is not None and not callable(lfc_denormalize):
+        raise TypeError(f"lfc_denormalize should be a Callable or None, was {type(lfc_denormalize)}")
+    if not isinstance(target_evaluation_metric, str):
+        raise TypeError(f"target_evaluation_metric should have type str, was {type(target_evaluation_metric)}")
+    if target_evaluation_metric not in ("aupr", "aupr_corrected", "auroc", "pearson"):
+        raise ValueError(
+            "target_evaluation_metric should be 'aupr', 'aupr_corrected', 'auroc' or 'pearson', "
+            f"was {target_evaluation_metric!r}"
+        )
+
+
 def _ligands_in_model(
     potential_ligands: set[GeneSymbol], predictor: LigandActivityPredictor[GeneSymbol]
 ) -> set[GeneSymbol]:
@@ -340,9 +374,38 @@ def run_nichenet(
 
     Raises
     ------
+    TypeError
+        if the arguments have the wrong type
     ValueError
-        if get_prioritization_table is True and sender_celltypes is not provided
+        if get_prioritization_table is True and sender_celltypes is not provided, if expression_pct isn't between 0 and
+        1 or if target_evaluation_metric isn't 'aupr', 'aupr_corrected', 'auroc' or 'pearson'
     """
+    _check_common_arguments(
+        predictor, lr_network, max_pval_adj, expression_pct, targets_top_n, lfc_denormalize, target_evaluation_metric
+    )
+    for name, value in (
+        ("receiver", receiver),
+        ("condition_col", condition_col),
+        ("condition_oi", condition_oi),
+        ("condition_ref", condition_ref),
+    ):
+        if not isinstance(value, str):
+            raise TypeError(f"{name} should have type str, was {type(value)}")
+    if not isinstance(min_abs_lfc, Number):
+        raise TypeError(f"min_abs_lfc should have type float, was {type(min_abs_lfc)}")
+    if type(ligands_top_n) is not int:
+        raise TypeError(f"ligands_top_n should have type int, was {type(ligands_top_n)}")
+    for name, value in (
+        ("get_ltl", get_ltl),
+        ("get_lfc", get_lfc),
+        ("get_prioritization_table", get_prioritization_table),
+        ("case_control", case_control),
+        ("use_scanpy", use_scanpy),
+    ):
+        if type(value) is not bool:
+            raise TypeError(f"{name} should have type bool, was {type(value)}")
+    if lr_sig is not None and not isinstance(lr_sig, WeightedNetwork):
+        raise TypeError(f"lr_sig should have type WeightedNetwork or None, was {type(lr_sig)}")
     sender_celltypes = _senders(sender_celltypes)
     # iterated up to four times and passed to generate_info_tables, which needs a Sequence: anything else (e.g. a
     # generator or a set) is stored in a list
@@ -523,8 +586,8 @@ def run_nichenet_cluster_de(
         the minimum fraction of the cells of a cell type that must express a gene for it to be considered expressed
         (receiver and sender genes); also used as `min_pct` for the differential expression: genes are only tested if
         they're expressed in at least this fraction of the cells of one of the compared groups
-    ligands_top_n : int
-        the amount of ligands that are considered to be the best upstream ligands
+    ligands_top_n : int or None
+        the amount of ligands that are considered to be the best upstream ligands (None: all ligands)
     targets_top_n : int
         the number of target genes to consider per ligand when performing the target gene inference
     lfc_denormalize : Callable or None
@@ -561,10 +624,23 @@ def run_nichenet_cluster_de(
 
     Raises
     ------
+    TypeError
+        if the arguments have the wrong type
     ValueError
-        if geneset is not "DE", "up" or "down"
+        if geneset is not "DE", "up" or "down", if expression_pct isn't between 0 and 1 or if target_evaluation_metric
+        isn't 'aupr', 'aupr_corrected', 'auroc' or 'pearson'
     """
-    if type(geneset) is not str:
+    _check_common_arguments(
+        predictor, lr_network, max_pval_adj, expression_pct, targets_top_n, lfc_denormalize, target_evaluation_metric
+    )
+    for name, value in (("receiver_affected", receiver_affected), ("receiver_reference", receiver_reference)):
+        if not isinstance(value, str):
+            raise TypeError(f"{name} should have type str, was {type(value)}")
+    if not isinstance(lfc_cutoff, Number):
+        raise TypeError(f"lfc_cutoff should have type float, was {type(lfc_cutoff)}")
+    if ligands_top_n is not None and type(ligands_top_n) is not int:
+        raise TypeError(f"ligands_top_n should have type int or None, was {type(ligands_top_n)}")
+    if not isinstance(geneset, str):
         raise TypeError(f"geneset should have type str, was {type(geneset)}")
     elif geneset not in ("DE", "up", "down"):
         raise ValueError(f"geneset should be 'DE', 'up' or 'down', was {geneset}")
@@ -1171,7 +1247,7 @@ def create_ligand_links_circos_plot(
         raise TypeError(f"circos_links should have type pandas.DataFrame, was {type(circos_links)}")
     if not isinstance(colors, dict):
         raise TypeError(f"colors should have type dict[str, str], was {type(colors)}")
-    if type(dest_name) is not str:
+    if not isinstance(dest_name, str):
         raise TypeError(f"dest_name should have type str, was {type(dest_name)}")
     if not isinstance(inter_space, Number):
         raise TypeError(f"inter_space should have type float, was {type(inter_space)}")

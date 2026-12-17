@@ -37,7 +37,7 @@ from nichenetpy.normalization import scale_quantile, scale_quantile_adapted, sca
 from nichenetpy.prediction import LigandActivityPredictor
 from nichenetpy.utils import subset_matrix
 from nichenetpy.visualization import create_radar_plot, heatmap_1d, heatmap_2d
-from nichenetpy.wrappers import run_nichenet
+from nichenetpy.wrappers import run_nichenet, run_nichenet_cluster_de
 
 
 @pytest.fixture(autouse=True)
@@ -159,6 +159,11 @@ def test_get_expressed_genes_celltypes_same_as_list(container):
     assert get_expressed_genes(container(["A", "C"]), _ann(), pct=0.5) == expected
 
 
+def test_get_expressed_genes_numpy_str_same_as_str():
+    # a numpy str (an element of a numpy array of cell types) is a single cell type
+    assert get_expressed_genes(np.str_("A"), _ann(), pct=0.5) == get_expressed_genes("A", _ann(), pct=0.5)
+
+
 def test_get_expressed_genes_x_same_as_layer():
     expected = get_expressed_genes(["A", "B"], _ann(), pct=0.5, layer="data")
     assert get_expressed_genes(["A", "B"], _ann(), pct=0.5, layer=None) == expected
@@ -208,6 +213,14 @@ def test_get_lfc_celltype_features_same_as_list(container):
     expected = get_lfc_celltype(_ann(), "A", "condition", "x", "y", "data", features=["g2", "g0"])
     result = get_lfc_celltype(_ann(), "A", "condition", "x", "y", "data", features=container(["g2", "g0"]))
     assert result[0] == expected[0] == ["g2", "g0"]
+    assert result[1] == pytest.approx(expected[1])
+
+
+def test_get_lfc_celltype_numpy_str_same_as_str():
+    # a numpy str (an element of a numpy array of cell types) is a cell type
+    expected = get_lfc_celltype(_ann(), "A", "condition", "x", "y", "data")
+    result = get_lfc_celltype(_ann(), np.str_("A"), "condition", "x", "y", "data")
+    assert result[0] == expected[0]
     assert result[1] == pytest.approx(expected[1])
 
 
@@ -636,11 +649,51 @@ def test_run_nichenet_single_sender_str_same_as_list():
 
 @pytest.mark.parametrize(
     "container",
-    [tuple, pd.Index, lambda values: (value for value in values)],
-    ids=["tuple", "Index", "generator"],
+    [tuple, np.array, pd.Index, lambda values: (value for value in values)],
+    ids=["tuple", "ndarray", "Index", "generator"],
 )
 def test_run_nichenet_senders_same_as_list(container):
     _assert_nichenet_output_equal(_run_nichenet(container(["S1", "S2"])), _run_nichenet(["S1", "S2"]))
+
+
+@pytest.mark.parametrize("arg", ["receiver", "condition_col", "condition_oi", "condition_ref"])
+def test_run_nichenet_numpy_str_same_as_str(arg):
+    # a numpy str (e.g. an element of a numpy array of cell types or conditions) is a str
+    args = {"receiver": "R", "condition_col": "condition", "condition_oi": "case", "condition_ref": "ctrl"}
+    results = []
+    for value in (args[arg], np.str_(args[arg])):
+        ann, predictor, links, lr_sig = _nichenet_inputs()
+        kwargs = {**args, arg: value}
+        results.append(
+            run_nichenet(
+                ann,
+                predictor,
+                LigandReceptorNetwork(links),
+                sender_celltypes=["S1"],
+                lr_sig=lr_sig,
+                get_lfc=True,
+                **kwargs,
+            )
+        )
+    _assert_nichenet_output_equal(results[1], results[0])
+
+
+def _run_nichenet_cluster_de(sender_celltypes):
+    # the receiver cells split in two clusters by condition: R_case (affected) and R_ctrl (reference)
+    ann, predictor, links, _ = _nichenet_inputs()
+    celltypes = ann.obs["celltype"].tolist()
+    conditions = ann.obs["condition"].tolist()
+    ann.obs["celltype"] = [f"R_{c}" if t == "R" else t for t, c in zip(celltypes, conditions, strict=True)]
+    return run_nichenet_cluster_de(
+        ann, predictor, LigandReceptorNetwork(links), "R_case", "R_ctrl", sender_celltypes=sender_celltypes
+    )
+
+
+@pytest.mark.parametrize("container", [tuple, np.array, pd.Index], ids=["tuple", "ndarray", "Index"])
+def test_run_nichenet_cluster_de_senders_same_as_list(container):
+    expected = _run_nichenet_cluster_de(["S1", "S2"])
+    assert len(expected["best_upstream_ligands"]) > 0
+    _assert_nichenet_output_equal(_run_nichenet_cluster_de(container(["S1", "S2"])), expected)
 
 
 @pytest.mark.parametrize("senders", [None, ["S1", "S2"]], ids=["sender-agnostic", "sender-focused"])

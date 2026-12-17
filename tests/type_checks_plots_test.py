@@ -18,6 +18,7 @@ import pytest
 from anndata import AnnData
 from scipy.sparse import csr_matrix
 
+from nichenetpy.network import LigandReceptorNetwork, WeightedNetwork
 from nichenetpy.prediction import LigandActivityPredictor
 from nichenetpy.visualization import (
     assign_ligands_to_celltype,
@@ -38,6 +39,8 @@ from nichenetpy.wrappers import (
     create_ligand_links_circos_plot,
     create_ligand_receptor_links_prioritization_circos_plot,
     normalize_single_cell_ligand_activities,
+    run_nichenet,
+    run_nichenet_cluster_de,
 )
 
 
@@ -361,3 +364,95 @@ def test_calculate_fraction_top_predicted_fisher(arg, value):
 )
 def test_normalize_single_cell_ligand_activities(arg, value):
     _check(normalize_single_cell_ligand_activities, {}, arg, value)
+
+
+def _nichenet_args():
+    # receiver R (cells of the conditions case and ctrl; also the clusters R_case and R_ctrl in "cluster") and sender S
+    obs = pd.DataFrame(
+        {
+            "celltype": ["R", "R", "R", "R", "S", "S"],
+            "cluster": ["R_case", "R_ctrl", "R_case", "R_ctrl", "S", "S"],
+            "condition": ["case", "ctrl", "case", "ctrl", "case", "ctrl"],
+        },
+        index=[f"cell{i}" for i in range(6)],
+    )
+    mat = np.array(
+        [[1.0, 2.0, 0.0], [1.0, 0.0, 0.0], [2.0, 3.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 2.0], [0.0, 0.0, 1.0]]
+    )
+    ann = AnnData(X=mat.copy(), obs=obs, var=pd.DataFrame(index=["R1", "t0", "L1"]))
+    ann.layers["data"] = mat.copy()
+    predictor = LigandActivityPredictor(np.asfortranarray([[0.2], [0.9], [0.1]]), ["R1", "t0", "L1"], ["L1"])
+    return {"ann": ann, "predictor": predictor, "lr_network": LigandReceptorNetwork([("L1", "R1")])}
+
+
+@pytest.mark.parametrize(
+    ("arg", "value"),
+    [
+        pytest.param("ann", np.zeros((6, 3)), id="ann"),
+        pytest.param("predictor", np.zeros((3, 1)), id="predictor"),
+        pytest.param("lr_network", [("L1", "R1")], id="lr_network"),
+        pytest.param("receiver", 5, id="receiver"),
+        pytest.param("condition_col", 5, id="condition_col"),
+        pytest.param("condition_oi", 5, id="condition_oi"),
+        pytest.param("condition_ref", 5, id="condition_ref"),
+        pytest.param("sender_celltypes", 5, id="sender_celltypes"),
+        pytest.param("layer", 5, id="layer"),
+        pytest.param("celltype_col", 5, id="celltype_col"),
+        pytest.param("max_pval_adj", "0.05", id="max_pval_adj"),
+        pytest.param("min_abs_lfc", "0.25", id="min_abs_lfc"),
+        pytest.param("expression_pct", "0.1", id="expression_pct"),
+        pytest.param("ligands_top_n", 1.5, id="ligands_top_n"),
+        pytest.param("targets_top_n", 1.5, id="targets_top_n"),
+        pytest.param("lr_sig", [("L1", "R1", 1.0)], id="lr_sig"),
+        pytest.param("get_ltl", 1, id="get_ltl"),
+        pytest.param("get_lfc", 1, id="get_lfc"),
+        pytest.param("get_prioritization_table", 1, id="get_prioritization_table"),
+        pytest.param("case_control", 1, id="case_control"),
+        pytest.param("use_scanpy", 1, id="use_scanpy"),
+        pytest.param("lfc_denormalize", 5, id="lfc_denormalize"),
+        pytest.param("target_evaluation_metric", 5, id="target_evaluation_metric"),
+    ],
+)
+def test_run_nichenet(arg, value):
+    valid = {
+        **_nichenet_args(),
+        "receiver": "R",
+        "condition_col": "condition",
+        "condition_oi": "case",
+        "condition_ref": "ctrl",
+        "sender_celltypes": ["S"],
+        "lr_sig": WeightedNetwork([("L1", "R1", 1.0)]),
+    }
+    _check(run_nichenet, valid, arg, value)
+
+
+@pytest.mark.parametrize(
+    ("arg", "value"),
+    [
+        pytest.param("ann", np.zeros((6, 3)), id="ann"),
+        pytest.param("predictor", np.zeros((3, 1)), id="predictor"),
+        pytest.param("lr_network", [("L1", "R1")], id="lr_network"),
+        pytest.param("receiver_affected", 5, id="receiver_affected"),
+        pytest.param("receiver_reference", 5, id="receiver_reference"),
+        pytest.param("sender_celltypes", 5, id="sender_celltypes"),
+        pytest.param("layer", 5, id="layer"),
+        pytest.param("celltype_col", 5, id="celltype_col"),
+        pytest.param("max_pval_adj", "0.05", id="max_pval_adj"),
+        pytest.param("lfc_cutoff", "0.25", id="lfc_cutoff"),
+        pytest.param("expression_pct", "0.1", id="expression_pct"),
+        pytest.param("ligands_top_n", 1.5, id="ligands_top_n"),
+        pytest.param("targets_top_n", 1.5, id="targets_top_n"),
+        pytest.param("lfc_denormalize", 5, id="lfc_denormalize"),
+        pytest.param("geneset", 5, id="geneset"),
+        pytest.param("target_evaluation_metric", 5, id="target_evaluation_metric"),
+    ],
+)
+def test_run_nichenet_cluster_de(arg, value):
+    valid = {
+        **_nichenet_args(),
+        "receiver_affected": "R_case",
+        "receiver_reference": "R_ctrl",
+        "sender_celltypes": ["S"],
+        "celltype_col": "cluster",
+    }
+    _check(run_nichenet_cluster_de, valid, arg, value)

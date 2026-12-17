@@ -229,7 +229,7 @@ def read_ligand_target_matrix(
     ValueError
         if the file is truncated
     """
-    if type(filename) is not str:
+    if not isinstance(filename, str):
         raise TypeError(f"filename should have type str, was {type(filename)}")
     if type(column_major) is not bool:
         raise TypeError(f"column_major should have type bool, was {type(column_major)}")
@@ -276,7 +276,7 @@ def write_sparse_matrix(
         if a name contains a newline character
         if the only name is an empty string (it would be read back as no names)
     """
-    if type(filename) is not str:
+    if not isinstance(filename, str):
         raise TypeError(f"filename should have type str, was {type(filename)}")
     if not isinstance(mat, (csc_matrix, csr_matrix, csc_array, csr_array)):
         raise TypeError(f"mat should have type csc_matrix, csr_matrix, csc_array or csr_array, was {type(mat)}")
@@ -387,7 +387,7 @@ def read_csc_matrix(
         if the file contains a matrix in the other format (read it with `read_csr_matrix`) or has an unknown version
         if the file is truncated
     """
-    if type(filename) is not str:
+    if not isinstance(filename, str):
         raise TypeError(f"filename should have type str, was {type(filename)}")
     if type(sparse_array) is not bool:
         raise TypeError(f"sparse_array should have type bool, was {type(sparse_array)}")
@@ -446,7 +446,7 @@ def read_csr_matrix(
         if the file contains a matrix in the other format (read it with `read_csc_matrix`) or has an unknown version
         if the file is truncated
     """
-    if type(filename) is not str:
+    if not isinstance(filename, str):
         raise TypeError(f"filename should have type str, was {type(filename)}")
     if type(sparse_array) is not bool:
         raise TypeError(f"sparse_array should have type bool, was {type(sparse_array)}")
@@ -491,7 +491,7 @@ def write_network(filename: str, mapping: Iterable[tuple[str, str]]) -> None:
     0.9 s, read 0.4 s vs write 0.9 s, read 0.6 s), as this function and `read_network` loop over the links in Python.
     Unlike pickle files, these files don't execute code when they are read, so files from other sources are safe to read.
     """
-    if type(filename) is not str:
+    if not isinstance(filename, str):
         raise TypeError(f"filename should have type str, was {type(filename)}")
     if isinstance(mapping, str) or not isinstance(mapping, Iterable):
         raise TypeError(f"mapping should be an Iterable of tuple[str, str], was {type(mapping)}")
@@ -548,7 +548,7 @@ def write_weighted_network(filename: str, mapping: Iterable[tuple[str, str, floa
     `read_weighted_network` loop over the links in Python. Unlike pickle files, these files don't execute code when they
     are read, so files from other sources are safe to read.
     """
-    if type(filename) is not str:
+    if not isinstance(filename, str):
         raise TypeError(f"filename should have type str, was {type(filename)}")
     if isinstance(mapping, str) or not isinstance(mapping, Iterable):
         raise TypeError(f"mapping should be an Iterable of tuple[str, str, float], was {type(mapping)}")
@@ -593,7 +593,7 @@ def read_network(filename: str) -> list[tuple[str, str]]:
     TypeError
         if the arguments have the wrong type
     """
-    if type(filename) is not str:
+    if not isinstance(filename, str):
         raise TypeError(f"filename should have type str, was {type(filename)}")
     with open(filename, "rb") as file:
         id_size = int.from_bytes(file.read(_INT_SIZE))
@@ -633,7 +633,7 @@ def read_weighted_network(filename: str) -> list[tuple[str, str, float]]:
     TypeError
         if the arguments have the wrong type
     """
-    if type(filename) is not str:
+    if not isinstance(filename, str):
         raise TypeError(f"filename should have type str, was {type(filename)}")
     with open(filename, "rb") as file:
         id_size = int.from_bytes(file.read(_INT_SIZE))

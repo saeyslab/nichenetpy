@@ -738,13 +738,13 @@ def group_metrics(
     """
     if type(ann) is not AnnData:
         raise TypeError(f"ann should be of type AnnData, was {type(ann)}")
-    if type(groupby) is not str:
+    if not isinstance(groupby, str):
         raise TypeError(f"groupby should be of type str, was {type(groupby)}")
-    if group_oi is not None and type(group_oi) is not str:
+    if group_oi is not None and not isinstance(group_oi, str):
         raise TypeError(f"group_oi should be of type str, was {type(group_oi)}")
-    if group_ref is not None and type(group_ref) is not str:
+    if group_ref is not None and not isinstance(group_ref, str):
         raise TypeError(f"group_ref should be of type str, was {type(group_ref)}")
-    if type(layer) is not str:
+    if not isinstance(layer, str):
         raise TypeError(f"layer should be of type str, was {type(layer)}")
     if not isinstance(lfc_pseudocount, Number):
         raise TypeError(f"lfc_pseudocount should be of type float, was {type(lfc_pseudocount)}")

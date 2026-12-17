@@ -57,7 +57,7 @@ class Network(Generic[GeneSymbol]):
             # mustn't be shared (sorting is stable and fast for a list that's already sorted)
             self._mapping = sorted(mapping, key=lambda x: x[0])  # type: ignore
         elif filename is not None:
-            if type(filename) is not str:
+            if not isinstance(filename, str):
                 raise TypeError(f"filename should have type str, was {type(filename)}")
             self._mapping = sorted(read_network(filename), key=lambda x: x[0])  # type: ignore # if filename is None then self._mapping has type list[tuple[str, str]]
         else:
@@ -312,7 +312,7 @@ class WeightedNetwork(Network[GeneSymbol]):
             # a sorted copy (see Network)
             self._mapping = sorted(mapping, key=lambda x: x[0])  # type: ignore
         elif filename is not None:
-            if type(filename) is not str:
+            if not isinstance(filename, str):
                 raise TypeError(f"filename should have type str, was {type(filename)}")
             self._mapping = sorted(read_weighted_network(filename), key=lambda x: x[0])  # type: ignore # if filename is None then self._mapping has type list[tuple[str, str, float]]
         else:

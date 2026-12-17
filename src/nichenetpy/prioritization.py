@@ -74,13 +74,13 @@ def calculate_de(
     """
     if type(ann) is not AnnData:
         raise TypeError(f"ann should have type AnnData, was {type(ann)}")
-    if type(celltype_col) is not str:
+    if not isinstance(celltype_col, str):
         raise TypeError(f"celltype_col should have type str, was {type(celltype_col)}")
-    if type(condition_oi) is not str:
+    if not isinstance(condition_oi, str):
         raise TypeError(f"condition_oi should have type str, was {type(condition_oi)}")
-    if type(condition_col) is not str:
+    if not isinstance(condition_col, str):
         raise TypeError(f"condition_col should have type str, was {type(condition_col)}")
-    if type(layer) is not str:
+    if not isinstance(layer, str):
         raise TypeError(f"layer should have type str, was {type(layer)}")
     if features is not None:
         _check_iterable(features, "features", "gene symbols")
@@ -199,13 +199,13 @@ def get_avg_exp(
     """
     if type(ann) is not AnnData:
         raise TypeError(f"ann should have type AnnData, was {type(ann)}")
-    if type(celltype_col) is not str:
+    if not isinstance(celltype_col, str):
         raise TypeError(f"celltype_col should have type str, was {type(celltype_col)}")
-    if condition_oi is not None and type(condition_oi) is not str:
+    if condition_oi is not None and not isinstance(condition_oi, str):
         raise TypeError(f"condition_oi should have type str, was {type(condition_oi)}")
-    if condition_col is not None and type(condition_col) is not str:
+    if condition_col is not None and not isinstance(condition_col, str):
         raise TypeError(f"condition_col should have type str, was {type(condition_col)}")
-    if type(layer) is not str:
+    if not isinstance(layer, str):
         raise TypeError(f"layer should have type str, was {type(layer)}")
     if features is not None:
         _check_iterable(features, "features", "gene symbols")
@@ -282,7 +282,7 @@ def process_table_to_ic(
     """
     if type(tab) is not pd.DataFrame:
         raise TypeError(f"tab should have type pandas.DataFrame, was {type(tab)}")
-    if type(table_type) is not str:
+    if not isinstance(table_type, str):
         raise TypeError(f"table_type should have type str, was {type(table_type)}")
     if not isinstance(lr_network, LigandReceptorNetwork):
         raise TypeError(f"lr_network should have type LigandReceptorNetwork, was {type(lr_network)}")

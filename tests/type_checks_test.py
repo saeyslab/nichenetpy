@@ -279,6 +279,7 @@ def test_get_weighted_ligand_receptor_links(arg, value, match):
         _case("celltype", 5),
         _case("condition_col", 5),
         _case("condition_oi", 5),
+        _case("condition_ref", 5),
         _case("layer", 5),
         _case("celltype_col", 5),
         _case("features", 5),

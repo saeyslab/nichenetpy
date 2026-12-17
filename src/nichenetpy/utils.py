@@ -44,7 +44,7 @@ def read_list_from_csv(filename: str) -> list[str]:
     TypeError
         if the arguments have the wrong type
     """
-    if type(filename) is not str:
+    if not isinstance(filename, str):
         raise TypeError(f"filename should have type str, was {type(filename)}")
     with open(filename) as file:
         lines = file.readlines()
@@ -88,7 +88,7 @@ def read_matrix_from_csv(
     ValueError
         if a row has a different number of values than there are column names
     """
-    if type(filename) is not str:
+    if not isinstance(filename, str):
         raise TypeError(f"filename should have type str, was {type(filename)}")
     if extract_row_name is None and extract_col_name is None:
         # pandas handles quoted and unquoted fields, commas in quoted names, a header without a cell for the row names
@@ -149,7 +149,7 @@ def read_csv_rows(filename: str, sep: str | Pattern = ",") -> tuple[list[str], l
     TypeError
         if the arguments have the wrong type
     """
-    if type(filename) is not str:
+    if not isinstance(filename, str):
         raise TypeError(f"filename should have type str, was {type(filename)}")
     with open(filename) as file:
         lines = file.readlines()
@@ -178,7 +178,7 @@ def read_csv_cols(filename: str, sep: str | Pattern = ",") -> dict[str, Sequence
     TypeError
         if the arguments have the wrong type
     """
-    if type(filename) is not str:
+    if not isinstance(filename, str):
         raise TypeError(f"filename should have type str, was {type(filename)}")
     with open(filename) as file:
         lines = file.readlines()
@@ -596,11 +596,11 @@ def df_grouped_apply(df: pd.DataFrame, groupby: str, func: Callable, dest: str) 
     """
     if type(df) is not pd.DataFrame:
         raise TypeError(f"df should have type pandas.DataFrame, was {type(df)}")
-    if type(groupby) is not str:
+    if not isinstance(groupby, str):
         raise TypeError(f"groupby should have type str, was {type(groupby)}")
     if not isinstance(func, Callable):  # type: ignore
         raise TypeError(f"func should have type Callable, was {type(func)}")
-    if type(dest) is not str:
+    if not isinstance(dest, str):
         raise TypeError(f"dest should have type str, was {type(dest)}")
     groups = []
     # the groups in sorted order, a missing value (NaN) as a group of its own (last)
@@ -673,9 +673,9 @@ def decomplexify(df: pd.DataFrame, from_col: str = "ligand", to_col: str = "rece
     """
     if type(df) is not pd.DataFrame:
         raise TypeError(f"df should have type pandas.DataFrame, was {type(df)}")
-    if type(from_col) is not str:
+    if not isinstance(from_col, str):
         raise TypeError(f"from_col should have type str, was {type(from_col)}")
-    if type(to_col) is not str:
+    if not isinstance(to_col, str):
         raise TypeError(f"to_col should have type str, was {type(to_col)}")
     if from_col not in df.columns:
         raise ValueError(f"There is no column '{from_col}' in the data frame")

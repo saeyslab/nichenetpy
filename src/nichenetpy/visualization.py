@@ -263,7 +263,7 @@ def heatmap_1d(
         raise TypeError(f"vals should have type Iterable, was {type(vals)}")
     if not isinstance(labels, Collection):
         raise TypeError(f"labels should have type Collection, was {type(labels)}")
-    if type(cmap) is str:
+    if isinstance(cmap, str):
         cmap = cm[cmap]
     elif not isinstance(cmap, Colormap):
         raise TypeError(f"cmap should have type str or Colormap, was {type(cmap)}")
@@ -275,12 +275,12 @@ def heatmap_1d(
     ax.get_xaxis().set_visible(False)
     ax.set_yticks(np.arange(len(labels)) + 0.5, labels=labels)
     if title is not None:
-        if type(title) is not str:
+        if not isinstance(title, str):
             raise TypeError(f"title should have type str, was {type(title)}")
         ax.set_title(title)
     fig.tight_layout()
     if cbar_label is not None:
-        if type(cbar_label) is not str:
+        if not isinstance(cbar_label, str):
             raise TypeError(f"cbar_label should have type str, was {type(cbar_label)}")
         plt.colorbar(im, label=cbar_label)
     return (fig, ax)
@@ -351,7 +351,7 @@ def heatmap_2d(
         raise TypeError(f"xlabels should have type Collection, was {type(xlabels)}")
     if not isinstance(ylabels, Collection):
         raise TypeError(f"ylabels should have type Collection, was {type(ylabels)}")
-    if type(cmap) is str:
+    if isinstance(cmap, str):
         cmap = cm[cmap]
     elif not isinstance(cmap, Colormap):
         raise TypeError(f"cmap should have type str or Colormap, was {type(cmap)}")
@@ -371,9 +371,9 @@ def heatmap_2d(
         raise ValueError("The length of ylabels should equal the amount of rows in mat")
     if type(figsize) is not tuple:
         raise TypeError(f"figsize should have type tuple, was {type(figsize)}")
-    if type(cbar_position) is not str:
+    if not isinstance(cbar_position, str):
         raise TypeError(f"cbar_position should have type str, was {type(cbar_position)}")
-    if type(cbar_orientation) is not str:
+    if not isinstance(cbar_orientation, str):
         raise TypeError(f"cbar_orientation should have type str, was {type(cbar_orientation)}")
     fig, ax = plt.subplots(figsize=figsize)
     xs = range(len(xlabels))
@@ -389,15 +389,15 @@ def heatmap_2d(
         t.set_transform(t.get_transform() + trans)
     fig.tight_layout()
     if cbar_label is not None:
-        if type(cbar_label) is not str:
+        if not isinstance(cbar_label, str):
             raise TypeError(f"cbar_label should have type str, was {type(cbar_label)}")
         plt.colorbar(im, fraction=0.05, orientation=cbar_orientation, location=cbar_position, label=cbar_label)
     if xtitle is not None:
-        if type(xtitle) is not str:
+        if not isinstance(xtitle, str):
             raise TypeError(f"xtitle should have type str, was {type(xtitle)}")
         plt.xlabel(xtitle)
     if ytitle is not None:
-        if type(ytitle) is not str:
+        if not isinstance(ytitle, str):
             raise TypeError(f"ytitle should have type str, was {type(ytitle)}")
         plt.ylabel(ytitle)
     plt.hlines([y + 0.5 for y in ys[:-1]], xs[0] - 0.5, xs[-1] + 0.5, color="white")
@@ -749,13 +749,13 @@ def assign_ligands_to_celltype(
         raise TypeError(f"ann should have type anndata.AnnData, was {type(ann)}")
     if not isinstance(ligands, Collection):
         raise TypeError(f"ligands should have type Collection[str], was {type(ligands)}")
-    if type(celltype_col) is not str:
+    if not isinstance(celltype_col, str):
         raise TypeError(f"celltype_col should have type str, was {type(celltype_col)}")
-    if condition_oi is not None and type(condition_oi) is not str:
+    if condition_oi is not None and not isinstance(condition_oi, str):
         raise TypeError(f"condition_oi should have type str, was {type(condition_oi)}")
-    if condition_col is not None and type(condition_col) is not str:
+    if condition_col is not None and not isinstance(condition_col, str):
         raise TypeError(f"condition_col should have type str, was {type(condition_col)}")
-    if type(layer) is not str:
+    if not isinstance(layer, str):
         raise TypeError(f"layer should have type str, was {type(layer)}")
     if condition_col is None:
         ann_sub = subset_ann(ann, genes=ligands, layers=[layer])
@@ -1203,9 +1203,9 @@ def create_mushroom_plot(
         raise TypeError(f"top_n should have type int, was {type(top_n)}")
     if type(use_absolute_rank) is not bool:
         raise TypeError(f"use_absolute_rank should have type bool, was {type(use_absolute_rank)}")
-    if type(size_prefix) is not str:
+    if not isinstance(size_prefix, str):
         raise TypeError(f"size_prefix should have type str, was {type(size_prefix)}")
-    if type(color_prefix) is not str:
+    if not isinstance(color_prefix, str):
         raise TypeError(f"color_prefix should have type str, was {type(color_prefix)}")
     if type(max_rows) is not int:
         raise TypeError(f"max_rows should have type int, was {type(max_rows)}")
@@ -1434,13 +1434,13 @@ def marker_plot(
     _check_iterable(labels, "labels", "labels")
     # iterated twice when c is None (for the colors and for the markers)
     labels = _reiterable(labels)
-    if type(xlabel) is not str:
+    if not isinstance(xlabel, str):
         raise TypeError(f"xlabel should have type str, was {type(xlabel)}")
-    if type(ylabel) is not str:
+    if not isinstance(ylabel, str):
         raise TypeError(f"ylabel should have type str, was {type(ylabel)}")
-    if type(alabel) is not str:
+    if not isinstance(alabel, str):
         raise TypeError(f"alabel should have type str, was {type(alabel)}")
-    if clabel is not None and type(clabel) is not str:
+    if clabel is not None and not isinstance(clabel, str):
         raise TypeError(f"clabel should have type str, was {type(clabel)}")
     if not isinstance(max_marker_size, Number) or type(max_marker_size) is bool:
         raise TypeError(f"max_marker_size should have type float, was {type(max_marker_size)}")
@@ -1735,7 +1735,7 @@ def create_radar_plot(
     if not isinstance(data, Iterable):
         raise TypeError(f"data should have type Iterable, was {type(data)}")
     _check_iterable(value_labels, "value_labels", "labels")
-    if type(cmap) is str:
+    if isinstance(cmap, str):
         cmap = cm[cmap]
     elif not isinstance(cmap, Colormap):
         raise TypeError(f"cmap should have type str or Colormap, was {type(cmap)}")

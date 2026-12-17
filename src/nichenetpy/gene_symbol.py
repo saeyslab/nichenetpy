@@ -29,7 +29,7 @@ class GeneAliasInfo:
     """
 
     def __init__(self, arg: str | dict[str, tuple[str, int | None]]) -> None:
-        if type(arg) is str:
+        if isinstance(arg, str):
             with open(arg) as file:
                 lines = file.readlines()
             symbol, entrez, alias = zip(

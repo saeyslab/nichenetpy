@@ -415,6 +415,10 @@ and this project adheres to [Semantic Versioning][].
 
 - The `TypeError` messages of `io.write_ligand_target_matrix`, `io.write_sparse_matrix`, `io.write_network`, `io.write_weighted_network` and `utils.subset_matrix` follow the "<argument> should have type ..., was ..." form of the other messages; a name that isn't a gene symbol (str) is reported with the argument it comes from (`row_names`, `col_names`, `predictor.row_names`, `predictor.col_names` or `mapping`).
 
+- Arguments documented as `str` accept a numpy str as well (e.g. an element of a numpy array of cell types): the checks used `type(x) is str`, which a numpy str (a subclass of str) fails. As a result `wrappers.run_nichenet` and `wrappers.run_nichenet_cluster_de` failed with a numpy array of `sender_celltypes` (documented as an Iterable of str), and with a numpy str for `receiver`, `condition_col`, `condition_oi` or `condition_ref`.
+
+- `wrappers.run_nichenet` and `wrappers.run_nichenet_cluster_de` check all their arguments before the analysis starts. Several arguments were only checked by the functions they're passed to, so a wrong value gave a message with another name (e.g. `celltype` for `receiver`, `pct` for `expression_pct`, `groupby` for `condition_col`), an `AttributeError` (`predictor`, `lr_network`) or a bare `KeyError` (`condition_col`, `target_evaluation_metric`), or was accepted (e.g. `get_ltl=7`). An `expression_pct` outside [0, 1] and an unknown `target_evaluation_metric` raise a `ValueError`. `extraction.get_lfc_celltype` checks the type of `condition_ref` as well.
+
 [Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...HEAD
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...v2.0.2
