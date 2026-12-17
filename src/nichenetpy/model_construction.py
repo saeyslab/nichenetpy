@@ -596,8 +596,6 @@ def construct_ligand_tf_matrix(
             ltf_matrix = subset_matrix(lr_sig_mat, rows=[gene2id[ligand] for ligand in _ligands]).toarray()
             _quantile_clip(ltf_matrix, ltf_cutoff)
             complete_matrix.append(ltf_matrix.mean(axis=0))
-    else:
-        raise ValueError(f"algorithm should be 'PPR', 'SPL' or 'direct', was {algorithm}")
     ltf_matrix = np.array(complete_matrix, order=("F" if column_major else "C"))
     col_names = all_genes
     if algorithm == "PPR" and split_ppr:
