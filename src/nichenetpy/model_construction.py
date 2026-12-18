@@ -15,6 +15,7 @@ from nichenetpy.typing import (
     _check_iterable,
     _combination_name,
     _is_float,
+    _is_int,
     _reiterable,
     gene_t,
     nichenet_matrix,
@@ -108,8 +109,9 @@ def construct_weighted_networks(
         raise TypeError(
             f"source_weights should have type pandas.DataFrame or dict[str, float], was {type(source_weights)}"
         )
-    if type(n_output_networks) is not int:
+    if not _is_int(n_output_networks):
         raise TypeError(f"n_output_networks should have type int, was {type(n_output_networks)}")
+    n_output_networks = int(n_output_networks)
     if n_output_networks != 2 and n_output_networks != 3:
         raise ValueError("n_output_networks should be 2 or 3")
     source_weights = source_weights[source_weights["weight"] > 0]

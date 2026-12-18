@@ -732,15 +732,45 @@ def test_run_nichenet_numpy_str_same_as_str(arg):
     _assert_nichenet_output_equal(results[1], results[0])
 
 
-def _run_nichenet_cluster_de(sender_celltypes):
+@pytest.mark.parametrize("arg", ["ligands_top_n", "targets_top_n"])
+def test_run_nichenet_numpy_int_same_as_int(arg):
+    # a numpy integer (e.g. an element of a numpy array) is an int; 2 keeps fewer than all 3 ligands and 5 targets
+    results = []
+    for value in (2, np.int64(2)):
+        ann, predictor, links, lr_sig = _nichenet_inputs()
+        results.append(
+            run_nichenet(
+                ann,
+                predictor,
+                LigandReceptorNetwork(links),
+                "R",
+                "condition",
+                "case",
+                "ctrl",
+                sender_celltypes=["S1", "S2"],
+                lr_sig=lr_sig,
+                get_ltl=True,
+                **{arg: value},
+            )
+        )
+    _assert_nichenet_output_equal(results[1], results[0])
+
+
+def _run_nichenet_cluster_de(sender_celltypes, **kwargs):
     # the receiver cells split in two clusters by condition: R_case (affected) and R_ctrl (reference)
     ann, predictor, links, _ = _nichenet_inputs()
     celltypes = ann.obs["celltype"].tolist()
     conditions = ann.obs["condition"].tolist()
     ann.obs["celltype"] = [f"R_{c}" if t == "R" else t for t, c in zip(celltypes, conditions, strict=True)]
     return run_nichenet_cluster_de(
-        ann, predictor, LigandReceptorNetwork(links), "R_case", "R_ctrl", sender_celltypes=sender_celltypes
+        ann, predictor, LigandReceptorNetwork(links), "R_case", "R_ctrl", sender_celltypes=sender_celltypes, **kwargs
     )
+
+
+@pytest.mark.parametrize("arg", ["ligands_top_n", "targets_top_n"])
+def test_run_nichenet_cluster_de_numpy_int_same_as_int(arg):
+    expected = _run_nichenet_cluster_de(["S1", "S2"], **{arg: 2})
+    _assert_nichenet_output_equal(_run_nichenet_cluster_de(["S1", "S2"], **{arg: np.int64(2)}), expected)
 
 
 @pytest.mark.parametrize("container", [tuple, np.array, pd.Index], ids=["tuple", "ndarray", "Index"])
@@ -768,7 +798,15 @@ def test_generate_info_tables_keeps_group_metrics():
     previous = pd.DataFrame({"gene": ["x"]})
     ann.uns["group_metrics"] = previous
     tables = generate_info_tables(
-        ann, "celltype", ["S1", "S2"], ["R"], LigandReceptorNetwork(links), "condition", "case", "ctrl", case_control=True
+        ann,
+        "celltype",
+        ["S1", "S2"],
+        ["R"],
+        LigandReceptorNetwork(links),
+        "condition",
+        "case",
+        "ctrl",
+        case_control=True,
     )
     assert "lr_condition_de" in tables
     assert ann.uns["group_metrics"] is previous

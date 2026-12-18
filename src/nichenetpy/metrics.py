@@ -16,6 +16,7 @@ from nichenetpy.typing import (
     GeneSymbol,
     _check_iterable,
     _is_float,
+    _is_int,
     _reiterable,
     eval_metric_t,
     nichenet_matrix,
@@ -264,8 +265,9 @@ def precision_at_k(
         raise TypeError(f"ranking should be a Sequence or numpy.ndarray of floats, had type {type(ranking)}")
     if not isinstance(response, (Sequence, np.ndarray)):
         raise TypeError(f"response should be a Sequence or numpy.ndarray of floats, had type {type(response)}")
-    if type(k) is not int:
+    if not _is_int(k):
         raise TypeError(f"k should be of type int, had type {type(k)}")
+    k = int(k)
     top = np.asarray(ranking[: k + 1], dtype=np.intp)
     return float(np.asarray(response, dtype=np.float64)[top].sum() / (k + 1))
 
@@ -305,8 +307,9 @@ def average_precision_at_k(
         raise TypeError(f"prediction should be a Sequence or numpy.ndarray of floats, had type {type(prediction)}")
     if k is None:
         k = len(response) - 1
-    elif type(k) is not int:
+    elif not _is_int(k):
         raise TypeError(f"k should be of type int, had type {type(k)}")
+    k = int(k)
     ranked, group, starts = _tied_ranking(response, prediction)
     n = ranked.sum()
     if n == 0:
@@ -368,8 +371,9 @@ def dcg_at_k(
         raise TypeError(f"response should be a Sequence or numpy.ndarray of floats, had type {type(response)}")
     if not isinstance(ranking, (Sequence, np.ndarray)):
         raise TypeError(f"ranking should be a Sequence or numpy.ndarray of floats, had type {type(ranking)}")
-    if type(k) is not int:
+    if not _is_int(k):
         raise TypeError(f"k should be of type int, had type {type(k)}")
+    k = int(k)
     top = np.asarray(ranking[: k + 1], dtype=np.intp)
     return _dcg(np.asarray(response, dtype=np.float64)[top])
 
@@ -409,8 +413,9 @@ def ndcg_at_k(
         raise TypeError(f"prediction should be a Sequence or numpy.ndarray of floats, had type {type(prediction)}")
     if k is None:
         k = len(response) - 1
-    elif type(k) is not int:
+    elif not _is_int(k):
         raise TypeError(f"k should be of type int, had type {type(k)}")
+    k = int(k)
     ranked, group, starts = _tied_ranking(response, prediction)
     n = ranked.sum()
     if n == 0:

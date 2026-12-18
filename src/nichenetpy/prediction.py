@@ -21,6 +21,7 @@ from nichenetpy.typing import (
     _as_metrics,
     _check_iterable,
     _is_float,
+    _is_int,
     nichenet_matrix,
     target_eval_metric_t,
 )
@@ -309,8 +310,9 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         if not is_index:
             # raises a NotInModelError for an unknown gene symbol
             index = self.ligand2index(index)  # type: ignore # if is_index == False then index has type GeneSymbol
-        elif type(index) is not int:
+        elif not _is_int(index):
             raise TypeError(f"index should have type int if is_index, was {type(index)}")
+        index = int(index)  # type: ignore # index is an int or a numpy integer at this point
         n_cols = self.ligand_target_matrix.shape[1]
         if not -n_cols <= index < n_cols:  # type: ignore # index is int at this point
             raise IndexError(
@@ -631,8 +633,9 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         """
         ligand = _as_ligand(ligand, "ligand")
         _check_iterable(geneset, "geneset", "gene symbols")
-        if type(n) is not int:
+        if not _is_int(n):
             raise TypeError(f"n should have type int, was {type(n)}")
+        n = int(n)
         if n < 0:
             raise ValueError(f"n should be at least 0, was {n}")
         slc = self.ligand_target_matrix[:, self.ligand2index(ligand)]
@@ -833,8 +836,9 @@ def assess_rf_class_probabilities(
     nichenetpy.exception.NotInModelError
         if a ligand is not in the ligand-target matrix
     """
-    if type(folds) is not int:
+    if not _is_int(folds):
         raise TypeError(f"folds should have type int, was {type(folds)}")
+    folds = int(folds)
     if not isinstance(geneset, Collection):
         raise TypeError(f"geneset should have type Collection[gene_t], was {type(geneset)}")
     if not isinstance(background_expressed_genes, Collection):
@@ -844,10 +848,13 @@ def assess_rf_class_probabilities(
     _check_iterable(ligands_oi, "ligands_oi", "ligands")
     if not isinstance(predictor, LigandActivityPredictor):
         raise TypeError(f"predictor should have type LigandActivityPredictor, was {type(predictor)}")
-    if type(ntrees) is not int:
+    if not _is_int(ntrees):
         raise TypeError(f"ntrees should have type int, was {type(ntrees)}")
-    if random_state is not None and type(random_state) is not int:
+    ntrees = int(ntrees)
+    if random_state is not None and not _is_int(random_state):
         raise TypeError(f"random_state should have type int or None, was {type(random_state)}")
+    if random_state is not None:
+        random_state = int(random_state)
     # new sets, so the caller's sets aren't modified
     known_genes = predictor.get_genes()
     geneset_known = set(geneset) & known_genes

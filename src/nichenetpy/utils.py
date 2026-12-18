@@ -13,7 +13,7 @@ import pandas as pd
 from anndata import AnnData
 from scipy.sparse import csc_array, csc_matrix, csr_array, csr_matrix
 
-from nichenetpy.typing import GeneSymbol, _combination_name, _reiterable, nichenet_matrix, validate_matrix_type
+from nichenetpy.typing import GeneSymbol, _combination_name, _is_int, _reiterable, nichenet_matrix, validate_matrix_type
 
 # the first field of a line, quoted (may contain commas) or unquoted (ends at the first comma), with its comma
 _default_row_name_pattern = compile(r"^(?:\"[^\"]*\"|[^,\"]*),")
@@ -639,8 +639,9 @@ def ncycle(it: Iterable, n: int) -> Iterator:
     """
     if not isinstance(it, Iterable):
         raise TypeError(f"it should have type Iterable, was {type(it)}")
-    if type(n) is not int:
+    if not _is_int(n):
         raise TypeError(f"n should have type int, was {type(n)}")
+    n = int(n)
     # iterated n times
     if n > 1:
         it = _reiterable(it)

@@ -41,6 +41,7 @@ from nichenetpy.typing import (
     GeneSymbol,
     _check_iterable,
     _is_float,
+    _is_int,
     _reiterable,
     target_eval_metric_t,
     validate_matrix_type,
@@ -578,8 +579,9 @@ def get_ligand_signaling_path(
         raise TypeError(f"lr_sig should have type pandas.DataFrame, was {type(lr_sig)}")
     if type(gr) is not pd.DataFrame:
         raise TypeError(f"gr should have type pandas.DataFrame, was {type(gr)}")
-    if type(top_n_regulators) is not int:
+    if not _is_int(top_n_regulators):
         raise TypeError(f"top_n_regulators should have type int, was {type(top_n_regulators)}")
+    top_n_regulators = int(top_n_regulators)
     if type(minmax_scaling) is not bool:
         raise TypeError(f"minmax_scaling should have type bool, was {type(minmax_scaling)}")
     combined_df = _construct_ligand_signaling_df(
@@ -681,14 +683,19 @@ def visualize_ligand_signaling_graph(
         raise TypeError(f"ligands_oi should have type Collection[str], was {type(ligands_oi)}")
     if not isinstance(targets_oi, Collection):
         raise TypeError(f"targets_oi should have type Collection[str], was {type(targets_oi)}")
-    if type(node_size) is not int:
+    if not _is_int(node_size):
         raise TypeError(f"node_size should have type int, was {type(node_size)}")
-    if type(arrow_size) is not int:
+    node_size = int(node_size)
+    if not _is_int(arrow_size):
         raise TypeError(f"arrow_size should have type int, was {type(arrow_size)}")
-    if type(label_size) is not int:
+    arrow_size = int(arrow_size)
+    if not _is_int(label_size):
         raise TypeError(f"label_size should have type int, was {type(label_size)}")
-    if seed is not None and type(seed) is not int:
+    label_size = int(label_size)
+    if seed is not None and not _is_int(seed):
         raise TypeError(f"seed should have type int, was {type(seed)}")
+    if seed is not None:
+        seed = int(seed)
     # the weights of duplicate links within a dataframe are summed (as in get_ligand_signaling_path), a link in both
     # dataframes gets an edge in each color: key 0 for the first edge between two nodes, key 1 for the second
     tf_signaling = tf_signaling.groupby(["from", "to"], as_index=False)["weight"].sum()
@@ -952,8 +959,9 @@ def create_barcode_plot(
         raise TypeError(f"x_col_focused should have type float, was {type(x_col_focused)}")
     if not _is_float(r):
         raise TypeError(f"r should have type float, was {type(r)}")
-    if type(max_ligands) is not int:
+    if not _is_int(max_ligands):
         raise TypeError(f"max_ligands should have type int, was {type(max_ligands)}")
+    max_ligands = int(max_ligands)
     columns = ("rank", "ligand")
     scores1 = sorted(
         ((e[0], e[1][target_evaluation_metric]) for e in ligand_activities_agnostic), key=lambda x: (-x[1], x[0])
@@ -1238,16 +1246,18 @@ def create_mushroom_plot(
         raise TypeError(f"df should have type pandas.DataFrame, was {type(df)}")
     if not _is_float(figsize_scale):
         raise TypeError(f"figsize_scale should have type float, was {type(figsize_scale)}")
-    if type(top_n) is not int:
+    if not _is_int(top_n):
         raise TypeError(f"top_n should have type int, was {type(top_n)}")
+    top_n = int(top_n)
     if type(use_absolute_rank) is not bool:
         raise TypeError(f"use_absolute_rank should have type bool, was {type(use_absolute_rank)}")
     if not isinstance(size_prefix, str):
         raise TypeError(f"size_prefix should have type str, was {type(size_prefix)}")
     if not isinstance(color_prefix, str):
         raise TypeError(f"color_prefix should have type str, was {type(color_prefix)}")
-    if type(max_rows) is not int:
+    if not _is_int(max_rows):
         raise TypeError(f"max_rows should have type int, was {type(max_rows)}")
+    max_rows = int(max_rows)
     # work on a copy, so the caller's dataframe isn't sorted and doesn't get a "show" column; sorted by rank in both
     # cases, so the rows of the plot are the top-ranked interactions (a stable sort keeps the order of ties)
     df = df.sort_values(by="prioritization_rank", kind="stable")
@@ -1484,10 +1494,12 @@ def marker_plot(
     if not _is_float(max_marker_size):
         raise TypeError(f"max_marker_size should have type float, was {type(max_marker_size)}")
     max_marker_size = float(max_marker_size)
-    if type(num_ticks_x) is not int:
+    if not _is_int(num_ticks_x):
         raise TypeError(f"num_ticks_x should have type int, was {type(num_ticks_x)}")
-    if type(num_ticks_y) is not int:
+    num_ticks_x = int(num_ticks_x)
+    if not _is_int(num_ticks_y):
         raise TypeError(f"num_ticks_y should have type int, was {type(num_ticks_y)}")
+    num_ticks_y = int(num_ticks_y)
     if c is None:
         c = labels
     elif not isinstance(c, Sequence) and type(c) is not np.ndarray:

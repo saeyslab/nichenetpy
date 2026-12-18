@@ -174,6 +174,28 @@ def _is_float(x: object) -> bool:
     return isinstance(x, Real) and not isinstance(x, bool)
 
 
+def _is_int(x: object) -> bool:
+    """
+    Whether x is accepted where an int is documented.
+
+    Parameters
+    ----------
+    x : object
+        the value to check
+
+    Returns
+    -------
+    bool
+        True for an int or a numpy integer, False for a bool (an int subclass) or anything else
+
+    Notes
+    -----
+    A numpy integer should be converted with int() after the check, so the rest of the code (and the libraries it is
+    passed to, e.g. random.Random only takes a Python int as seed) gets a Python int.
+    """
+    return isinstance(x, (int, integer)) and not isinstance(x, bool)
+
+
 def _check_iterable(values: object, name: str, elements: str) -> None:
     """
     Check that an argument is an Iterable and not a single str (a str is an Iterable of its characters).

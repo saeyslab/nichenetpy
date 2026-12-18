@@ -22,7 +22,7 @@ from nichenetpy.network import LigandReceptorNetwork, WeightedNetwork
 from nichenetpy.normalization import scaling_modified_zscore
 from nichenetpy.prediction import LigandActivityPredictor
 from nichenetpy.prioritization import calculate_de, generate_prioritization_table, get_avg_exp, process_table_to_ic
-from nichenetpy.typing import GeneSymbol, _check_iterable, _is_float, nichenet_matrix, target_eval_metric_t
+from nichenetpy.typing import GeneSymbol, _check_iterable, _is_float, _is_int, nichenet_matrix, target_eval_metric_t
 from nichenetpy.utils import combine_by_key, combine_dicts, df_grouped_apply, rank_genes_groups_to_dataframe
 from nichenetpy.visualization import (
     heatmap_1d,
@@ -207,7 +207,7 @@ def _check_common_arguments(
         raise TypeError(f"expression_pct should have type float, was {type(expression_pct)}")
     if not 0 <= expression_pct <= 1:
         raise ValueError(f"expression_pct should be between 0 and 1, was {expression_pct}")
-    if type(targets_top_n) is not int:
+    if not _is_int(targets_top_n):
         raise TypeError(f"targets_top_n should have type int, was {type(targets_top_n)}")
     if lfc_denormalize is not None and not callable(lfc_denormalize):
         raise TypeError(f"lfc_denormalize should be a Callable or None, was {type(lfc_denormalize)}")
@@ -392,8 +392,9 @@ def run_nichenet(
             raise TypeError(f"{name} should have type str, was {type(value)}")
     if not _is_float(min_abs_lfc):
         raise TypeError(f"min_abs_lfc should have type float, was {type(min_abs_lfc)}")
-    if type(ligands_top_n) is not int:
+    if not _is_int(ligands_top_n):
         raise TypeError(f"ligands_top_n should have type int, was {type(ligands_top_n)}")
+    ligands_top_n = int(ligands_top_n)
     for name, value in (
         ("get_ltl", get_ltl),
         ("get_lfc", get_lfc),
@@ -637,8 +638,10 @@ def run_nichenet_cluster_de(
             raise TypeError(f"{name} should have type str, was {type(value)}")
     if not _is_float(lfc_cutoff):
         raise TypeError(f"lfc_cutoff should have type float, was {type(lfc_cutoff)}")
-    if ligands_top_n is not None and type(ligands_top_n) is not int:
+    if ligands_top_n is not None and not _is_int(ligands_top_n):
         raise TypeError(f"ligands_top_n should have type int or None, was {type(ligands_top_n)}")
+    if ligands_top_n is not None:
+        ligands_top_n = int(ligands_top_n)
     if not isinstance(geneset, str):
         raise TypeError(f"geneset should have type str, was {type(geneset)}")
     elif geneset not in ("DE", "up", "down"):
@@ -769,8 +772,9 @@ def create_ligand_activity_hist(
     ValueError
         if there are no ligands or top_n is smaller than 1
     """
-    if type(top_n) is not int:
+    if not _is_int(top_n):
         raise TypeError(f"top_n should have type int, was {type(top_n)}")
+    top_n = int(top_n)
     if top_n < 1:
         raise ValueError(f"top_n should be at least 1, was {top_n}")
     vals = [e[1][target_evaluation_metric] for e in ligand_activities_sorted]
