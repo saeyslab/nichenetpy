@@ -1,5 +1,4 @@
 from collections.abc import Callable, Iterable
-from numbers import Number
 
 import numpy as np
 import pandas as pd
@@ -9,7 +8,7 @@ from anndata import AnnData
 from nichenetpy.ann_utils import subset_ann
 from nichenetpy.metrics import gene_expression_pct, log_fold_change
 from nichenetpy.network import LigandReceptorNetwork, WeightedNetwork
-from nichenetpy.typing import GeneSymbol, _check_iterable, gene_t, nichenet_matrix, validate_matrix_type
+from nichenetpy.typing import GeneSymbol, _check_iterable, _is_float, gene_t, nichenet_matrix, validate_matrix_type
 from nichenetpy.utils import subset_matrix
 
 
@@ -21,7 +20,7 @@ def _get_expressed_features(
     layer: str | None,
     exp_func: Callable[[nichenet_matrix], list[float]],
 ) -> list[gene_t]:
-    if type(celltype) is str:
+    if isinstance(celltype, str):
         celltype = [celltype]
     elif not isinstance(celltype, Iterable):
         raise TypeError(f"celltype should be a string or an Iterable of strings, was {type(celltype)}")
@@ -30,15 +29,19 @@ def _get_expressed_features(
     if not isinstance(ann.obs, pd.DataFrame):
         raise TypeError(f"ann.obs should be of type pandas.DataFrame, was {type(ann.obs)}")
     if layer is None:
-        validate_matrix_type(ann.X, f"ann.X should be of type nichenet_matrix, was {type(ann.X)}")
+        validate_matrix_type(ann.X, f"ann.X should be of type nichenet_matrix, was {type(ann.X)}", "ann.X")
     else:
-        if type(layer) is not str:
+        if not isinstance(layer, str):
             raise TypeError(f"layer should be of type str, was {type(layer)}")
         sel_layer = ann.layers[layer]
-        validate_matrix_type(sel_layer, f"the selected layer should be of type nichenet_matrix, was {type(sel_layer)}")
-    if not isinstance(pct, Number):
+        validate_matrix_type(
+            sel_layer,
+            f"the selected layer should be of type nichenet_matrix, was {type(sel_layer)}",
+            "the selected layer",
+        )
+    if not _is_float(pct):
         raise TypeError(f"pct should be of type float, was {type(pct)}")
-    if type(celltype_col) is not str:
+    if not isinstance(celltype_col, str):
         raise TypeError(f"celltype_col should be of type str, was {type(celltype_col)}")
     if not 0 <= pct <= 1:
         raise ValueError(f"pct should be between 0 and 1, was {pct}")
@@ -52,7 +55,7 @@ def _get_expressed_features(
     # ncells x ngenes
     mat = ann.X if layer is None else sel_layer  # pyright: ignore[reportPossiblyUnboundVariable] # bound when layer is not None
     # select rows corresponding to cells of interest
-    exprs_m = subset_matrix(mat, rows=rows)  # type: ignore # sel_layer and ann.X are type checked
+    exprs_m = subset_matrix(mat, rows=rows)  # type: ignore[arg-type] # sel_layer and ann.X are type checked
     exps = exp_func(exprs_m)
     return [ann.var_names[gene] for gene, val in enumerate(exps) if val >= pct]
 
@@ -194,15 +197,17 @@ def get_lfc_celltype(
         raise TypeError(f"ann should be of type AnnData, was {type(ann)}")
     if not isinstance(ann.obs, pd.DataFrame):
         raise TypeError(f"ann.obs should be of type pandas.DataFrame, was {type(ann.obs)}")
-    if type(celltype) is not str:
+    if not isinstance(celltype, str):
         raise TypeError(f"celltype should be of type str, was {type(celltype)}")
-    if type(condition_col) is not str:
+    if not isinstance(condition_col, str):
         raise TypeError(f"condition_col should be of type str, was {type(condition_col)}")
-    if type(condition_oi) is not str:
+    if not isinstance(condition_oi, str):
         raise TypeError(f"condition_oi should be of type str, was {type(condition_oi)}")
-    if type(layer) is not str:
+    if not isinstance(condition_ref, str):
+        raise TypeError(f"condition_ref should be of type str, was {type(condition_ref)}")
+    if not isinstance(layer, str):
         raise TypeError(f"layer should be of type str, was {type(layer)}")
-    if type(celltype_col) is not str:
+    if not isinstance(celltype_col, str):
         raise TypeError(f"celltype_col should be of type str, was {type(celltype_col)}")
     if features is not None and (isinstance(features, str) or not isinstance(features, Iterable)):
         raise TypeError(f"features should be an Iterable of gene_t (not a str), was {type(features)}")
@@ -227,12 +232,14 @@ def get_lfc_celltype(
         # genes of features (in the order of features)
         mat = ann_sender.layers[layer]
         genes = ann_sender.var_names.tolist()
-        validate_matrix_type(mat, f"the selected layer should be of type nichenet_matrix, was {type(mat)}")
+        validate_matrix_type(
+            mat, f"the selected layer should be of type nichenet_matrix, was {type(mat)}", "the selected layer"
+        )
         # the positions of the cells of both conditions (by position, a cell name can occur more than once)
         conditions = ann_sender.obs[condition_col].to_numpy()
         lfc = log_fold_change(
-            subset_matrix(mat, rows=np.flatnonzero(conditions == condition_oi)),  # type: ignore # mat is type checked
-            subset_matrix(mat, rows=np.flatnonzero(conditions == condition_ref)),  # type: ignore # mat is type checked
+            subset_matrix(mat, rows=np.flatnonzero(conditions == condition_oi)),  # type: ignore[arg-type] # mat is type checked
+            subset_matrix(mat, rows=np.flatnonzero(conditions == condition_ref)),  # type: ignore[arg-type] # mat is type checked
         )
         return (genes, lfc.tolist())
 
@@ -277,17 +284,21 @@ def average_expression(
         raise TypeError(f"ann should be of type AnnData, was {type(ann)}")
     if not isinstance(ann.obs, pd.DataFrame):
         raise TypeError(f"ann.obs should be of type pandas.DataFrame, was {type(ann.obs)}")
-    if type(groupby) is not str:
+    if not isinstance(groupby, str):
         raise TypeError(f"groupby should be of type str, was {type(groupby)}")
-    if type(layer) is not str:
+    if not isinstance(layer, str):
         raise TypeError(f"layer should be of type str, was {type(layer)}")
     data = ann.layers[layer]
-    validate_matrix_type(data, f"the selected layer should be of type nichenet_matrix, was {type(data)}")
+    validate_matrix_type(
+        data, f"the selected layer should be of type nichenet_matrix, was {type(data)}", "the selected layer"
+    )
     if norm_f is not None:
-        if not isinstance(norm_f, Callable):  # type: ignore
+        if not callable(norm_f):
             raise TypeError(f"norm_f should be of type Callable, was {type(norm_f)}")
-        data = norm_f(data)  # type: ignore # data is type checked
-        validate_matrix_type(data, f"norm_f should return a nichenet_matrix, returned {type(data)}")
+        data = norm_f(data)  # type: ignore[arg-type] # data is type checked
+        validate_matrix_type(
+            data, f"norm_f should return a nichenet_matrix, returned {type(data)}", "the result of norm_f"
+        )
     if keys is not None:
         _check_iterable(keys, "keys", "values of the groupby column")
     try:
@@ -304,7 +315,7 @@ def average_expression(
     # ann.obs.loc for every group); np.asarray(...).ravel() works for dense and sparse means
     col_names, cols = zip(
         *(
-            (key, np.asarray(data[np.flatnonzero(groups == key), :].mean(axis=0)).ravel())  # type: ignore # data is type checked
+            (key, np.asarray(data[np.flatnonzero(groups == key), :].mean(axis=0)).ravel())  # type: ignore[index, union-attr] # data is type checked
             for key in keys
         ),
         strict=True,

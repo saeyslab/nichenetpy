@@ -1,10 +1,44 @@
+import os
 from collections.abc import Collection, Iterator
 from typing import Generic, Self, overload
 
+import numpy as np
 import pandas as pd
 
 from nichenetpy.io import read_network, read_weighted_network
-from nichenetpy.typing import GeneSymbol
+from nichenetpy.typing import GeneSymbol, _is_float
+
+
+def _links_from_mapping(mapping: object, columns: list[str]) -> list[tuple]:
+    # the links of a mapping (a list of tuples or a DataFrame with the columns), checked: tuples with one element per
+    # column, the third element (weight) a float
+    if type(mapping) is pd.DataFrame:
+        missing = [column for column in columns if column not in mapping.columns]
+        if len(missing) > 0:
+            raise ValueError(
+                f"mapping should have the columns {', '.join(map(repr, columns))}, "
+                f"is missing {', '.join(map(repr, missing))}"
+            )
+        links = list(zip(*(mapping[column].tolist() for column in columns), strict=True))
+        # the links are tuples of the right length; with a numpy int or float weight column (kinds i, u and f), the
+        # weights are ints or floats, so the links don't need to be checked one by one; other columns, also the
+        # nullable pandas dtypes (which can hold pd.NA) and complex numbers, are checked as a list
+        weight_dtype = mapping["weight"].dtype if len(columns) == 3 else None
+        if len(columns) == 2 or (isinstance(weight_dtype, np.dtype) and weight_dtype.kind in "iuf"):
+            return links
+    elif type(mapping) is list:
+        links = mapping
+    else:
+        raise TypeError(f"mapping should have type list or pandas.DataFrame, was {type(mapping)}")
+    for link in links:
+        if not isinstance(link, tuple):
+            raise TypeError(f"the links in mapping should have type tuple, was {type(link)}")
+        if len(link) != len(columns):
+            raise ValueError(f"the links in mapping should be tuples ({', '.join(columns)}), was {link!r}")
+        # type(...) is float first: _is_float (an isinstance check against numbers.Real) is slower
+        if len(columns) == 3 and type(link[2]) is not float and not _is_float(link[2]):
+            raise TypeError(f"the weights in mapping should have type float, was {type(link[2])} in {link!r}")
+    return links
 
 
 class Network(Generic[GeneSymbol]):
@@ -15,15 +49,16 @@ class Network(Generic[GeneSymbol]):
     ----------
     mapping : list or pandas.DataFrame or None
         list of tuples (from, to) or pandas dataframe with keys ("from", "to")
-    filename : str or None
+    filename : str or os.PathLike or None
         name of the file to read the network from
 
     Raises
     ------
     TypeError
-        if the arguments have the wrong type
+        if the arguments have the wrong type, or a link in mapping isn't a tuple
     ValueError
-        if neither mapping nor filename is provided
+        if neither mapping nor filename is provided, a link in mapping doesn't have 2 elements, or the dataframe
+        doesn't have the "from" and "to" columns
 
     Attributes
     ----------
@@ -42,24 +77,25 @@ class Network(Generic[GeneSymbol]):
     def __init__(self, mapping: list[tuple[GeneSymbol, GeneSymbol]] | pd.DataFrame, filename: None = None) -> None: ...
 
     @overload
-    def __init__(self, mapping: None = None, *, filename: str) -> None: ...
+    def __init__(self, mapping: None = None, *, filename: str | os.PathLike[str]) -> None: ...
 
     def __init__(
-        self, mapping: list[tuple[GeneSymbol, GeneSymbol]] | pd.DataFrame | None = None, filename: str | None = None
+        self,
+        mapping: list[tuple[GeneSymbol, GeneSymbol]] | pd.DataFrame | None = None,
+        filename: str | os.PathLike[str] | None = None,
     ) -> None:
         self._mapping: list[tuple[GeneSymbol, GeneSymbol]]
+        # the (from, to) pairs for __contains__, None until it's needed (built by __contains__, reset by _build_index)
+        self._pairs: set[tuple[GeneSymbol, GeneSymbol]] | None
         if mapping is not None:
-            if type(mapping) is pd.DataFrame:
-                mapping = list(zip(mapping["from"].tolist(), mapping["to"].tolist(), strict=True))
-            elif type(mapping) is not list:
-                raise TypeError(f"mapping should have type list or pandas.DataFrame, was {type(mapping)}")
+            mapping = _links_from_mapping(mapping, ["from", "to"])
             # a sorted copy: the index needs the links of a "from" value next to each other, and the caller's list
             # mustn't be shared (sorting is stable and fast for a list that's already sorted)
-            self._mapping = sorted(mapping, key=lambda x: x[0])  # type: ignore
+            self._mapping = sorted(mapping, key=lambda x: x[0])
         elif filename is not None:
-            if type(filename) is not str:
-                raise TypeError(f"filename should have type str, was {type(filename)}")
-            self._mapping = sorted(read_network(filename), key=lambda x: x[0])  # type: ignore # if filename is None then self._mapping has type list[tuple[str, str]]
+            if not isinstance(filename, (str, os.PathLike)):
+                raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
+            self._mapping = sorted(read_network(filename), key=lambda x: x[0])  # type: ignore[arg-type] # if filename is None then self._mapping has type list[tuple[str, str]]
         else:
             raise ValueError("either mapping or filename must be provided as arguments")
         self._index: dict[GeneSymbol, list[int]] = {}
@@ -69,6 +105,24 @@ class Network(Generic[GeneSymbol]):
         return self._mapping.__str__()
 
     def __getitem__(self, key: GeneSymbol) -> set[GeneSymbol]:
+        """
+        The "to" values that correspond with the specified "from" value.
+
+        Parameters
+        ----------
+        key : gene_t
+            the "from" value
+
+        Returns
+        -------
+        set
+            the "to" values in the mapping
+
+        Raises
+        ------
+        KeyError
+            if there is no link with key as "from" value
+        """
         return set(self.mapping_iter(key))
 
     def __len__(self) -> int:
@@ -126,6 +180,11 @@ class Network(Generic[GeneSymbol]):
         ------
         tuple
             the "to" values in the mapping
+
+        Raises
+        ------
+        KeyError
+            if there is no link with key as "from" value (when the iteration starts)
         """
         try:
             start, count = self._index[key]
@@ -218,15 +277,16 @@ class LigandReceptorNetwork(Network[GeneSymbol]):
     ----------
     mapping : list or pandas.DataFrame or None
         list of tuples (from, to) or pandas dataframe with keys ("from", "to")
-    filename : str or None
+    filename : str or os.PathLike or None
         name of the file to read the network from
 
     Raises
     ------
     TypeError
-        if the arguments have the wrong type
+        if the arguments have the wrong type, or a link in mapping isn't a tuple
     ValueError
-        if neither mapping nor filename is provided
+        if neither mapping nor filename is provided, a link in mapping doesn't have 2 elements, or the dataframe
+        doesn't have the "from" and "to" columns
 
     Attributes
     ----------
@@ -272,13 +332,16 @@ class WeightedNetwork(Network[GeneSymbol]):
     mapping : list or pandas.DataFrame or None
         list of tuples (from, to, weight) or pandas dataframe with keys ("from", "to", "weight"); the network stores a
         copy sorted by "from"
-    filename : str or None
+    filename : str or os.PathLike or None
         name of the file to read the network from
 
     Raises
     ------
     TypeError
-        if the arguments have the wrong type
+        if the arguments have the wrong type, a link in mapping isn't a tuple or a weight isn't a float
+    ValueError
+        if neither mapping nor filename is provided, a link in mapping doesn't have 3 elements, or the dataframe
+        doesn't have the "from", "to" and "weight" columns
 
     Attributes
     ----------
@@ -294,40 +357,35 @@ class WeightedNetwork(Network[GeneSymbol]):
     ) -> None: ...
 
     @overload
-    def __init__(self, mapping: None = None, *, filename: str) -> None: ...
+    def __init__(self, mapping: None = None, *, filename: str | os.PathLike[str]) -> None: ...
 
     def __init__(
         self,
         mapping: list[tuple[GeneSymbol, GeneSymbol, float]] | pd.DataFrame | None = None,
-        filename: str | None = None,
+        filename: str | os.PathLike[str] | None = None,
     ) -> None:
-        self._mapping: list[tuple[GeneSymbol, GeneSymbol, float]]
+        self._mapping: list[tuple[GeneSymbol, GeneSymbol, float]]  # type: ignore[assignment] # correct, a weighted link has its weight as third element (Network's links have 2)
         if mapping is not None:
-            if type(mapping) is pd.DataFrame:
-                mapping = list(
-                    zip(mapping["from"].tolist(), mapping["to"].tolist(), mapping["weight"].tolist(), strict=True)
-                )
-            elif type(mapping) is not list:
-                raise TypeError(f"mapping should have type list or pandas.DataFrame, was {type(mapping)}")
+            mapping = _links_from_mapping(mapping, ["from", "to", "weight"])
             # a sorted copy (see Network)
-            self._mapping = sorted(mapping, key=lambda x: x[0])  # type: ignore
+            self._mapping = sorted(mapping, key=lambda x: x[0])
         elif filename is not None:
-            if type(filename) is not str:
-                raise TypeError(f"filename should have type str, was {type(filename)}")
-            self._mapping = sorted(read_weighted_network(filename), key=lambda x: x[0])  # type: ignore # if filename is None then self._mapping has type list[tuple[str, str, float]]
+            if not isinstance(filename, (str, os.PathLike)):
+                raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
+            self._mapping = sorted(read_weighted_network(filename), key=lambda x: x[0])  # type: ignore[arg-type] # if filename is None then self._mapping has type list[tuple[str, str, float]]
         else:
             raise ValueError("either mapping or filename must be provided as arguments")
         self._index: dict[GeneSymbol, list[int]] = {}
         self._build_index()
 
-    def __getitem__(self, key: GeneSymbol) -> dict[GeneSymbol, float]:  # type: ignore # check class at runtime
+    def __getitem__(self, key: GeneSymbol) -> dict[GeneSymbol, float]:  # type: ignore[override] # check class at runtime
         start, count = self._index[key]
         return dict(item[1:3] for item in self._mapping[start : start + count])
 
-    def __iter__(self) -> Iterator[tuple[GeneSymbol, GeneSymbol, float]]:  # type: ignore # check class at runtime
+    def __iter__(self) -> Iterator[tuple[GeneSymbol, GeneSymbol, float]]:  # type: ignore[override] # check class at runtime
         return self._mapping.__iter__()
 
-    def item_iter(self) -> Iterator[tuple[GeneSymbol, dict[GeneSymbol, float]]]:  # type: ignore # check class at runtime
+    def item_iter(self) -> Iterator[tuple[GeneSymbol, dict[GeneSymbol, float]]]:  # type: ignore[override] # check class at runtime
         """
         Iterates over the "from" values in the mapping along with the corresponding "to" values and link weights.
 

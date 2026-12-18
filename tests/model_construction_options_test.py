@@ -345,3 +345,37 @@ def test_secondary_targets_same_as_nichenetr(algorithm, ltf_cutoff):
     assert set(rows) == set(expected.index.tolist())
     assert cols == expected.columns.tolist()
     assert_allclose(mat, expected.loc[rows, cols].to_numpy(), rtol=1e-6)
+
+
+def _dense(mat):
+    return mat.toarray() if hasattr(mat, "toarray") else np.asarray(mat)
+
+
+@pytest.mark.parametrize("split_direct", ["no", "ltf"])
+def test_return_all_matrices_ligands_as_rows_transposed(split_direct):
+    # with ligands_as_cols=False, the three matrices are the transposes of those with ligands_as_cols=True (rows and
+    # column names swapped), the split ltf matrix as a (direct, indirect) pair
+    kwargs = {"ltf_cutoff": 0, "algorithm": "PPR", "damping_factor": 0.5, "split_direct": split_direct}
+    as_cols = construct_ligand_target_matrix(
+        LT_WEIGHTED_NETWORKS, LT_LR_NETWORK, ["L", "L2"], return_all_matrices=True, ligands_as_cols=True, **kwargs
+    )
+    as_rows = construct_ligand_target_matrix(
+        LT_WEIGHTED_NETWORKS, LT_LR_NETWORK, ["L", "L2"], return_all_matrices=True, ligands_as_cols=False, **kwargs
+    )
+    for (mat_cols, rows_cols, cols_cols), (mat_rows, rows_rows, cols_rows) in zip(as_cols, as_rows, strict=True):
+        assert rows_rows == cols_cols
+        assert cols_rows == rows_cols
+        if isinstance(mat_cols, tuple):
+            assert len(mat_rows) == len(mat_cols) == 2
+            for part_rows, part_cols in zip(mat_rows, mat_cols, strict=True):
+                assert_allclose(_dense(part_rows), _dense(part_cols).T, rtol=0, atol=0)
+        else:
+            # the tf-target matrix is sparse
+            assert_allclose(_dense(mat_rows), _dense(mat_cols).T, rtol=0, atol=0)
+    # the ligand-target matrix is the one returned without return_all_matrices
+    mat, rows, cols = construct_ligand_target_matrix(
+        LT_WEIGHTED_NETWORKS, LT_LR_NETWORK, ["L", "L2"], ligands_as_cols=False, **kwargs
+    )
+    assert rows == as_rows[0][1]
+    assert cols == as_rows[0][2]
+    assert_allclose(mat, as_rows[0][0], rtol=0, atol=0)

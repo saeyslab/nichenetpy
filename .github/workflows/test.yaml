@@ -41,7 +41,8 @@ jobs:
                 select(.key | startswith("hatch-test"))
                 | {
                     name: .key,
-                    label: (if (.key | contains("pre")) then .key + " (PRE-RELEASE DEPENDENCIES)" else .key end),
+                    label: (if (.key | contains("pre")) then .key + " (PRE-RELEASE DEPENDENCIES)"
+                      elif (.key | contains("lowest")) then .key + " (LOWEST DEPENDENCIES)" else .key end),
                     python: .value.python
                   }
               )')

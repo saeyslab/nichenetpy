@@ -1,7 +1,6 @@
 import warnings
 from collections.abc import Callable, Collection, Iterable, Sequence
 from itertools import chain, cycle, repeat
-from numbers import Number
 from typing import TYPE_CHECKING, Any, Literal
 
 import matplotlib.pyplot as plt
@@ -23,7 +22,7 @@ from nichenetpy.network import LigandReceptorNetwork, WeightedNetwork
 from nichenetpy.normalization import scaling_modified_zscore
 from nichenetpy.prediction import LigandActivityPredictor
 from nichenetpy.prioritization import calculate_de, generate_prioritization_table, get_avg_exp, process_table_to_ic
-from nichenetpy.typing import GeneSymbol, _check_iterable, nichenet_matrix, target_eval_metric_t
+from nichenetpy.typing import GeneSymbol, _check_iterable, _is_float, _is_int, nichenet_matrix, target_eval_metric_t
 from nichenetpy.utils import combine_by_key, combine_dicts, df_grouped_apply, rank_genes_groups_to_dataframe
 from nichenetpy.visualization import (
     heatmap_1d,
@@ -51,7 +50,7 @@ def get_geneset_oi(
     scanpy_corr_method: Literal["bonferroni"] | Literal["benjamini-hochberg"] = "benjamini-hochberg",
     scanpy_tie_correct: bool = False,
     celltype_col: str = "celltype",
-    lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # pyright: ignore[reportArgumentType] # this works fine
+    lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
 ) -> set[str]:
     """
     Gets the geneset of interest from an AnnData object. The gene set of interest are genes within the receiver cell type that are likely to be influenced by ligands from the CCC event.
@@ -187,6 +186,42 @@ def _senders(sender_celltypes: Iterable[str] | str | None) -> Iterable[str] | No
     return sender_celltypes
 
 
+def _check_common_arguments(
+    predictor: LigandActivityPredictor[str],
+    lr_network: LigandReceptorNetwork[str],
+    max_pval_adj: float,
+    expression_pct: float,
+    targets_top_n: int,
+    lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None,
+    target_evaluation_metric: target_eval_metric_t,
+) -> None:
+    # the arguments that run_nichenet and run_nichenet_cluster_de share, checked before the analysis starts so that a
+    # message names the argument as the caller passed it (and not the parameter of an inner function)
+    if not isinstance(predictor, LigandActivityPredictor):
+        raise TypeError(f"predictor should have type LigandActivityPredictor, was {type(predictor)}")
+    if not isinstance(lr_network, LigandReceptorNetwork):
+        raise TypeError(f"lr_network should have type LigandReceptorNetwork, was {type(lr_network)}")
+    if not _is_float(max_pval_adj):
+        raise TypeError(f"max_pval_adj should have type float, was {type(max_pval_adj)}")
+    if not _is_float(expression_pct):
+        raise TypeError(f"expression_pct should have type float, was {type(expression_pct)}")
+    if not 0 <= expression_pct <= 1:
+        raise ValueError(f"expression_pct should be between 0 and 1, was {expression_pct}")
+    if not _is_int(targets_top_n):
+        raise TypeError(f"targets_top_n should have type int, was {type(targets_top_n)}")
+    if targets_top_n < 0:
+        raise ValueError(f"targets_top_n should be at least 0, was {targets_top_n}")
+    if lfc_denormalize is not None and not callable(lfc_denormalize):
+        raise TypeError(f"lfc_denormalize should be a Callable or None, was {type(lfc_denormalize)}")
+    if not isinstance(target_evaluation_metric, str):
+        raise TypeError(f"target_evaluation_metric should have type str, was {type(target_evaluation_metric)}")
+    if target_evaluation_metric not in ("aupr", "aupr_corrected", "auroc", "pearson"):
+        raise ValueError(
+            "target_evaluation_metric should be 'aupr', 'aupr_corrected', 'auroc' or 'pearson', "
+            f"was {target_evaluation_metric!r}"
+        )
+
+
 def _ligands_in_model(
     potential_ligands: set[GeneSymbol], predictor: LigandActivityPredictor[GeneSymbol]
 ) -> set[GeneSymbol]:
@@ -225,7 +260,7 @@ def run_nichenet(
     get_prioritization_table: bool = False,
     case_control: bool = True,
     use_scanpy: bool = False,
-    lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # pyright: ignore[reportArgumentType] # this works fine
+    lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
     target_evaluation_metric: target_eval_metric_t = "aupr_corrected",
 ) -> dict[str, Any]:
     """
@@ -340,9 +375,42 @@ def run_nichenet(
 
     Raises
     ------
+    TypeError
+        if the arguments have the wrong type
     ValueError
-        if get_prioritization_table is True and sender_celltypes is not provided
+        if get_prioritization_table is True and sender_celltypes is not provided, if expression_pct isn't between 0 and
+        1, if ligands_top_n or targets_top_n is negative or if target_evaluation_metric isn't 'aupr', 'aupr_corrected',
+        'auroc' or 'pearson'
     """
+    _check_common_arguments(
+        predictor, lr_network, max_pval_adj, expression_pct, targets_top_n, lfc_denormalize, target_evaluation_metric
+    )
+    for name, value in (
+        ("receiver", receiver),
+        ("condition_col", condition_col),
+        ("condition_oi", condition_oi),
+        ("condition_ref", condition_ref),
+    ):
+        if not isinstance(value, str):
+            raise TypeError(f"{name} should have type str, was {type(value)}")
+    if not _is_float(min_abs_lfc):
+        raise TypeError(f"min_abs_lfc should have type float, was {type(min_abs_lfc)}")
+    if not _is_int(ligands_top_n):
+        raise TypeError(f"ligands_top_n should have type int, was {type(ligands_top_n)}")
+    ligands_top_n = int(ligands_top_n)
+    if ligands_top_n < 0:
+        raise ValueError(f"ligands_top_n should be at least 0, was {ligands_top_n}")
+    for name, value in (
+        ("get_ltl", get_ltl),
+        ("get_lfc", get_lfc),
+        ("get_prioritization_table", get_prioritization_table),
+        ("case_control", case_control),
+        ("use_scanpy", use_scanpy),
+    ):
+        if type(value) is not bool:
+            raise TypeError(f"{name} should have type bool, was {type(value)}")
+    if lr_sig is not None and not isinstance(lr_sig, WeightedNetwork):
+        raise TypeError(f"lr_sig should have type WeightedNetwork or None, was {type(lr_sig)}")
     sender_celltypes = _senders(sender_celltypes)
     # iterated up to four times and passed to generate_info_tables, which needs a Sequence: anything else (e.g. a
     # generator or a set) is stored in a list
@@ -351,7 +419,8 @@ def run_nichenet(
     # checked first, so the analysis doesn't run for nothing
     if get_prioritization_table and sender_celltypes is None:
         raise ValueError("sender_celltypes needs to be provided if get_prioritization_table is True")
-    output = {}
+    # the results of the steps, each of its own type
+    output: dict[str, Any] = {}
     expressed_genes_receiver = set(
         get_expressed_genes(receiver, ann, pct=expression_pct, celltype_col=celltype_col, layer=layer)
     )
@@ -466,7 +535,7 @@ def run_nichenet(
             output["prioritization_table"] = generate_prioritization_table(
                 info_tables["sender_receiver_info"],
                 info_tables["sender_receiver_de"],
-                ligand_activities_sorted_focused,  # type: ignore # false positive
+                ligand_activities_sorted_focused,  # type: ignore[arg-type] # false positive
                 info_tables["lr_condition_de"] if case_control else None,
                 target_evaluation_metric=target_evaluation_metric,
             )
@@ -487,7 +556,7 @@ def run_nichenet_cluster_de(
     expression_pct: float = 0.1,
     ligands_top_n: int | None = 30,
     targets_top_n: int = 200,
-    lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # pyright: ignore[reportArgumentType] # this works fine
+    lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
     geneset: Literal["DE"] | Literal["up"] | Literal["down"] = "DE",
     target_evaluation_metric: target_eval_metric_t = "aupr_corrected",
 ) -> dict[str, Any]:
@@ -523,8 +592,8 @@ def run_nichenet_cluster_de(
         the minimum fraction of the cells of a cell type that must express a gene for it to be considered expressed
         (receiver and sender genes); also used as `min_pct` for the differential expression: genes are only tested if
         they're expressed in at least this fraction of the cells of one of the compared groups
-    ligands_top_n : int
-        the amount of ligands that are considered to be the best upstream ligands
+    ligands_top_n : int or None
+        the amount of ligands that are considered to be the best upstream ligands (None: all ligands)
     targets_top_n : int
         the number of target genes to consider per ligand when performing the target gene inference
     lfc_denormalize : Callable or None
@@ -561,10 +630,27 @@ def run_nichenet_cluster_de(
 
     Raises
     ------
+    TypeError
+        if the arguments have the wrong type
     ValueError
-        if geneset is not "DE", "up" or "down"
+        if geneset is not "DE", "up" or "down", if expression_pct isn't between 0 and 1, if ligands_top_n or
+        targets_top_n is negative or if target_evaluation_metric isn't 'aupr', 'aupr_corrected', 'auroc' or 'pearson'
     """
-    if type(geneset) is not str:
+    _check_common_arguments(
+        predictor, lr_network, max_pval_adj, expression_pct, targets_top_n, lfc_denormalize, target_evaluation_metric
+    )
+    for name, value in (("receiver_affected", receiver_affected), ("receiver_reference", receiver_reference)):
+        if not isinstance(value, str):
+            raise TypeError(f"{name} should have type str, was {type(value)}")
+    if not _is_float(lfc_cutoff):
+        raise TypeError(f"lfc_cutoff should have type float, was {type(lfc_cutoff)}")
+    if ligands_top_n is not None and not _is_int(ligands_top_n):
+        raise TypeError(f"ligands_top_n should have type int or None, was {type(ligands_top_n)}")
+    if ligands_top_n is not None:
+        ligands_top_n = int(ligands_top_n)
+        if ligands_top_n < 0:
+            raise ValueError(f"ligands_top_n should be at least 0, was {ligands_top_n}")
+    if not isinstance(geneset, str):
         raise TypeError(f"geneset should have type str, was {type(geneset)}")
     elif geneset not in ("DE", "up", "down"):
         raise ValueError(f"geneset should be 'DE', 'up' or 'down', was {geneset}")
@@ -694,8 +780,9 @@ def create_ligand_activity_hist(
     ValueError
         if there are no ligands or top_n is smaller than 1
     """
-    if type(top_n) is not int:
+    if not _is_int(top_n):
         raise TypeError(f"top_n should have type int, was {type(top_n)}")
+    top_n = int(top_n)
     if top_n < 1:
         raise ValueError(f"top_n should be at least 1, was {top_n}")
     vals = [e[1][target_evaluation_metric] for e in ligand_activities_sorted]
@@ -824,6 +911,9 @@ def create_prior_interaction_potential_heatmap(
     cbar_label: str = "prior interaction potential",
     cmap: str | Colormap = "Oranges",
     figsize: tuple[float, float] = (6, 6),
+    clustering: Literal["correlation"] | Literal["binary"] = "correlation",
+    order_hclust: Literal["both"] | Literal["ligands"] | Literal["receptors"] | Literal["none"] = "both",
+    ligand_ranking: Iterable[str] | None = None,
 ) -> tuple[Figure, Axes]:
     """
     Creates a prior interaction potential heatmap.
@@ -842,6 +932,19 @@ def create_prior_interaction_potential_heatmap(
         the color map
     figsize : tuple of float
         the size of the figure
+    clustering : str
+        how the ligands and receptors are ordered: "correlation" or "binary" (as NicheNetR), see
+        `visualization.prepare_ligand_receptor_visualization`.
+        Default: "correlation"
+    order_hclust : str
+        which of them are clustered: "both", "ligands", "receptors" or "none" (as NicheNetR), see
+        `visualization.prepare_ligand_receptor_visualization`.
+        Default: "both"
+    ligand_ranking : Iterable of str or None
+        the ligands from best to worst (e.g. "best_upstream_ligands" in the output of `run_nichenet`), drawn with the
+        best ligand at the top when the ligands aren't clustered, see
+        `visualization.prepare_ligand_receptor_visualization`.
+        Default: None
 
     Returns
     -------
@@ -849,8 +952,18 @@ def create_prior_interaction_potential_heatmap(
         the figure
     Axes
         the axes
+
+    Raises
+    ------
+    TypeError
+        if the arguments have the wrong type
+    ValueError
+        if clustering isn't "correlation" or "binary", order_hclust isn't "both", "ligands", "receptors" or "none", or
+        ligand_ranking (when it's used) doesn't contain every ligand of ligand_receptor_links
     """
-    mat, ligands, receptors = prepare_ligand_receptor_visualization(ligand_receptor_links)
+    mat, ligands, receptors = prepare_ligand_receptor_visualization(
+        ligand_receptor_links, clustering=clustering, order_hclust=order_hclust, ligand_ranking=ligand_ranking
+    )
     return heatmap_2d(
         mat,
         xlabels=receptors,
@@ -1106,9 +1219,9 @@ def create_ligand_receptor_links_prioritization_circos_plot(
     _check_iterable(receptors, "receptors", "gene symbols")
     if not isinstance(colors, dict):
         raise TypeError(f"colors should have type dict[str, str], was {type(colors)}")
-    if not isinstance(inter_space, Number):
+    if not _is_float(inter_space):
         raise TypeError(f"inter_space should have type float, was {type(inter_space)}")
-    if not isinstance(intra_space, Number):
+    if not _is_float(intra_space):
         raise TypeError(f"intra_space should have type float, was {type(intra_space)}")
     if opacity is not None and not isinstance(opacity, Iterable):
         raise TypeError(f"opacity should have type Iterable[float], was {type(opacity)}")
@@ -1171,11 +1284,11 @@ def create_ligand_links_circos_plot(
         raise TypeError(f"circos_links should have type pandas.DataFrame, was {type(circos_links)}")
     if not isinstance(colors, dict):
         raise TypeError(f"colors should have type dict[str, str], was {type(colors)}")
-    if type(dest_name) is not str:
+    if not isinstance(dest_name, str):
         raise TypeError(f"dest_name should have type str, was {type(dest_name)}")
-    if not isinstance(inter_space, Number):
+    if not _is_float(inter_space):
         raise TypeError(f"inter_space should have type float, was {type(inter_space)}")
-    if not isinstance(intra_space, Number):
+    if not _is_float(intra_space):
         raise TypeError(f"intra_space should have type float, was {type(intra_space)}")
     if opacity is not None and not isinstance(opacity, Iterable):
         raise TypeError(f"opacity should have type Iterable[float], was {type(opacity)}")
@@ -1380,7 +1493,7 @@ def calculate_fraction_top_predicted(
         raise TypeError(
             f"affected_gene_predictions should have type pandas.DataFrame, was {type(affected_gene_predictions)}"
         )
-    if not isinstance(quantile_cutoff, Number):
+    if not _is_float(quantile_cutoff):
         raise TypeError(f"quantile_cutoff should have type float, was {type(quantile_cutoff)}")
     prediction = affected_gene_predictions["prediction"]
     predicted_positive = (
@@ -1432,7 +1545,7 @@ def calculate_fraction_top_predicted_fisher(
         raise TypeError(
             f"affected_gene_predictions should have type pandas.DataFrame, was {type(affected_gene_predictions)}"
         )
-    if not isinstance(quantile_cutoff, Number):
+    if not _is_float(quantile_cutoff):
         raise TypeError(f"quantile_cutoff should have type float, was {type(quantile_cutoff)}")
     prediction = affected_gene_predictions["prediction"]
     predicted_positive = (
@@ -1488,7 +1601,7 @@ def get_top_predicted_genes(affected_gene_predictions: pd.DataFrame, quantile_cu
         raise TypeError(
             f"affected_gene_predictions should have type pandas.DataFrame, was {type(affected_gene_predictions)}"
         )
-    if not isinstance(quantile_cutoff, Number):
+    if not _is_float(quantile_cutoff):
         raise TypeError(f"quantile_cutoff should have type float, was {type(quantile_cutoff)}")
     prediction = affected_gene_predictions["prediction"]
     predicted_positive = affected_gene_predictions.copy()

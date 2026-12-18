@@ -1,6 +1,5 @@
 import warnings
 from collections.abc import Callable, Iterable, Sequence
-from numbers import Number
 from typing import Any
 
 import numpy as np
@@ -16,6 +15,9 @@ from nichenetpy.typing import (
     EvalMetric,
     GeneSymbol,
     _check_iterable,
+    _is_float,
+    _is_int,
+    _reiterable,
     eval_metric_t,
     nichenet_matrix,
     validate_matrix_type,
@@ -43,11 +45,6 @@ def _auc_reverse(
     float
         the area under the curve
 
-    Raises
-    ------
-    ValueError
-        if x and y do not have matching length of at least 2
-
     Examples
     --------
     >>> _auc_reverse(
@@ -56,10 +53,6 @@ def _auc_reverse(
     )
     0.8851473922902493
     """
-    if len(x) != len(y):
-        raise ValueError("x and y should have the same length")
-    if len(x) < 2:
-        raise ValueError("x and y should have a length of at least 2")
     if type(x) is np.ndarray and type(y) is np.ndarray:
         return ((x[:-1] - x[1:]) * (y[1:] + y[:-1])).sum() / 2
     return sum((x[i - 1] - x[i]) * (y[i] + y[i - 1]) for i in range(1, len(x))) / 2
@@ -88,6 +81,9 @@ def calculate_aupr(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if response and prediction aren't 1-dimensional or have different lengths, prediction contains NaN or infinity,
+        or response isn't binary (0/1 or -1/1)
 
     Examples
     --------
@@ -193,17 +189,25 @@ def calculate_auroc(
     Returns
     -------
     float
-        the area under the roc-curve
+        the area under the roc-curve, NaN (with an UndefinedMetricWarning) if response is empty or has no positives or
+        no negatives
 
     Raises
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if response and prediction aren't 1-dimensional or have different lengths, prediction contains NaN or infinity,
+        or response isn't binary (0/1 or -1/1)
     """
     if not isinstance(response, (Sequence, np.ndarray)):
         raise TypeError(f"response should be a Sequence or numpy.ndarray of floats, had type {type(response)}")
     if not isinstance(prediction, (Sequence, np.ndarray)):
         raise TypeError(f"prediction should be a Sequence or numpy.ndarray of floats, had type {type(prediction)}")
+    if len(response) == 0 and len(prediction) == 0:
+        # _binary_curve needs at least one prediction
+        warnings.warn("response is empty, AUROC is undefined", UndefinedMetricWarning, stacklevel=2)
+        return np.nan
     return _auroc_from_curve(*_binary_curve(response, prediction))
 
 
@@ -245,19 +249,30 @@ def precision_at_k(
     response : list or tuple or numpy.ndarray of float
         vector indicating whether a target is a True (1) target of the possibly active ligand(s) or a False (0)
     k : int
-        the index at which to compute the precision
+        the index at which to compute the precision (0 is the top 1); positions after the end of the ranking count as
+        false (the precision is divided by k + 1)
 
     Returns
     -------
     float
         the precision at k
+
+    Raises
+    ------
+    TypeError
+        if the arguments have the wrong type
+    ValueError
+        if k is negative
     """
     if not isinstance(ranking, (Sequence, np.ndarray)):
         raise TypeError(f"ranking should be a Sequence or numpy.ndarray of floats, had type {type(ranking)}")
     if not isinstance(response, (Sequence, np.ndarray)):
         raise TypeError(f"response should be a Sequence or numpy.ndarray of floats, had type {type(response)}")
-    if type(k) is not int:
+    if not _is_int(k):
         raise TypeError(f"k should be of type int, had type {type(k)}")
+    k = int(k)
+    if k < 0:
+        raise ValueError(f"k should be at least 0 (the index of the last position in the top), was {k}")
     top = np.asarray(ranking[: k + 1], dtype=np.intp)
     return float(np.asarray(response, dtype=np.float64)[top].sum() / (k + 1))
 
@@ -279,12 +294,19 @@ def average_precision_at_k(
     prediction : list or tuple or numpy.ndarray of float
         vector which contains probability scores for each target gene (for one particular ligand)
     k : int or None
-        the index at which to compute the precision or None to compute the precision over everything
+        the index at which to compute the precision (0 is the top 1) or None to compute the precision over everything
 
     Returns
     -------
     float
-        the precision at k
+        the average precision at k
+
+    Raises
+    ------
+    TypeError
+        if the arguments have the wrong type
+    ValueError
+        if k is negative
     """
     if not isinstance(response, (Sequence, np.ndarray)):
         raise TypeError(f"response should be a Sequence or numpy.ndarray of floats, had type {type(response)}")
@@ -292,8 +314,12 @@ def average_precision_at_k(
         raise TypeError(f"prediction should be a Sequence or numpy.ndarray of floats, had type {type(prediction)}")
     if k is None:
         k = len(response) - 1
-    elif type(k) is not int:
-        raise TypeError(f"k should be of type int, had type {type(k)}")
+    else:
+        if not _is_int(k):
+            raise TypeError(f"k should be of type int, had type {type(k)}")
+        k = int(k)
+        if k < 0:
+            raise ValueError(f"k should be at least 0 (the index of the last position in the top), was {k}")
     ranked, group, starts = _tied_ranking(response, prediction)
     n = ranked.sum()
     if n == 0:
@@ -339,17 +365,29 @@ def dcg_at_k(
     response : list or tuple or numpy.ndarray of float
         vector indicating whether a target is a True (1) target of the possibly active ligand(s) or a False (0)
     k : int
-        the index at which to compute the dcg
+        the index at which to compute the dcg (0 is the top 1)
 
     Returns
     -------
     float
         the discounted cumulative gain at k
+
+    Raises
+    ------
+    TypeError
+        if the arguments have the wrong type
+    ValueError
+        if k is negative
     """
     if not isinstance(response, (Sequence, np.ndarray)):
         raise TypeError(f"response should be a Sequence or numpy.ndarray of floats, had type {type(response)}")
     if not isinstance(ranking, (Sequence, np.ndarray)):
         raise TypeError(f"ranking should be a Sequence or numpy.ndarray of floats, had type {type(ranking)}")
+    if not _is_int(k):
+        raise TypeError(f"k should be of type int, had type {type(k)}")
+    k = int(k)
+    if k < 0:
+        raise ValueError(f"k should be at least 0 (the index of the last position in the top), was {k}")
     top = np.asarray(ranking[: k + 1], dtype=np.intp)
     return _dcg(np.asarray(response, dtype=np.float64)[top])
 
@@ -371,12 +409,19 @@ def ndcg_at_k(
     prediction : Sequence or numpy.ndarray of float
         vector which contains probability scores for each target gene (for one particular ligand)
     k : int or None
-        the index at which to compute the ndcg or None to compute the ndcg over everything
+        the index at which to compute the ndcg (0 is the top 1) or None to compute the ndcg over everything
 
     Returns
     -------
     float
         the normalized discounted cumulative gain at k
+
+    Raises
+    ------
+    TypeError
+        if the arguments have the wrong type
+    ValueError
+        if k is negative
     """
     if not isinstance(response, (Sequence, np.ndarray)):
         raise TypeError(f"response should be a Sequence or numpy.ndarray of floats, had type {type(response)}")
@@ -384,8 +429,12 @@ def ndcg_at_k(
         raise TypeError(f"prediction should be a Sequence or numpy.ndarray of floats, had type {type(prediction)}")
     if k is None:
         k = len(response) - 1
-    elif type(k) is not int:
-        raise TypeError(f"k should be of type int, had type {type(k)}")
+    else:
+        if not _is_int(k):
+            raise TypeError(f"k should be of type int, had type {type(k)}")
+        k = int(k)
+        if k < 0:
+            raise ValueError(f"k should be at least 0 (the index of the last position in the top), was {k}")
     ranked, group, starts = _tied_ranking(response, prediction)
     n = ranked.sum()
     if n == 0:
@@ -460,6 +509,8 @@ def calculate_evaluation_metrics(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if metrics contains a name that isn't one of the metrics above (also with allow_nan)
     nichenetpy.exception.NoTrueSamplesError
         if response doesn't contain any true samples (a ValueError)
     """
@@ -468,6 +519,11 @@ def calculate_evaluation_metrics(
     if not isinstance(prediction, (Sequence, np.ndarray)):
         raise TypeError(f"prediction should be a list or tuple or numpy.ndarray of floats, had type {type(prediction)}")
     _check_iterable(metrics, "metrics", "metric names")
+    # iterated twice: checked here (before the loop below, where allow_nan would turn the error into NaN) and computed
+    metrics = _reiterable(metrics)
+    unknown = [metric for metric in metrics if metric not in _metric_dct]
+    if len(unknown) > 0:
+        raise ValueError(f"metrics should be a subset of {', '.join(map(repr, _metric_dct))}, contained {unknown}")
     if np.sum(response) == 0:
         raise NoTrueSamplesError(
             "There are no true samples in response. aupr, auroc and pearson correlation coëfficient are undefined."
@@ -546,19 +602,21 @@ def calculate_prediction_evaluation_metrics(
 
 def _sub_log_fold_change(
     data: nichenet_matrix,
-    denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # pyright: ignore[reportArgumentType] # np.expm1 is valid
+    denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
     pseudocount: float = 1,
 ) -> np.ndarray[Any, np.dtype[np.floating]]:
     if denormalize is not None:
         data = denormalize(data)
-        validate_matrix_type(data, f"denormalize should return a nichenet_matrix, returned {type(data)}")
+        validate_matrix_type(
+            data, f"denormalize should return a nichenet_matrix, returned {type(data)}", "the result of denormalize"
+        )
     return np.log2((data.sum(axis=0) + pseudocount) / data.shape[0])
 
 
 def log_fold_change(
     mat1: nichenet_matrix,
     mat2: nichenet_matrix,
-    denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # pyright: ignore[reportArgumentType] # np.expm1 is valid
+    denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
     pseudocount: float = 1,
 ) -> np.ndarray[Any, np.dtype[np.floating]]:
     """
@@ -586,30 +644,16 @@ def log_fold_change(
     TypeError
         if the arguments have the wrong type or denormalize doesn't return a nichenet_matrix
     """
-    validate_matrix_type(mat1, f"mat1 should have type nichenet_matrix, was {type(mat1)}")
-    validate_matrix_type(mat2, f"mat2 should have type nichenet_matrix, was {type(mat2)}")
-    if denormalize is not None and not isinstance(denormalize, Callable):  # type: ignore
+    validate_matrix_type(mat1, f"mat1 should have type nichenet_matrix, was {type(mat1)}", "mat1")
+    validate_matrix_type(mat2, f"mat2 should have type nichenet_matrix, was {type(mat2)}", "mat2")
+    if denormalize is not None and not callable(denormalize):
         raise TypeError(f"denormalize should be a Callable or None, had type {type(denormalize)}")
-    if not isinstance(pseudocount, Number):
+    if not _is_float(pseudocount):
         raise TypeError(f"pseudocount should have type float, was {type(pseudocount)}")
     # make sure the output is a 1D array
     return np.asarray(
         _sub_log_fold_change(mat1, denormalize, pseudocount) - _sub_log_fold_change(mat2, denormalize, pseudocount)
     ).ravel()
-
-
-def _calc_pct(mat: nichenet_matrix, direction: str = "both") -> list[float]:
-    if not isinstance(mat, (csc_matrix, csr_matrix, csc_array, csr_array, np.ndarray)):
-        raise TypeError(f"mat should be of type nichenet_matrix, was {type(mat)}")
-    if direction == "positive":
-        hits = mat > 0  # type: ignore
-    elif direction == "negative":
-        hits = mat < 0  # type: ignore
-    else:
-        # the non-zero elements are the hits
-        hits = mat
-    # the number of hits per column (gene)
-    return (_count_nonzero(hits, axis=0) / mat.shape[0]).tolist()  # type: ignore # hits can be a boolean matrix
 
 
 def gene_expression_pct(mat: nichenet_matrix) -> list[float]:
@@ -631,7 +675,10 @@ def gene_expression_pct(mat: nichenet_matrix) -> list[float]:
     TypeError
         if the arguments have the wrong type
     """
-    return _calc_pct(mat)
+    if not isinstance(mat, (csc_matrix, csr_matrix, csc_array, csr_array, np.ndarray)):
+        raise TypeError(f"mat should be of type nichenet_matrix, was {type(mat)}")
+    # the number of non-zero elements per column (gene), divided by the number of cells
+    return (_count_nonzero(mat, axis=0) / mat.shape[0]).tolist()
 
 
 def _single_group_metrics(
@@ -678,7 +725,7 @@ def group_metrics(
     min_pct: float = 0,
     pval_thresh: float | None = None,  # 0.01 in seurat
     wilcoxon_limma: bool = False,
-    lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # pyright: ignore[reportArgumentType] # np.expm1 is valid
+    lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
 ) -> None:
     """
     For each gene, calculate the percentage of cells that have an expression value greater than 0,
@@ -738,27 +785,27 @@ def group_metrics(
     """
     if type(ann) is not AnnData:
         raise TypeError(f"ann should be of type AnnData, was {type(ann)}")
-    if type(groupby) is not str:
+    if not isinstance(groupby, str):
         raise TypeError(f"groupby should be of type str, was {type(groupby)}")
-    if group_oi is not None and type(group_oi) is not str:
+    if group_oi is not None and not isinstance(group_oi, str):
         raise TypeError(f"group_oi should be of type str, was {type(group_oi)}")
-    if group_ref is not None and type(group_ref) is not str:
+    if group_ref is not None and not isinstance(group_ref, str):
         raise TypeError(f"group_ref should be of type str, was {type(group_ref)}")
-    if type(layer) is not str:
+    if not isinstance(layer, str):
         raise TypeError(f"layer should be of type str, was {type(layer)}")
-    if not isinstance(lfc_pseudocount, Number):
+    if not _is_float(lfc_pseudocount):
         raise TypeError(f"lfc_pseudocount should be of type float, was {type(lfc_pseudocount)}")
     if type(tie_correction) is not bool:
         raise TypeError(f"tie_correction should be of type bool, was {type(tie_correction)}")
     if features is not None:
         _check_iterable(features, "features", "gene symbols")
-    if not isinstance(min_abs_lfc, Number):
+    if not _is_float(min_abs_lfc):
         raise TypeError(f"min_abs_lfc should be of type float, was {type(min_abs_lfc)}")
-    if not isinstance(min_pct, Number):
+    if not _is_float(min_pct):
         raise TypeError(f"min_pct should be of type float, was {type(min_pct)}")
-    if pval_thresh is not None and not isinstance(pval_thresh, Number):
+    if pval_thresh is not None and not _is_float(pval_thresh):
         raise TypeError(f"pval_thresh should be of type float, was {type(pval_thresh)}")
-    if lfc_denormalize is not None and not isinstance(lfc_denormalize, Callable):  # type: ignore
+    if lfc_denormalize is not None and not callable(lfc_denormalize):
         raise TypeError(f"lfc_denormalize should be a Callable or None, had type {type(lfc_denormalize)}")
     try:
         missing = ann.obs[groupby].isna().to_numpy()
@@ -781,7 +828,9 @@ def group_metrics(
     else:
         # select genes
         mat, genes = _subset_layer(ann, layer, features)
-    validate_matrix_type(mat, f"the selected layer should be of type nichenet_matrix, was {type(mat)}")
+    validate_matrix_type(
+        mat, f"the selected layer should be of type nichenet_matrix, was {type(mat)}", "the selected layer"
+    )
     groups = sorted(set(ann.obs[groupby]))
     cell_groups = ann.obs[groupby].to_numpy()
     if group_oi is not None and group_oi == group_ref:
@@ -798,7 +847,7 @@ def group_metrics(
     for group in comparison_groups:
         x, y, z = _single_group_metrics(
             ann,
-            mat,  # type: ignore # mat is type checked
+            mat,  # type: ignore[arg-type] # mat is type checked
             cell_groups,
             lfc_denormalize,
             lfc_pseudocount,
@@ -810,7 +859,7 @@ def group_metrics(
         pct.append(y)
         pct_ref.append(z)
     output = pd.melt(
-        pd.DataFrame(np.column_stack(lfc), index=genes, columns=comparison_groups),  # pyright: ignore[reportCallIssue, reportArgumentType] # genes is a list, tuple, numpy array or pandas Index
+        pd.DataFrame(np.column_stack(lfc), index=genes, columns=comparison_groups),  # type: ignore[arg-type] # correct, genes is a list, tuple, numpy array or pandas Index
         var_name=groupby,
         value_name="lfc",
         ignore_index=False,
@@ -871,7 +920,7 @@ def _group_pvals(
     # p-values of each group in ann versus all other cells in ann, as a dataframe with genes as index and groups as columns
     if wilcoxon_limma:
         gene2index = dict(zip(ann.var_names, range(len(ann.var_names)), strict=True))
-        mat = subset_matrix(ann.layers[layer], cols=[gene2index[gene] for gene in test_genes])  # type: ignore # the layer is type checked
+        mat = subset_matrix(ann.layers[layer], cols=[gene2index[gene] for gene in test_genes])  # type: ignore[arg-type] # the layer is type checked
         groups = set(ann.obs[groupby])
         group_masks = {group: (ann.obs[groupby] == group).to_numpy() for group in groups}
         group_pvals: dict[Any, list[float]] = {group: [] for group in groups}

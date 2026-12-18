@@ -13,7 +13,7 @@ import pandas as pd
 from anndata import AnnData
 from scipy.sparse import csc_array, csc_matrix, csr_array, csr_matrix
 
-from nichenetpy.typing import GeneSymbol, _combination_name, _reiterable, nichenet_matrix
+from nichenetpy.typing import GeneSymbol, _combination_name, _is_int, _reiterable, nichenet_matrix, validate_matrix_type
 
 # the first field of a line, quoted (may contain commas) or unquoted (ends at the first comma), with its comma
 _default_row_name_pattern = compile(r"^(?:\"[^\"]*\"|[^,\"]*),")
@@ -25,13 +25,13 @@ def _default_extract_col_names(line: str) -> list[str]:
     return next(csv.reader([line]))[1:]
 
 
-def read_list_from_csv(filename: str) -> list[str]:
+def read_list_from_csv(filename: str | os.PathLike[str]) -> list[str]:
     """
     Reads a sequence of strings from a csv file.
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         the name of the csv file to read from
 
     Returns
@@ -44,15 +44,15 @@ def read_list_from_csv(filename: str) -> list[str]:
     TypeError
         if the arguments have the wrong type
     """
-    if type(filename) is not str:
-        raise TypeError(f"filename should have type str, was {type(filename)}")
+    if not isinstance(filename, (str, os.PathLike)):
+        raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     with open(filename) as file:
         lines = file.readlines()
     return [line.rstrip().strip("\"'") for line in lines[1:]]
 
 
 def read_matrix_from_csv(
-    filename: str,
+    filename: str | os.PathLike[str],
     extract_row_name: Callable[[str], tuple[str, str]] | Pattern[str] | None = None,
     extract_col_name: Callable[[str], list[str]] | Pattern[str] | None = None,
 ) -> tuple[np.ndarray[Any, np.dtype[np.floating]], list[str], list[str]]:
@@ -61,7 +61,7 @@ def read_matrix_from_csv(
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         the name of the csv file to read from
     extract_row_name : Callable or re.Pattern or None
         function which extracts the row name and the rest of the string from a line or a search pattern; if both
@@ -88,8 +88,8 @@ def read_matrix_from_csv(
     ValueError
         if a row has a different number of values than there are column names
     """
-    if type(filename) is not str:
-        raise TypeError(f"filename should have type str, was {type(filename)}")
+    if not isinstance(filename, (str, os.PathLike)):
+        raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     if extract_row_name is None and extract_col_name is None:
         # pandas handles quoted and unquoted fields, commas in quoted names, a header without a cell for the row names
         # and Windows line endings; everything is read as str so that names stay as they are (e.g. a gene "NA" or "1")
@@ -102,15 +102,15 @@ def read_matrix_from_csv(
         extract_row_name = _default_row_name_pattern
     if isinstance(extract_row_name, Pattern):
         row_name_pattern = extract_row_name
-        extract_row_name = lambda x: _row_name_split(x, search(row_name_pattern, x).end())  # type: ignore # if search returns None then runtime error
-    if not isinstance(extract_row_name, Callable):  # type: ignore
+        extract_row_name = lambda x: _row_name_split(x, search(row_name_pattern, x).end())  # type: ignore[union-attr] # if search returns None then runtime error
+    if not callable(extract_row_name):
         raise TypeError(f"extract_row_name should have type Callable, re.Pattern or None, was {type(extract_row_name)}")
     if extract_col_name is None:
         extract_col_name = _default_extract_col_names
     if isinstance(extract_col_name, Pattern):
         col_name_pattern = extract_col_name
         extract_col_name = lambda x: [x[slice(*m.span(1))] for m in finditer(col_name_pattern, x)]
-    if not isinstance(extract_col_name, Callable):  # type: ignore
+    if not callable(extract_col_name):
         raise TypeError(f"extract_col_name should have type Callable, re.Pattern or None, was {type(extract_col_name)}")
     with open(filename) as file:
         lines: Sequence[str] = file.readlines()
@@ -126,13 +126,13 @@ def read_matrix_from_csv(
     return (np.array(rows, dtype=np.float64), [row_name[:-1].strip("'\"") for row_name in row_names], col_names)
 
 
-def read_csv_rows(filename: str, sep: str | Pattern = ",") -> tuple[list[str], list[list[str]]]:
+def read_csv_rows(filename: str | os.PathLike[str], sep: str | Pattern = ",") -> tuple[list[str], list[list[str]]]:
     """
     Reads the rows from a csv file.
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         the name of the csv file to read from
     sep : str or re.Pattern
         the separator
@@ -149,21 +149,21 @@ def read_csv_rows(filename: str, sep: str | Pattern = ",") -> tuple[list[str], l
     TypeError
         if the arguments have the wrong type
     """
-    if type(filename) is not str:
-        raise TypeError(f"filename should have type str, was {type(filename)}")
+    if not isinstance(filename, (str, os.PathLike)):
+        raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     with open(filename) as file:
         lines = file.readlines()
-    lines = [[word.strip("\"'") for word in split(sep, line.rstrip())] for line in lines]  # type: ignore
-    return (lines[0], lines[1:])  # type: ignore
+    lines = [[word.strip("\"'") for word in split(sep, line.rstrip())] for line in lines]
+    return (lines[0], lines[1:])
 
 
-def read_csv_cols(filename: str, sep: str | Pattern = ",") -> dict[str, Sequence[str]]:
+def read_csv_cols(filename: str | os.PathLike[str], sep: str | Pattern = ",") -> dict[str, Sequence[str]]:
     """
     Reads the columns from a csv file.
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         the name of the csv file to read from
     sep : str or re.Pattern
         the separator
@@ -178,21 +178,21 @@ def read_csv_cols(filename: str, sep: str | Pattern = ",") -> dict[str, Sequence
     TypeError
         if the arguments have the wrong type
     """
-    if type(filename) is not str:
-        raise TypeError(f"filename should have type str, was {type(filename)}")
+    if not isinstance(filename, (str, os.PathLike)):
+        raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     with open(filename) as file:
         lines = file.readlines()
-    lines = [[word.strip("\"'") for word in split(sep, line.rstrip())] for line in lines]  # type: ignore
+    lines = [[word.strip("\"'") for word in split(sep, line.rstrip())] for line in lines]
     return dict(zip(lines[0], zip(*lines[1:], strict=True), strict=True))
 
 
-def read_network_file(filename: str) -> pd.DataFrame:
+def read_network_file(filename: str | os.PathLike[str]) -> pd.DataFrame:
     """
     Reads a network (pandas.DataFrame) from a csv or pickle file
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         the name of the file to read from
 
     Returns
@@ -204,7 +204,11 @@ def read_network_file(filename: str) -> pd.DataFrame:
     ------
     ValueError
         if the file name does not have an expected extension
+    TypeError
+        if filename has the wrong type
     """
+    if not isinstance(filename, (str, os.PathLike)):
+        raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     file_ext = (os.path.split(filename)[1]).split(".")[-1]
     if file_ext == "csv":
         return pd.DataFrame(read_csv_cols(filename))
@@ -256,9 +260,9 @@ def _count_nonzero(mat: nichenet_matrix, axis: int | None = None) -> int | np.nd
         raise TypeError(f"mat should have type nichenet_matrix, was {type(mat)}")
     nonzero = mat != 0
     if axis is None:
-        return int(nonzero.sum())  # type: ignore # mat != 0 is a sparse boolean matrix (the stubs say bool)
+        return int(nonzero.sum())  # type: ignore[attr-defined] # mat != 0 is a sparse boolean matrix (the stubs say bool)
     # the sums are 2-D (1 x n or n x 1) for sparse matrices and 1-D for sparse arrays
-    return np.ravel(nonzero.sum(axis=axis))  # type: ignore # mat != 0 is a sparse boolean matrix (the stubs say bool)
+    return np.ravel(nonzero.sum(axis=axis))  # type: ignore[attr-defined] # mat != 0 is a sparse boolean matrix (the stubs say bool)
 
 
 @overload
@@ -351,6 +355,7 @@ def subset_matrix(
     if the rows of a numpy.ndarray are subsetted, the output is row-major
     if the columns of a numpy.ndarray are subsetted and the rows are not being subsetted, the output is column-major
     """
+    validate_matrix_type(mat, f"mat should have type nichenet_matrix, was {type(mat)}", "mat")
     if rows is not None and (isinstance(rows, str) or not isinstance(rows, (Sequence, np.ndarray, pd.Index))):
         raise TypeError(f"rows should be of type Sequence, numpy.ndarray or pandas.Index, was {type(rows)}")
     if cols is not None and (isinstance(cols, str) or not isinstance(cols, (Sequence, np.ndarray, pd.Index))):
@@ -366,14 +371,12 @@ def subset_matrix(
             output = mat[:, cols]
         else:
             output = mat[np.ix_(rows, np.arange(mat.shape[1]) if cols is None else cols)]
-    elif isinstance(mat, (csc_matrix, csc_array, csr_matrix, csr_array)):
+    else:
         output = mat
         if rows is not None:
             output = output[rows, :]
         if cols is not None:
             output = output[:, cols]
-    else:
-        raise TypeError(f"mat needs to be of type nichenet_matrix, not {type(mat)}")
     return output
 
 
@@ -545,7 +548,7 @@ def ligand_activities_df(
         if the ligands don't all have the same metrics
     """
     if isinstance(ligand_activities, dict):
-        ligand_activities = ligand_activities.items()
+        ligand_activities = ligand_activities.items()  # pyright: ignore[reportAssignmentType] # correct, the argument is replaced by its converted value (pyright keeps the declared type of a parameter)
     elif not isinstance(ligand_activities, Iterable):
         raise TypeError(f"ligand_activities should be of type dict or Iterable, was {type(ligand_activities)}")
     # the ligands and their metrics (ligand_activities is iterated once)
@@ -596,11 +599,11 @@ def df_grouped_apply(df: pd.DataFrame, groupby: str, func: Callable, dest: str) 
     """
     if type(df) is not pd.DataFrame:
         raise TypeError(f"df should have type pandas.DataFrame, was {type(df)}")
-    if type(groupby) is not str:
+    if not isinstance(groupby, str):
         raise TypeError(f"groupby should have type str, was {type(groupby)}")
-    if not isinstance(func, Callable):  # type: ignore
+    if not callable(func):
         raise TypeError(f"func should have type Callable, was {type(func)}")
-    if type(dest) is not str:
+    if not isinstance(dest, str):
         raise TypeError(f"dest should have type str, was {type(dest)}")
     groups = []
     # the groups in sorted order, a missing value (NaN) as a group of its own (last)
@@ -635,9 +638,10 @@ def ncycle(it: Iterable, n: int) -> Iterator:
         if the arguments have the wrong type
     """
     if not isinstance(it, Iterable):
-        raise TypeError(f"it should have type Iterable, was {it}")
-    if type(n) is not int:
+        raise TypeError(f"it should have type Iterable, was {type(it)}")
+    if not _is_int(n):
         raise TypeError(f"n should have type int, was {type(n)}")
+    n = int(n)
     # iterated n times
     if n > 1:
         it = _reiterable(it)
@@ -673,9 +677,9 @@ def decomplexify(df: pd.DataFrame, from_col: str = "ligand", to_col: str = "rece
     """
     if type(df) is not pd.DataFrame:
         raise TypeError(f"df should have type pandas.DataFrame, was {type(df)}")
-    if type(from_col) is not str:
+    if not isinstance(from_col, str):
         raise TypeError(f"from_col should have type str, was {type(from_col)}")
-    if type(to_col) is not str:
+    if not isinstance(to_col, str):
         raise TypeError(f"to_col should have type str, was {type(to_col)}")
     if from_col not in df.columns:
         raise ValueError(f"There is no column '{from_col}' in the data frame")
@@ -772,7 +776,7 @@ def get_ties[T1, T2](it: Iterable[T1], key: Callable[[T1], T2]) -> dict[T2, list
     """
     if not isinstance(it, Iterable):
         raise TypeError(f"it should have type Iterable, was {type(it)}")
-    if not isinstance(key, Callable):  # type: ignore
+    if not callable(key):
         raise TypeError(f"key should have type Callable, was {type(key)}")
     output: dict[T2, list[int]] = {}
     for i, v in enumerate(it):
@@ -780,7 +784,7 @@ def get_ties[T1, T2](it: Iterable[T1], key: Callable[[T1], T2]) -> dict[T2, list
         if v in output:
             output[v].append(i)
         else:
-            output[v] = [i]  # type: ignore
+            output[v] = [i]
     return output
 
 

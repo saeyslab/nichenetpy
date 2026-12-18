@@ -1,7 +1,6 @@
 from collections import Counter
 from collections.abc import Iterable
 from itertools import chain
-from numbers import Number
 from typing import Any, Literal, overload
 
 import numpy as np
@@ -15,6 +14,8 @@ from nichenetpy.typing import (
     _as_gene,
     _check_iterable,
     _combination_name,
+    _is_float,
+    _is_int,
     _reiterable,
     gene_t,
     nichenet_matrix,
@@ -108,8 +109,9 @@ def construct_weighted_networks(
         raise TypeError(
             f"source_weights should have type pandas.DataFrame or dict[str, float], was {type(source_weights)}"
         )
-    if type(n_output_networks) is not int:
+    if not _is_int(n_output_networks):
         raise TypeError(f"n_output_networks should have type int, was {type(n_output_networks)}")
+    n_output_networks = int(n_output_networks)
     if n_output_networks != 2 and n_output_networks != 3:
         raise ValueError("n_output_networks should be 2 or 3")
     source_weights = source_weights[source_weights["weight"] > 0]
@@ -148,7 +150,7 @@ def apply_hub_correction(df: pd.DataFrame, hub: float) -> pd.DataFrame:
     """
     if type(df) is not pd.DataFrame:
         raise TypeError(f"df should have type pandas.DataFrame, was {type(df)}")
-    if not isinstance(hub, Number):
+    if not _is_float(hub):
         raise TypeError(f"hub should have type float, was {type(hub)}")
     if not 0 <= hub <= 1:
         raise ValueError(f"hub should be in the interval [0, 1], was {hub}")
@@ -164,7 +166,7 @@ def apply_hub_correction(df: pd.DataFrame, hub: float) -> pd.DataFrame:
 
 
 def _check_ppr_implementation(ppr_implementation: str) -> None:
-    if type(ppr_implementation) is not str:
+    if not isinstance(ppr_implementation, str):
         raise TypeError(f"ppr_implementation should have type str, was {type(ppr_implementation)}")
     if ppr_implementation not in ("nichenetr", "scikit-network"):
         raise ValueError(f"ppr_implementation should be 'nichenetr' or 'scikit-network', was {ppr_implementation}")
@@ -465,11 +467,11 @@ def construct_ligand_tf_matrix(
             f"weighted_networks should have type dict[str, pandas.DataFrame], was {type(weighted_networks)}"
         )
     _check_iterable(ligands, "ligands", "ligands (Iterables of genes)")
-    if not isinstance(ltf_cutoff, Number):
+    if not _is_float(ltf_cutoff):
         raise TypeError(f"ltf_cutoff should have type float, was {type(ltf_cutoff)}")
-    if type(algorithm) is not str:
+    if not isinstance(algorithm, str):
         raise TypeError(f"algorithm should have type str, was {type(algorithm)}")
-    if not isinstance(damping_factor, Number):
+    if not _is_float(damping_factor):
         raise TypeError(f"damping_factor should have type float, was {type(damping_factor)}")
     if type(column_major) is not bool:
         raise TypeError(f"column_major should have type bool, was {type(column_major)}")
@@ -483,7 +485,7 @@ def construct_ligand_tf_matrix(
     _check_ppr_implementation(ppr_implementation)
     lr_sig = weighted_networks["lr_sig"]
     gr = weighted_networks["gr"]
-    all_genes: list[GeneSymbol] = _network_genes(lr_sig, gr)
+    all_genes: list[GeneSymbol] = _network_genes(lr_sig, gr)  # type: ignore[assignment] # correct, the genes of networks of GeneSymbol (mypy infers the union of the constraints)
     gene2id = dict(zip(all_genes, range(len(all_genes)), strict=True))
     gene_index = pd.Index(all_genes)
     requested = []
@@ -552,9 +554,9 @@ def construct_ligand_tf_matrix(
             mask = []
         for _ligands in ligands:
             if split_ppr:
-                mask.append(np.zeros(len(all_genes), dtype=bool))
+                mask.append(np.zeros(len(all_genes), dtype=bool))  # pyright: ignore[reportPossiblyUnboundVariable] # bound when split_ppr
                 for ligand in _ligands:
-                    mask[-1][gene2id[ligand]] = True
+                    mask[-1][gene2id[ligand]] = True  # pyright: ignore[reportPossiblyUnboundVariable] # bound when split_ppr
             # the scores of the members (a copy, the quantile clip changes it), averaged over the members
             ppr_matrix = ppr_scores[[seed2row[gene2id[ligand]] for ligand in _ligands]]
             _quantile_clip(ppr_matrix, ltf_cutoff)
@@ -596,12 +598,10 @@ def construct_ligand_tf_matrix(
             ltf_matrix = subset_matrix(lr_sig_mat, rows=[gene2id[ligand] for ligand in _ligands]).toarray()
             _quantile_clip(ltf_matrix, ltf_cutoff)
             complete_matrix.append(ltf_matrix.mean(axis=0))
-    else:
-        raise ValueError(f"algorithm should be 'PPR', 'SPL' or 'direct', was {algorithm}")
     ltf_matrix = np.array(complete_matrix, order=("F" if column_major else "C"))
     col_names = all_genes
     if algorithm == "PPR" and split_ppr:
-        mask = np.array(mask)
+        mask = np.array(mask)  # pyright: ignore[reportPossiblyUnboundVariable] # bound when split_ppr
         return ((np.multiply(ltf_matrix, mask), np.multiply(ltf_matrix, ~mask)), row_names, col_names)
     return (ltf_matrix, row_names, col_names)
 
@@ -860,7 +860,7 @@ def construct_ligand_target_matrix(
 ): ...
 
 
-def construct_ligand_target_matrix(  # type: ignore
+def construct_ligand_target_matrix(
     weighted_networks: dict[str, pd.DataFrame],
     lr_network: pd.DataFrame,
     ligands: Iterable[GeneSymbol | Iterable[GeneSymbol]],
@@ -875,9 +875,11 @@ def construct_ligand_target_matrix(  # type: ignore
     direct_coef: float = 0,
     ppr_implementation: Literal["nichenetr"] | Literal["scikit-network"] = "nichenetr",
 ) -> (
-    tuple[np.ndarray[Any, np.dtype[np.floating]], list[gene_t], list[gene_t]]
+    tuple[np.ndarray[Any, np.dtype[np.floating]], list[gene_t], list[GeneSymbol | GeneCombination[GeneSymbol]]]
+    | tuple[np.ndarray[Any, np.dtype[np.floating]], list[GeneSymbol | GeneCombination[GeneSymbol]], list[gene_t]]
     | tuple[
-        tuple[np.ndarray[Any, np.dtype[np.floating]], list[gene_t], list[gene_t]],
+        tuple[np.ndarray[Any, np.dtype[np.floating]], list[gene_t], list[GeneSymbol | GeneCombination[GeneSymbol]]]
+        | tuple[np.ndarray[Any, np.dtype[np.floating]], list[GeneSymbol | GeneCombination[GeneSymbol]], list[gene_t]],
         tuple[
             np.ndarray[Any, np.dtype[np.floating]]
             | tuple[np.ndarray[Any, np.dtype[np.floating]], np.ndarray[Any, np.dtype[np.floating]]],
@@ -985,17 +987,17 @@ def construct_ligand_target_matrix(  # type: ignore
     if type(lr_network) is not pd.DataFrame:
         raise TypeError(f"lr_network should have type pandas.DataFrame, was {type(lr_network)}")
     _check_iterable(ligands, "ligands", "ligands and combinations of ligands")
-    if not isinstance(ltf_cutoff, Number):
+    if not _is_float(ltf_cutoff):
         raise TypeError(f"ltf_cutoff should have type float, was {type(ltf_cutoff)}")
-    if type(algorithm) is not str:
+    if not isinstance(algorithm, str):
         raise TypeError(f"algorithm should have type str, was {type(algorithm)}")
-    if not isinstance(damping_factor, Number):
+    if not _is_float(damping_factor):
         raise TypeError(f"damping_factor should have type float, was {type(damping_factor)}")
     if type(secondary_targets) is not bool:
         raise TypeError(f"secondary_targets should have type bool, was {type(secondary_targets)}")
     if type(ligands_as_cols) is not bool:
         raise TypeError(f"ligands_as_cols should have type bool, was {type(ligands_as_cols)}")
-    if type(remove_direct_links) is not str:
+    if not isinstance(remove_direct_links, str):
         raise TypeError(f"remove_direct_links should have type str, was {type(remove_direct_links)}")
     # ltf_cutoff = 1 sets every score to 0 (all scores are <= the 100% quantile), so it's not allowed
     if not 0 <= ltf_cutoff < 1:
@@ -1014,31 +1016,31 @@ def construct_ligand_target_matrix(  # type: ignore
         raise ValueError(
             f"remove_direct_links should be in ['no', 'ligand', 'ligand_receptor'], was {remove_direct_links}"
         )
-    if type(split_direct) is not str:
+    if not isinstance(split_direct, str):
         raise TypeError(f"split_direct should have type string, was {type(split_direct)}")
     elif split_direct not in ("no", "ltf", "tft", "ltf-tft"):
         raise ValueError(f"split_direct should be in ['no', 'ltf', 'tft', 'ltf-tft'], was {split_direct}")
     if split_direct[:3] == "ltf" and algorithm != "PPR":
         raise ValueError("When split_direct is 'ltf' or 'ltf-tft' algorithm must be 'PPR'")
-    if not isinstance(direct_coef, Number):
+    if not _is_float(direct_coef):
         raise TypeError(f"direct_coef should have type float, was {type(direct_coef)}")
     elif not 0 <= direct_coef <= 1:
         raise ValueError(f"direct_coef should be between 0 and 1, was {direct_coef}")
     _check_ppr_implementation(ppr_implementation)
     # a single ligand (in a tuple) or a combination (an Iterable of ligands); each is iterated twice: for the direct
     # regulators and to construct the ligand-tf matrix
-    ligands = [
+    ligands = [  # pyright: ignore[reportAssignmentType] # correct, the argument is replaced by its converted value (pyright keeps the declared type of a parameter)
         _reiterable(_ligands) if isinstance(_ligands, Iterable) and not isinstance(_ligands, str) else (_ligands,)
         for _ligands in ligands
     ]
     # the direct regulatory links start at any ligand of the ligand-receptor network, so a ligand's row doesn't depend
     # on which other ligands are requested; the requested ligands (and the members of combinations) are added, so a
     # ligand's own regulatory links are always direct
-    direct_regulators = set(lr_network["from"].tolist()).union(*ligands)
+    direct_regulators = set(lr_network["from"].tolist()).union(*ligands)  # pyright: ignore[reportArgumentType] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
     if split_direct == "no":
-        ltf_matrix, ltf_rows, ltf_cols = construct_ligand_tf_matrix(
+        ltf_matrix, ltf_rows, ltf_cols = construct_ligand_tf_matrix(  # pyright: ignore[reportCallIssue] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
             weighted_networks,
-            ligands,
+            ligands,  # pyright: ignore[reportArgumentType] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
             ltf_cutoff,
             algorithm,
             damping_factor,
@@ -1047,9 +1049,9 @@ def construct_ligand_target_matrix(  # type: ignore
         tft_matrix, grn_rows, grn_cols = construct_tf_target_matrix(weighted_networks)
         ligand2target = ltf_matrix @ tft_matrix
     elif split_direct == "ltf":
-        ltf_matrix, ltf_rows, ltf_cols = construct_ligand_tf_matrix(
+        ltf_matrix, ltf_rows, ltf_cols = construct_ligand_tf_matrix(  # pyright: ignore[reportCallIssue] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
             weighted_networks,
-            ligands,
+            ligands,  # pyright: ignore[reportArgumentType] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
             ltf_cutoff,
             algorithm,
             damping_factor,
@@ -1063,20 +1065,25 @@ def construct_ligand_target_matrix(  # type: ignore
         rp_indirect = ltf_indirect @ tft_matrix
         ligand2target = direct_coef * rp_direct + (1 - direct_coef) * rp_indirect
     elif split_direct == "tft":
-        ltf_matrix, ltf_rows, ltf_cols = construct_ligand_tf_matrix(
-            weighted_networks, ligands, ltf_cutoff, algorithm, damping_factor, ppr_implementation=ppr_implementation
+        ltf_matrix, ltf_rows, ltf_cols = construct_ligand_tf_matrix(  # pyright: ignore[reportCallIssue] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
+            weighted_networks,
+            ligands,  # pyright: ignore[reportArgumentType] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
+            ltf_cutoff,
+            algorithm,
+            damping_factor,
+            ppr_implementation=ppr_implementation,
         )
         tft_matrix, grn_rows, grn_cols = construct_tf_target_matrix(weighted_networks)
         tft_direct, tft_indirect = _split_tft_direct(
             weighted_networks["gr"], direct_regulators, tft_matrix, grn_rows, grn_cols
         )
-        rp_direct: np.ndarray[Any, np.dtype[np.floating]] = ltf_matrix @ tft_direct  # type: ignore # returns ndarray
-        rp_indirect: np.ndarray[Any, np.dtype[np.floating]] = ltf_matrix @ tft_indirect  # type: ignore # returns ndarray
+        rp_direct: np.ndarray[Any, np.dtype[np.floating]] = ltf_matrix @ tft_direct  # type: ignore[no-redef] # returns ndarray
+        rp_indirect: np.ndarray[Any, np.dtype[np.floating]] = ltf_matrix @ tft_indirect  # type: ignore[no-redef] # returns ndarray
         ligand2target = direct_coef * rp_direct + (1 - direct_coef) * rp_indirect
     elif split_direct == "ltf-tft":
-        ltf_matrix, ltf_rows, ltf_cols = construct_ligand_tf_matrix(
+        ltf_matrix, ltf_rows, ltf_cols = construct_ligand_tf_matrix(  # pyright: ignore[reportCallIssue] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
             weighted_networks,
-            ligands,
+            ligands,  # pyright: ignore[reportArgumentType] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
             ltf_cutoff,
             algorithm,
             damping_factor,
@@ -1109,9 +1116,9 @@ def construct_ligand_target_matrix(  # type: ignore
                 (ligand2target.transpose(), grn_cols, ltf_rows),
                 (
                     (
-                        (ltf_direct.transpose(), ltf_indirect.transpose())
+                        (ltf_direct.transpose(), ltf_indirect.transpose())  # pyright: ignore[reportPossiblyUnboundVariable] # bound when split_direct starts with "ltf"
                         if split_direct[:3] == "ltf"
-                        else ltf_matrix.transpose()
+                        else ltf_matrix.transpose()  # type: ignore[union-attr] # correct, a single matrix when split_direct doesn't start with "ltf"
                     ),
                     ltf_cols,
                     ltf_rows,
@@ -1228,7 +1235,6 @@ def construct_model_from_source_weights(
     if ligands is None:
         # in the order of first appearance (the order of a set changes between Python processes)
         ligands = list(dict.fromkeys(lr_network["from"].tolist()))
-    ligand2target: np.ndarray[Any, np.dtype[np.floating]]
     # an empty ligand-signaling network (all ligand-receptor and signaling sources weighted 0) is handled by
     # construct_ligand_tf_matrix, so every model goes through the same construction path and the output has the
     # same layout (targets x ligands ligand-target matrix, ltf and grn matrices with matching orientation)
@@ -1245,10 +1251,12 @@ def construct_model_from_source_weights(
         direct_coef=direct_coef,
         ppr_implementation=ppr_implementation,
     )
+    # the ligand-target matrix with its row and column names
+    ligand2target: tuple[np.ndarray[Any, np.dtype[np.floating]], list[Any], list[Any]]
     if return_all_matrices:
-        ligand2target, ltf_matrix, grn_matrix = res
+        ligand2target, ltf_matrix, grn_matrix = res  # type: ignore[assignment] # correct, res has this layout when return_all_matrices
     else:
-        ligand2target = res
+        ligand2target = res  # type: ignore[assignment] # correct, res is the ligand-target matrix with its names when not return_all_matrices
         grn_matrix = None
         ltf_matrix = None
     output = {

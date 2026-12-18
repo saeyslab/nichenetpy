@@ -1,3 +1,4 @@
+import os
 import re
 from collections.abc import Iterable, Iterator
 from typing import overload
@@ -19,7 +20,7 @@ class GeneAliasInfo:
 
     Parameters
     ----------
-    arg : str or dict
+    arg : str or os.PathLike or dict
         name of the file to read gene alias information from or a dict which contains the alias mappings: alias -> (symbol, entrez)
 
     Raises
@@ -28,8 +29,8 @@ class GeneAliasInfo:
         if arg is not of the correct type
     """
 
-    def __init__(self, arg: str | dict[str, tuple[str, int | None]]) -> None:
-        if type(arg) is str:
+    def __init__(self, arg: str | os.PathLike[str] | dict[str, tuple[str, int | None]]) -> None:
+        if isinstance(arg, (str, os.PathLike)):
             with open(arg) as file:
                 lines = file.readlines()
             symbol, entrez, alias = zip(
@@ -43,12 +44,30 @@ class GeneAliasInfo:
             # a copy, so add doesn't change the caller's dict
             self._mapping = dict(arg)
         else:
-            raise TypeError(f"arg should have type str or dict, was {type(arg)}")
+            raise TypeError(f"arg should have type str, os.PathLike or dict, was {type(arg)}")
 
     def __str__(self) -> str:
         return self._mapping.__str__()
 
     def __getitem__(self, key: str) -> tuple[str, int | None]:
+        """
+        The gene symbol and entrez id of the specified alias.
+
+        Parameters
+        ----------
+        key : str
+            the alias
+
+        Returns
+        -------
+        tuple
+            the gene symbol and the entrez id (None if unknown)
+
+        Raises
+        ------
+        KeyError
+            if key isn't a known alias
+        """
         try:
             return self._mapping[key]
         except KeyError as error:
@@ -105,7 +124,7 @@ class GeneAliasInfo:
         """
         if type(obj) is list or type(obj) is tuple:
             output = []
-            mapped_genes = {}
+            mapped_genes: dict[str, set[str]] = {}
             for gene in obj:
                 ngene = self[gene][0] if gene in self else gene
                 output.append(ngene)
@@ -136,7 +155,7 @@ class GeneInfo:
 
     Parameters
     ----------
-    arg : str or Iterable
+    arg : str or os.PathLike or Iterable
         name of the file to read gene alias information from or an Iterable of (human_symbol, mouse_symbol) tuples
 
     Raises
@@ -145,15 +164,15 @@ class GeneInfo:
         if arg is not of the correct type
     """
 
-    def __init__(self, arg: str | Iterable[tuple[str, str]]) -> None:
-        if isinstance(arg, str):
+    def __init__(self, arg: str | os.PathLike[str] | Iterable[tuple[str, str]]) -> None:
+        if isinstance(arg, (str, os.PathLike)):
             with open(arg) as file:
                 lines = file.readlines()
             symbol, _, _, symbol_mouse = zip(
                 *([word.strip("\"'") for word in _pat_gene_info.findall(line.rstrip())[0]] for line in lines[1:]),
                 strict=True,
             )
-            self.__init__(list(zip(symbol, symbol_mouse, strict=True)))  # type: ignore
+            self.__init__(list(zip(symbol, symbol_mouse, strict=True)))  # type: ignore[misc]
         elif isinstance(arg, Iterable):
             # a list, so a generator is not exhausted after the first mapping; missing symbols ("NA") are left out in
             # both directions
@@ -163,7 +182,7 @@ class GeneInfo:
             # one to one
             self._mouse2human = {sm: sh for sh, sm in pairs}
         else:
-            raise TypeError(f"arg should have type str or Iterable[tuple[str, str]], was {type(arg)}")
+            raise TypeError(f"arg should have type str, os.PathLike or Iterable[tuple[str, str]], was {type(arg)}")
 
     def __getitem__(self, key: str) -> set[str] | str:
         if key in self._human2mouse._index:

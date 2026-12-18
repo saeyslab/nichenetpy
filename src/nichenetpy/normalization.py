@@ -1,7 +1,6 @@
 from __future__ import annotations  # Series[T] typehint can throw an Error at runtime
 
 from collections.abc import Sequence
-from numbers import Number
 from typing import Any
 
 import numpy as np
@@ -9,7 +8,7 @@ import pandas as pd
 from scipy.sparse import diags_array
 from scipy.stats import median_abs_deviation
 
-from nichenetpy.typing import nichenet_matrix, validate_matrix_type
+from nichenetpy.typing import _is_float, nichenet_matrix, validate_matrix_type
 
 
 def relative_counts(data: nichenet_matrix, scale_factor: float = 10000) -> nichenet_matrix:
@@ -34,15 +33,15 @@ def relative_counts(data: nichenet_matrix, scale_factor: float = 10000) -> niche
     TypeError
         if the arguments have the wrong type
     """
-    validate_matrix_type(data, f"data should have type nichenet_matrix, was {type(data)}")
-    if not isinstance(scale_factor, Number):
+    validate_matrix_type(data, f"data should have type nichenet_matrix, was {type(data)}", "data")
+    if not _is_float(scale_factor):
         raise TypeError(f"scale_factor should have type float, was {type(scale_factor)}")
     totals = np.asarray(data.sum(axis=1), dtype=np.float64).reshape(-1)
     # the multiplier of each cell, 0 for cells without counts
     mp = np.divide(scale_factor, totals, out=np.zeros(len(totals)), where=totals != 0)
     if isinstance(data, np.ndarray):
         return data * mp[:, None]
-    return type(data)(diags_array(mp) @ data)  # pyright: ignore[reportCallIssue, reportArgumentType] # same sparse type as data
+    return type(data)(diags_array(mp) @ data)
 
 
 def log_normalize(data: nichenet_matrix, scale_factor: float = 10000) -> nichenet_matrix:
@@ -61,12 +60,17 @@ def log_normalize(data: nichenet_matrix, scale_factor: float = 10000) -> nichene
     -------
     numpy.ndarray or scipy.sparse.csc_matrix or scipy.sparse.csr_matrix
         the normalized data
+
+    Raises
+    ------
+    TypeError
+        if the arguments have the wrong type
     """
     data_rc = relative_counts(data, scale_factor)
     if isinstance(data_rc, np.ndarray):
         return np.log1p(data_rc)
     else:
-        return data_rc.log1p()  # pyright: ignore[reportReturnType] # log1p exists for all spmatrix
+        return data_rc.log1p()
 
 
 def _scale_quantile_seq(
@@ -76,7 +80,7 @@ def _scale_quantile_seq(
     known = data[~np.isnan(data)]
     if len(known) == 0:
         return np.full(data.shape, np.nan)
-    qs: tuple[float, float] = (np.quantile(known, cutoff), np.quantile(known, 1 - cutoff))
+    qs = (np.quantile(known, cutoff), np.quantile(known, 1 - cutoff))
     sub = qs[0]
     div = 1 if qs[0] == qs[1] else qs[1] - qs[0]
     return np.clip((data - sub) / div, 0, 1)
@@ -112,7 +116,7 @@ def scale_quantile(
     ValueError
         if data is invalid
     """
-    if not isinstance(cutoff, Number):
+    if not _is_float(cutoff):
         raise TypeError(f"cutoff should have type float, was {type(cutoff)}")
     if type(by_row) is not bool:
         raise TypeError(f"by_row should have type bool, was {type(by_row)}")
@@ -185,7 +189,7 @@ def scale_quantile_adapted(
     ValueError
         if data is invalid
     """
-    if not isinstance(pseudo_count, Number):
+    if not _is_float(pseudo_count):
         raise TypeError(f"pseudo_count should have type float, was {type(pseudo_count)}")
     return scale_quantile(data, cutoff=cutoff, by_row=by_row) + pseudo_count
 
@@ -270,7 +274,7 @@ def scaling_modified_zscore(
     A NaN value makes all values NaN: the check for a median absolute deviation of 0 ignores NaN values, but the
     median and median absolute deviation used in the computation don't (as in NicheNetR).
     """
-    if isinstance(data, Sequence):
+    if isinstance(data, Sequence) and not isinstance(data, str):
         md = np.median(data)
         if median_abs_deviation(data, nan_policy="omit", scale=scale_factor) == 0:
             return [scale_factor * (x - md) for x in data]
@@ -280,9 +284,9 @@ def scaling_modified_zscore(
     elif isinstance(data, (np.ndarray, pd.Series)):
         md = np.median(data)
         if median_abs_deviation(data, nan_policy="omit", scale=scale_factor) == 0:
-            return scale_factor * (data - md)
+            return scale_factor * (data - md)  # type: ignore[operator] # correct, pandas' stubs don't take a numpy float for a Series
         else:
             mad = median_abs_deviation(data, scale=scale_factor)
-            return scale_factor * (data - md) / mad
+            return scale_factor * (data - md) / mad  # type: ignore[operator] # correct, pandas' stubs don't take a numpy float for a Series
     else:
         raise TypeError(f"data should have type Sequence[float] or numpy.ndarray or pandas.Series, was {type(data)}")

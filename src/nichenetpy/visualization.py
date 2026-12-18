@@ -5,8 +5,7 @@ from collections.abc import Callable, Collection, Iterable, Sequence
 from contextlib import redirect_stdout
 from itertools import chain, groupby, repeat
 from math import isnan, sqrt
-from numbers import Number
-from typing import Any
+from typing import Any, Literal
 
 import matplotlib.pyplot as plt
 import matplotlib.transforms as mtrans
@@ -38,7 +37,15 @@ from scipy.sparse.csgraph import dijkstra
 from nichenetpy.ann_utils import subset_ann
 from nichenetpy.network import WeightedNetwork
 from nichenetpy.prediction import LigandActivityPredictor
-from nichenetpy.typing import GeneSymbol, _check_iterable, _reiterable, target_eval_metric_t, validate_matrix_type
+from nichenetpy.typing import (
+    GeneSymbol,
+    _check_iterable,
+    _is_float,
+    _is_int,
+    _reiterable,
+    target_eval_metric_t,
+    validate_matrix_type,
+)
 from nichenetpy.utils import get_ties, linked_iter, subset_matrix
 
 
@@ -53,6 +60,17 @@ def _cluster_order(mat: np.ndarray[Any, np.dtype[np.floating]], rowvar: bool) ->
     corr = 1 - corr
     dist = scipy.spatial.distance.cdist(corr, corr)  # pyright: ignore[reportArgumentType] # a matrix, see above
     clust = scipy.cluster.hierarchy.ward(scipy.spatial.distance.squareform(dist))
+    return scipy.cluster.hierarchy.leaves_list(clust)
+
+
+def _binary_cluster_order(
+    mat: np.ndarray[Any, np.dtype[np.floating]], rowvar: bool
+) -> np.ndarray[Any, np.dtype[np.integer]]:
+    # order of the rows (rowvar=True) or columns (rowvar=False) after Ward clustering on the binary distance (whether
+    # a value is non-zero), as NicheNetR's dist(method = "binary") with hclust(method = "ward.D2"): the binary distance
+    # is the Jaccard distance and scipy's ward is ward.D2
+    present = mat != 0 if rowvar else (mat != 0).T
+    clust = scipy.cluster.hierarchy.ward(scipy.spatial.distance.pdist(present, "jaccard"))
     return scipy.cluster.hierarchy.leaves_list(clust)
 
 
@@ -111,9 +129,9 @@ def reorder_labels(
         order_cols = _cluster_order(mat, rowvar=False)
         order_rows = _cluster_order(mat, rowvar=True)
         mat = subset_matrix(mat, order_rows, order_cols)
-        row_labels = [row_labels[i] for i in order_rows]
-        col_labels = [col_labels[i] for i in order_cols]
-    return (mat, row_labels, col_labels)  # type: ignore # the labels were converted to lists
+        row_labels = [row_labels[i] for i in order_rows]  # pyright: ignore[reportAssignmentType] # correct, the argument is replaced by its converted value (pyright keeps the declared type of a parameter)
+        col_labels = [col_labels[i] for i in order_cols]  # pyright: ignore[reportAssignmentType] # correct, the argument is replaced by its converted value (pyright keeps the declared type of a parameter)
+    return (mat, row_labels, col_labels)  # pyright: ignore[reportReturnType] # the labels were converted to lists
 
 
 def prepare_ligand_target_visualization(
@@ -153,7 +171,7 @@ def prepare_ligand_target_visualization(
         raise TypeError(f"predictor should have type LigandActivityPredictor, was {type(predictor)}")
     if not isinstance(ligand_target_links, Iterable):
         raise TypeError(f"ligand_target_links should have type Iterable, was {type(ligand_target_links)}")
-    if not isinstance(cutoff, Number):
+    if not _is_float(cutoff):
         raise TypeError(f"cutoff should have type float, was {type(cutoff)}")
     ligands, targets, weights = zip(*ligand_target_links, strict=True)
     ligands = sorted(set(ligands))
@@ -181,11 +199,14 @@ def prepare_ligand_target_visualization(
     ligand_target_vis = subset_matrix(
         ligand_target_vis, [target2index[target] for target in targets], [ligand2index[ligand] for ligand in ligands]
     )
-    return reorder_labels(ligand_target_vis, targets, ligands)  # type: ignore
+    return reorder_labels(ligand_target_vis, targets, ligands)
 
 
 def prepare_ligand_receptor_visualization(
     ligand_receptor_links: WeightedNetwork[GeneSymbol],
+    clustering: Literal["correlation"] | Literal["binary"] = "correlation",
+    order_hclust: Literal["both"] | Literal["ligands"] | Literal["receptors"] | Literal["none"] = "both",
+    ligand_ranking: Iterable[GeneSymbol] | None = None,
 ) -> tuple[np.ndarray[Any, np.dtype[np.floating]], list[GeneSymbol], list[GeneSymbol]]:
     """
     Compute the data for a heatmap of prior interaction potential.
@@ -194,6 +215,24 @@ def prepare_ligand_receptor_visualization(
     ----------
     ligand_receptor_links : WeigthedNetwork
         the weighted ligand-receptor links between a possible ligand and its receptors
+    clustering : str
+        how the ligands and receptors are ordered by hierarchical clustering (Ward):
+        "correlation": on the correlation of their weights, as `reorder_labels`;
+        "binary": on the binary distance (whether there is a link, the weights aren't used), as NicheNetR's
+        prepare_ligand_receptor_visualization.
+        With a single ligand or receptor the ligands and receptors aren't clustered.
+        Default: "correlation"
+    order_hclust : str
+        which of them are clustered, as NicheNetR's order_hclust: "both", "ligands", "receptors" or "none".
+        Receptors that aren't clustered are sorted; ligands that aren't clustered are in the reverse order of
+        ligand_ranking (so `heatmap_2d`, which draws the first row at the bottom, shows the best ligand at the top, as
+        NicheNetR), or sorted without ligand_ranking.
+        Default: "both"
+    ligand_ranking : Iterable of gene_t or None
+        the ligands from best to worst (e.g. the best upstream ligands of `wrappers.run_nichenet`), only used when the
+        ligands aren't clustered; it should contain every ligand of ligand_receptor_links (NicheNetR leaves the
+        others out of the heatmap), ligands without links are skipped (not a single str)
+        Default: None
 
     Returns
     -------
@@ -208,17 +247,58 @@ def prepare_ligand_receptor_visualization(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if clustering isn't "correlation" or "binary", order_hclust isn't "both", "ligands", "receptors" or "none", or
+        ligand_ranking (when it's used) doesn't contain every ligand of ligand_receptor_links
+
+    Notes
+    -----
+    With clustering="binary" the order can still differ from NicheNetR's when the clustering has ties: when two merges
+    are equally close, R's hclust and scipy can merge a different pair first, so some rows or columns end up in a
+    different order. Both orders come from a valid Ward clustering of the same distances. Ties are common with the
+    binary distance, because many pairs of ligands (or receptors) have the same distance.
     """
     if not isinstance(ligand_receptor_links, WeightedNetwork):
         raise TypeError(f"ligand_receptor_links should have type WeightedNetwork, was {type(ligand_receptor_links)}")
-    ligands = sorted(ligand_receptor_links.get_ligands())  # type: ignore # false postive
-    receptors = sorted(ligand_receptor_links.get_receptors())  # type: ignore # false positive
+    if not isinstance(clustering, str):
+        raise TypeError(f"clustering should have type str, was {type(clustering)}")
+    if clustering not in ("correlation", "binary"):
+        raise ValueError(f"clustering should be 'correlation' or 'binary', was {clustering!r}")
+    if not isinstance(order_hclust, str):
+        raise TypeError(f"order_hclust should have type str, was {type(order_hclust)}")
+    if order_hclust not in ("both", "ligands", "receptors", "none"):
+        raise ValueError(f"order_hclust should be 'both', 'ligands', 'receptors' or 'none', was {order_hclust!r}")
+    if ligand_ranking is not None:
+        _check_iterable(ligand_ranking, "ligand_ranking", "ligands")
+        # the ligands in ranking order, each once (its best position)
+        ligand_ranking = list(dict.fromkeys(ligand_ranking))
+    ligands = sorted(ligand_receptor_links.get_ligands())
+    receptors = sorted(ligand_receptor_links.get_receptors())
     ligand2index = dict(zip(ligands, range(len(ligands)), strict=True))
     receptor2index = dict(zip(receptors, range(len(receptors)), strict=True))
     mat = np.zeros(shape=(len(ligands), len(receptors)))
     for ligand, receptor, weight in ligand_receptor_links:
         mat[ligand2index[ligand], receptor2index[receptor]] = weight
-    return reorder_labels(mat, ligands, receptors)
+    cluster_order = _cluster_order if clustering == "correlation" else _binary_cluster_order
+    # with a single ligand or receptor nothing is clustered (a correlation of one value is undefined)
+    can_cluster = len(ligands) > 1 and len(receptors) > 1
+    if can_cluster and order_hclust in ("both", "ligands"):
+        order_ligands = cluster_order(mat, rowvar=True).tolist()
+    elif ligand_ranking is not None:
+        ranked = set(ligand_ranking)
+        missing = [ligand for ligand in ligands if ligand not in ranked]
+        if len(missing) > 0:
+            raise ValueError(f"ligand_ranking should contain every ligand of ligand_receptor_links, missed {missing}")
+        # reversed: heatmap_2d draws the first row at the bottom, so the best ligand is at the top
+        order_ligands = [ligand2index[ligand] for ligand in reversed(ligand_ranking) if ligand in ligand2index]
+    else:
+        order_ligands = list(range(len(ligands)))
+    if can_cluster and order_hclust in ("both", "receptors"):
+        order_receptors = cluster_order(mat, rowvar=False).tolist()
+    else:
+        order_receptors = list(range(len(receptors)))
+    mat = subset_matrix(mat, order_ligands, order_receptors)
+    return (mat, [ligands[i] for i in order_ligands], [receptors[i] for i in order_receptors])
 
 
 def heatmap_1d(
@@ -263,7 +343,7 @@ def heatmap_1d(
         raise TypeError(f"vals should have type Iterable, was {type(vals)}")
     if not isinstance(labels, Collection):
         raise TypeError(f"labels should have type Collection, was {type(labels)}")
-    if type(cmap) is str:
+    if isinstance(cmap, str):
         cmap = cm[cmap]
     elif not isinstance(cmap, Colormap):
         raise TypeError(f"cmap should have type str or Colormap, was {type(cmap)}")
@@ -275,12 +355,12 @@ def heatmap_1d(
     ax.get_xaxis().set_visible(False)
     ax.set_yticks(np.arange(len(labels)) + 0.5, labels=labels)
     if title is not None:
-        if type(title) is not str:
+        if not isinstance(title, str):
             raise TypeError(f"title should have type str, was {type(title)}")
         ax.set_title(title)
     fig.tight_layout()
     if cbar_label is not None:
-        if type(cbar_label) is not str:
+        if not isinstance(cbar_label, str):
             raise TypeError(f"cbar_label should have type str, was {type(cbar_label)}")
         plt.colorbar(im, label=cbar_label)
     return (fig, ax)
@@ -342,7 +422,7 @@ def heatmap_2d(
         # a list (or tuple) of rows
         mat = np.asarray(mat, dtype=np.float64)
     else:
-        validate_matrix_type(mat, f"mat should have type nichenet_matrix or list, was {type(mat)}")
+        validate_matrix_type(mat, f"mat should have type nichenet_matrix or list, was {type(mat)}", "mat")
         if not isinstance(mat, np.ndarray):
             mat = mat.toarray()  # pcolormesh needs a dense matrix
     if mat.ndim != 2:
@@ -351,7 +431,7 @@ def heatmap_2d(
         raise TypeError(f"xlabels should have type Collection, was {type(xlabels)}")
     if not isinstance(ylabels, Collection):
         raise TypeError(f"ylabels should have type Collection, was {type(ylabels)}")
-    if type(cmap) is str:
+    if isinstance(cmap, str):
         cmap = cm[cmap]
     elif not isinstance(cmap, Colormap):
         raise TypeError(f"cmap should have type str or Colormap, was {type(cmap)}")
@@ -371,9 +451,9 @@ def heatmap_2d(
         raise ValueError("The length of ylabels should equal the amount of rows in mat")
     if type(figsize) is not tuple:
         raise TypeError(f"figsize should have type tuple, was {type(figsize)}")
-    if type(cbar_position) is not str:
+    if not isinstance(cbar_position, str):
         raise TypeError(f"cbar_position should have type str, was {type(cbar_position)}")
-    if type(cbar_orientation) is not str:
+    if not isinstance(cbar_orientation, str):
         raise TypeError(f"cbar_orientation should have type str, was {type(cbar_orientation)}")
     fig, ax = plt.subplots(figsize=figsize)
     xs = range(len(xlabels))
@@ -389,15 +469,15 @@ def heatmap_2d(
         t.set_transform(t.get_transform() + trans)
     fig.tight_layout()
     if cbar_label is not None:
-        if type(cbar_label) is not str:
+        if not isinstance(cbar_label, str):
             raise TypeError(f"cbar_label should have type str, was {type(cbar_label)}")
         plt.colorbar(im, fraction=0.05, orientation=cbar_orientation, location=cbar_position, label=cbar_label)
     if xtitle is not None:
-        if type(xtitle) is not str:
+        if not isinstance(xtitle, str):
             raise TypeError(f"xtitle should have type str, was {type(xtitle)}")
         plt.xlabel(xtitle)
     if ytitle is not None:
-        if type(ytitle) is not str:
+        if not isinstance(ytitle, str):
             raise TypeError(f"ytitle should have type str, was {type(ytitle)}")
         plt.ylabel(ytitle)
     plt.hlines([y + 0.5 for y in ys[:-1]], xs[0] - 0.5, xs[-1] + 0.5, color="white")
@@ -417,11 +497,11 @@ def _construct_ligand_signaling_df(
     target2id = dict(zip(all_targets, range(len(all_targets)), strict=True))
     dfs = []
     for ligand in ligands_oi:
-        ltf_vis = pd.DataFrame(data=ltf_matrix[:, target2id[ligand]].toarray(), columns=["weight"], index=all_ligands)  # type: ignore # behaves as expected
+        ltf_vis = pd.DataFrame(data=ltf_matrix[:, target2id[ligand]].toarray(), columns=["weight"], index=all_ligands)  # type: ignore[call-overload] # behaves as expected
         ltf_vis.index.name = "TF"
         ltf_vis = ltf_vis.reset_index()
         # assign returns a new DataFrame, so the column isn't added to a view of ltf_vis
-        ltf_vis = ltf_vis[ltf_vis["weight"] > 0].assign(ligand=ligand)  # pyright: ignore[reportArgumentType] # a gene (str or int) is a valid value
+        ltf_vis = ltf_vis[ltf_vis["weight"] > 0].assign(ligand=ligand)
         for target in targets_oi:
             gr_filtered = gr[gr["to"] == target].rename(columns={"from": "TF", "weight": "weight_grn"})
             combined_df = ltf_vis.merge(gr_filtered, on="TF")
@@ -539,8 +619,9 @@ def get_ligand_signaling_path(
         raise TypeError(f"lr_sig should have type pandas.DataFrame, was {type(lr_sig)}")
     if type(gr) is not pd.DataFrame:
         raise TypeError(f"gr should have type pandas.DataFrame, was {type(gr)}")
-    if type(top_n_regulators) is not int:
+    if not _is_int(top_n_regulators):
         raise TypeError(f"top_n_regulators should have type int, was {type(top_n_regulators)}")
+    top_n_regulators = int(top_n_regulators)
     if type(minmax_scaling) is not bool:
         raise TypeError(f"minmax_scaling should have type bool, was {type(minmax_scaling)}")
     combined_df = _construct_ligand_signaling_df(
@@ -642,18 +723,23 @@ def visualize_ligand_signaling_graph(
         raise TypeError(f"ligands_oi should have type Collection[str], was {type(ligands_oi)}")
     if not isinstance(targets_oi, Collection):
         raise TypeError(f"targets_oi should have type Collection[str], was {type(targets_oi)}")
-    if type(node_size) is not int:
+    if not _is_int(node_size):
         raise TypeError(f"node_size should have type int, was {type(node_size)}")
-    if type(arrow_size) is not int:
+    node_size = int(node_size)
+    if not _is_int(arrow_size):
         raise TypeError(f"arrow_size should have type int, was {type(arrow_size)}")
-    if type(label_size) is not int:
-        raise TypeError(f"font_size should have type int, was {type(label_size)}")
-    if seed is not None and type(seed) is not int:
+    arrow_size = int(arrow_size)
+    if not _is_int(label_size):
+        raise TypeError(f"label_size should have type int, was {type(label_size)}")
+    label_size = int(label_size)
+    if seed is not None and not _is_int(seed):
         raise TypeError(f"seed should have type int, was {type(seed)}")
+    if seed is not None:
+        seed = int(seed)
     # the weights of duplicate links within a dataframe are summed (as in get_ligand_signaling_path), a link in both
     # dataframes gets an edge in each color: key 0 for the first edge between two nodes, key 1 for the second
-    tf_signaling = tf_signaling.groupby(["from", "to"], as_index=False)["weight"].sum()
-    tf_regulatory = tf_regulatory.groupby(["from", "to"], as_index=False)["weight"].sum()
+    tf_signaling = tf_signaling.groupby(["from", "to"], as_index=False)["weight"].sum()  # pyright: ignore[reportAssignmentType] # correct, with as_index=False the sum is a DataFrame
+    tf_regulatory = tf_regulatory.groupby(["from", "to"], as_index=False)["weight"].sum()  # pyright: ignore[reportAssignmentType] # correct, with as_index=False the sum is a DataFrame
     graph = nx.MultiDiGraph()
     for fr, to, w, c in chain(
         zip(
@@ -749,13 +835,13 @@ def assign_ligands_to_celltype(
         raise TypeError(f"ann should have type anndata.AnnData, was {type(ann)}")
     if not isinstance(ligands, Collection):
         raise TypeError(f"ligands should have type Collection[str], was {type(ligands)}")
-    if type(celltype_col) is not str:
+    if not isinstance(celltype_col, str):
         raise TypeError(f"celltype_col should have type str, was {type(celltype_col)}")
-    if condition_oi is not None and type(condition_oi) is not str:
+    if condition_oi is not None and not isinstance(condition_oi, str):
         raise TypeError(f"condition_oi should have type str, was {type(condition_oi)}")
-    if condition_col is not None and type(condition_col) is not str:
+    if condition_col is not None and not isinstance(condition_col, str):
         raise TypeError(f"condition_col should have type str, was {type(condition_col)}")
-    if type(layer) is not str:
+    if not isinstance(layer, str):
         raise TypeError(f"layer should have type str, was {type(layer)}")
     if condition_col is None:
         ann_sub = subset_ann(ann, genes=ligands, layers=[layer])
@@ -785,7 +871,7 @@ def assign_ligands_to_celltype(
         celltype: [ann_sub.var_names[j] for j, e in enumerate(avg_expression_ligands[i, :].tolist()) if e > assig[j]]
         for i, celltype in enumerate(celltypes)
     }
-    count = {}
+    count: dict[str, int] = {}
     for e in chain(*sender_ligand_assignment.values()):
         if e in count:
             count[e] += 1
@@ -903,18 +989,19 @@ def create_barcode_plot(
         raise TypeError(
             f"ligand_activities_focused should be a dictionary or an iterable of (key, value) tuples, was {type(ligand_activities_focused)}"
         )
-    if not isinstance(x_col_barcode, Number):
+    if not _is_float(x_col_barcode):
         raise TypeError(f"x_col_barcode should have type float, was {type(x_col_barcode)}")
-    if not isinstance(x_col_rank, Number):
+    if not _is_float(x_col_rank):
         raise TypeError(f"x_col_rank should have type float, was {type(x_col_rank)}")
-    if not isinstance(x_col_agnostic, Number):
+    if not _is_float(x_col_agnostic):
         raise TypeError(f"x_col_agnostic should have type float, was {type(x_col_agnostic)}")
-    if not isinstance(x_col_focused, Number):
+    if not _is_float(x_col_focused):
         raise TypeError(f"x_col_focused should have type float, was {type(x_col_focused)}")
-    if not isinstance(r, Number):
+    if not _is_float(r):
         raise TypeError(f"r should have type float, was {type(r)}")
-    if type(max_ligands) is not int:
+    if not _is_int(max_ligands):
         raise TypeError(f"max_ligands should have type int, was {type(max_ligands)}")
+    max_ligands = int(max_ligands)
     columns = ("rank", "ligand")
     scores1 = sorted(
         ((e[0], e[1][target_evaluation_metric]) for e in ligand_activities_agnostic), key=lambda x: (-x[1], x[0])
@@ -1197,18 +1284,20 @@ def create_mushroom_plot(
     """
     if type(df) is not pd.DataFrame:
         raise TypeError(f"df should have type pandas.DataFrame, was {type(df)}")
-    if not isinstance(figsize_scale, Number):
+    if not _is_float(figsize_scale):
         raise TypeError(f"figsize_scale should have type float, was {type(figsize_scale)}")
-    if type(top_n) is not int:
+    if not _is_int(top_n):
         raise TypeError(f"top_n should have type int, was {type(top_n)}")
+    top_n = int(top_n)
     if type(use_absolute_rank) is not bool:
         raise TypeError(f"use_absolute_rank should have type bool, was {type(use_absolute_rank)}")
-    if type(size_prefix) is not str:
+    if not isinstance(size_prefix, str):
         raise TypeError(f"size_prefix should have type str, was {type(size_prefix)}")
-    if type(color_prefix) is not str:
+    if not isinstance(color_prefix, str):
         raise TypeError(f"color_prefix should have type str, was {type(color_prefix)}")
-    if type(max_rows) is not int:
+    if not _is_int(max_rows):
         raise TypeError(f"max_rows should have type int, was {type(max_rows)}")
+    max_rows = int(max_rows)
     # work on a copy, so the caller's dataframe isn't sorted and doesn't get a "show" column; sorted by rank in both
     # cases, so the rows of the plot are the top-ranked interactions (a stable sort keeps the order of ties)
     df = df.sort_values(by="prioritization_rank", kind="stable")
@@ -1243,7 +1332,7 @@ def create_mushroom_plot(
     xs = np.array(range(1, xmax + 1))
     ys = np.array(range(1, ymax + 1))
     ax.set_xticks(ticks=xs[:-1], labels=senders)
-    ax.set_yticks(ticks=ys[:-1], labels=interactions)  # type: ignore
+    ax.set_yticks(ticks=ys[:-1], labels=interactions)
     leftout_color = "0.9"
     ax.hlines(ys - 0.5, xmin=xmin, xmax=xmax, colors=leftout_color)
     ax.vlines(xs - 0.5, ymin=ymin, ymax=ymax, colors=leftout_color)
@@ -1434,34 +1523,36 @@ def marker_plot(
     _check_iterable(labels, "labels", "labels")
     # iterated twice when c is None (for the colors and for the markers)
     labels = _reiterable(labels)
-    if type(xlabel) is not str:
+    if not isinstance(xlabel, str):
         raise TypeError(f"xlabel should have type str, was {type(xlabel)}")
-    if type(ylabel) is not str:
+    if not isinstance(ylabel, str):
         raise TypeError(f"ylabel should have type str, was {type(ylabel)}")
-    if type(alabel) is not str:
+    if not isinstance(alabel, str):
         raise TypeError(f"alabel should have type str, was {type(alabel)}")
-    if clabel is not None and type(clabel) is not str:
+    if clabel is not None and not isinstance(clabel, str):
         raise TypeError(f"clabel should have type str, was {type(clabel)}")
-    if not isinstance(max_marker_size, Number) or type(max_marker_size) is bool:
+    if not _is_float(max_marker_size):
         raise TypeError(f"max_marker_size should have type float, was {type(max_marker_size)}")
     max_marker_size = float(max_marker_size)
-    if type(num_ticks_x) is not int:
+    if not _is_int(num_ticks_x):
         raise TypeError(f"num_ticks_x should have type int, was {type(num_ticks_x)}")
-    if type(num_ticks_y) is not int:
+    num_ticks_x = int(num_ticks_x)
+    if not _is_int(num_ticks_y):
         raise TypeError(f"num_ticks_y should have type int, was {type(num_ticks_y)}")
+    num_ticks_y = int(num_ticks_y)
     if c is None:
-        c = labels
+        c = labels  # pyright: ignore[reportAssignmentType] # correct, the argument is replaced by its converted value (pyright keeps the declared type of a parameter)
     elif not isinstance(c, Sequence) and type(c) is not np.ndarray:
         raise TypeError(f"c should have type Sequence or numpy.ndarray, was {type(c)}")
     # unique values in order of appearance (a set has no fixed order for strings, so the default colors and the color
     # legend would change between Python sessions)
-    _c = list(dict.fromkeys(c))  # type: ignore # c isn't None here (labels if it was None)
+    _c = list(dict.fromkeys(c))  # pyright: ignore[reportArgumentType] # c isn't None here (labels if it was None)
     if val2color is None:
         val2color = dict(zip(_c, (i / len(_c) for i in range(len(_c))), strict=True))
     if isinstance(val2color, dict):
         val2color_dict = val2color
         val2color = lambda x: marker_cm(val2color_dict[x])
-    elif not isinstance(val2color, Callable):  # type: ignore
+    elif not callable(val2color):
         raise TypeError(f"val2color should have type dict or Callable, was {type(val2color)}")
     text_size = max_marker_size * 275
     xmin = np.floor(np.min(x) * num_ticks_x - 1) / num_ticks_x
@@ -1478,7 +1569,7 @@ def marker_plot(
     ax.set_xticks(ticks=xs[:-1])
     ax.set_yticks(ticks=ys[:-1])
     ax.set_xticklabels(ax.get_xticklabels(), rotation=45, ha="right")
-    marker_cm = cm["gist_rainbow"]
+    marker_cm: Colormap = cm["gist_rainbow"]
     # Ellipse is used in stead of circle because the markers are 'stretched' in case xmax - xmin != ymax - ymin
     max_marker_width = max_marker_size * (xmax - xmin)
     max_marker_height = max_marker_size * (ymax - ymin)
@@ -1486,7 +1577,7 @@ def marker_plot(
     amax = float(np.max(np.abs(a)))
     a_scale = amax if amax > 0 else 1.0
     texts = []
-    for xp, yp, ap, cp, label in zip(x, y, a, c, labels, strict=True):  # type: ignore # c isn't None here
+    for xp, yp, ap, cp, label in zip(x, y, a, c, labels, strict=True):  # pyright: ignore[reportArgumentType] # c isn't None here (labels if it was None)
         # linear with radius
         size_mult = ap / a_scale
         # linear with area
@@ -1638,7 +1729,7 @@ def _radar_factory(num_vars: int) -> np.ndarray[Any, np.dtype[np.floating]]:
             # Paths with non-unit interpolation steps correspond to gridlines,
             # in which case we force interpolation (to defeat PolarTransform's
             # autoconversion to circular arcs).
-            if path._interpolation_steps > 1:  # type: ignore # a private attribute of Path, not in the stubs
+            if path._interpolation_steps > 1:  # type: ignore[attr-defined] # a private attribute of Path, not in the stubs
                 path = path.interpolated(num_vars)
             return Path(self.transform(path.vertices), path.codes)
 
@@ -1713,7 +1804,7 @@ def create_radar_plot(
         the labels of the values to be plotted (not a single str)
     cmap : str or Colormap
         the name of the color map
-    figsize : tuple of int
+    figsize : tuple or list of int
         the size of the figure
     max_val : float
         the largest possible value
@@ -1735,27 +1826,27 @@ def create_radar_plot(
     if not isinstance(data, Iterable):
         raise TypeError(f"data should have type Iterable, was {type(data)}")
     _check_iterable(value_labels, "value_labels", "labels")
-    if type(cmap) is str:
+    if isinstance(cmap, str):
         cmap = cm[cmap]
     elif not isinstance(cmap, Colormap):
         raise TypeError(f"cmap should have type str or Colormap, was {type(cmap)}")
     if type(figsize) is not tuple and type(figsize) is not list:
-        raise TypeError(f"figsize should have type tuple, was {type(figsize)}")
+        raise TypeError(f"figsize should have type tuple or list, was {type(figsize)}")
     data = tuple(tuple(e) if not isinstance(e, Sequence) else e for e in data)
     # its len is needed
     if not isinstance(value_labels, Collection):
         value_labels = tuple(value_labels)
     if max_val is None:
         max_val = max(max(e) for e in data)
-    elif not isinstance(max_val, Number):
+    elif not _is_float(max_val):
         raise TypeError(f"max_val should have type float, was {type(max_val)}")
     theta = _radar_factory(len(value_labels))
     fig, ax = plt.subplots(figsize=figsize, nrows=1, ncols=1, subplot_kw={"projection": "radar"})
-    ax.set_rgrids([i * max_val / 5 for i in range(1, 5)], labels=["" for _ in range(4)])  # type: ignore # attribute exists
+    ax.set_rgrids([i * max_val / 5 for i in range(1, 5)], labels=["" for _ in range(4)])  # type: ignore[attr-defined] # attribute exists
     for i, d in enumerate(data):
         color = cmap(i / len(data))
         ax.plot(theta, d, color=color)
         ax.fill(theta, d, facecolor=color, alpha=0.25, label="_nolegend_")
-    ax.set_varlabels(value_labels)  # type: ignore # attribute exists
+    ax.set_varlabels(value_labels)  # type: ignore[attr-defined] # attribute exists
     ax.tick_params(labelsize=label_size)
     return (fig, ax)

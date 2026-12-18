@@ -93,3 +93,21 @@ def test_scaling_zscore_tuple():
     assert scaling_zscore((3.0,)) == [0]
     with pytest.raises(TypeError):
         scaling_zscore("123")
+
+
+def test_scale_quantile_all_nan_column():
+    # NaN values are ignored for the quantiles and stay NaN: a column of only NaN stays NaN, the other column is scaled
+    data = np.array([[np.nan, 1.0], [np.nan, 2.0], [np.nan, 3.0]])
+    np.testing.assert_array_equal(scale_quantile(data, 0), [[np.nan, 0.0], [np.nan, 0.5], [np.nan, 1.0]])
+
+
+@pytest.mark.parametrize("container", [list, np.array], ids=["list", "ndarray"])
+def test_scaling_zscore_all_nan(container):
+    # NaN values stay NaN (also when all values are NaN)
+    assert np.isnan(np.asarray(scaling_zscore(container([np.nan, np.nan, np.nan])), dtype=float)).all()
+
+
+@pytest.mark.parametrize("value", [3.0, np.nan], ids=["number", "nan"])
+def test_scaling_zscore_single_value_ndarray(value):
+    # a single value gives 0, also if it's NaN
+    np.testing.assert_array_equal(scaling_zscore(np.array([value])), [0])
