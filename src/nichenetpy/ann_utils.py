@@ -15,7 +15,7 @@ def _as_gene_sequence(genes: Iterable[GeneSymbol]) -> Sequence[GeneSymbol]:
     if isinstance(genes, (set, frozenset)):
         return sorted(genes)
     if isinstance(genes, (Sequence, np.ndarray, pd.Index)):
-        return genes  # type: ignore # a numpy array or pandas Index of genes behaves as a Sequence
+        return genes  # type: ignore[return-value] # a numpy array or pandas Index of genes behaves as a Sequence
     return list(genes)
 
 
@@ -30,7 +30,7 @@ def _subset_layer(
         gene2index = dict(zip(ann.var_names, range(len(ann.var_names)), strict=True))
     features = _as_gene_sequence(features)
     ids = [gene2index[gene] for gene in features]
-    return (subset_matrix(sel_layer, cols=ids), features)  # type: ignore # sel_layer is type checked
+    return (subset_matrix(sel_layer, cols=ids), features)  # type: ignore[arg-type] # sel_layer is type checked
 
 
 @overload
@@ -157,12 +157,12 @@ def subset_ann(
         validate_matrix_type(
             mat, f"the layer '{layer}' should be of type nichenet_matrix, was {type(mat)}", f"the layer '{layer}'"
         )
-        new_layers[layer] = subset_matrix(mat, rows=row_ids, cols=col_ids)  # type: ignore # mat is type checked
+        new_layers[layer] = subset_matrix(mat, rows=row_ids, cols=col_ids)  # type: ignore[arg-type] # mat is type checked
     # X is only kept if it's subsetted (the original X doesn't fit the subsetted shape)
     new_X = None
     if ann.X is not None and subset_X:
         validate_matrix_type(ann.X, f"ann.X should be of type nichenet_matrix, was {type(ann.X)}", "ann.X")
-        new_X = subset_matrix(ann.X, rows=row_ids, cols=col_ids)  # type: ignore # ann.X is type checked
+        new_X = subset_matrix(ann.X, rows=row_ids, cols=col_ids)  # type: ignore[arg-type] # ann.X is type checked
     # subset categories if the column is categorical
     if cells_oi is not None and cells_oi[val_col].dtype.name == "category":
         # keep the selected categories in their original order (val is a set, which has no fixed order)
@@ -175,11 +175,11 @@ def subset_ann(
         new_shape = new_X.shape
     else:
         raise ValueError("if layers=[] then X must be defined and subset_X must be True")
-    output = AnnData(obs=ann.obs if cells_oi is None else cells_oi, layers=new_layers, shape=new_shape)  # type: ignore # despite the type warning this behaves as expected
+    output = AnnData(obs=ann.obs if cells_oi is None else cells_oi, layers=new_layers, shape=new_shape)
     if genes is None:
-        output.var_names = ann.var_names  # pyright: ignore[reportAttributeAccessIssue] # despite the type warning this behaves as expected
+        output.var_names = ann.var_names
     else:
-        output.var_names = ann.var_names.reindex(genes)[0]  # pyright: ignore[reportAttributeAccessIssue] # despite the type warning this behaves as expected
+        output.var_names = ann.var_names.reindex(genes)[0]
     output.var_names.name = "gene"
     if new_X is not None:
         output.X = new_X

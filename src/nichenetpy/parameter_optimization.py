@@ -68,7 +68,7 @@ objective_fs_dct = {
 }
 
 metric_score_f_dct = {
-    "NNv2": lambda aupr_corrected, auroc, **_: np.exp((np.log(aupr_corrected) + np.log(auroc)) / 2),  # type: ignore # is compatible with **kwargs
+    "NNv2": lambda aupr_corrected, auroc, **_: np.exp((np.log(aupr_corrected) + np.log(auroc)) / 2),  # type: ignore[dict-item] # is compatible with **kwargs
     "all_geometric_mean": lambda **mts: np.exp(np.mean([np.log(mt) for mt in mts.values()])),
 }
 
@@ -88,7 +88,7 @@ def _average_performances(
                 else ligand == true_ligand
                 for ligand in (
                     ligand_oi if isinstance(ligand_oi, Iterable) and not isinstance(ligand_oi, str) else (ligand_oi,)
-                )  # type: ignore # is correct due to conditional
+                )
             )
             for true_ligand in performances["ligand"]
         ]
@@ -184,7 +184,7 @@ def evaluate_model(
     # setting has an active ligand and its ligand prediction can be evaluated
     performances_ligand_prediction_single = [
         evaluate_single_importances_ligand_prediction(
-            ligand_importances,  # type: ignore # false positive
+            ligand_importances,  # type: ignore[arg-type] # false positive
             group=setting_id,
             allow_nan=True,
             ligand_evaluation_metrics=ligand_evaluation_metrics,
@@ -197,8 +197,8 @@ def evaluate_model(
     else:
         performances_ligand_prediction_single = None
     return {
-        "performances_target_prediction": performances_target_prediction,  # type: ignore
-        "performances_ligand_prediction": performances_ligand_prediction_single,  # type: ignore
+        "performances_target_prediction": performances_target_prediction,  # type: ignore[dict-item]
+        "performances_ligand_prediction": performances_ligand_prediction_single,  # type: ignore[dict-item]
     }
 
 
@@ -270,7 +270,7 @@ def compute_evaluation_scores(
     _check_iterable(ligands, "ligands", "ligands")
     # iterated twice: for the target prediction and for the ligand prediction
     ligands = _reiterable(ligands)
-    if not isinstance(metric_score_f, Callable):  # type: ignore
+    if not callable(metric_score_f):
         raise TypeError(f"metric_score_f should have type Callable, was {type(metric_score_f)}")
     if not isinstance(objective_fs, dict):
         raise TypeError(f"objective_fs should have type dict, was {type(objective_fs)}")
@@ -285,9 +285,9 @@ def compute_evaluation_scores(
     if len(eval_res["performances_target_prediction"]) == 0:
         # no setting could be evaluated: the scores of an empty model (there are no medians per ligand to aggregate)
         return _empty_solution(objective_fs)[1]
-    target_evaluation_metrics: set[target_eval_metric_t] = set(eval_res["performances_target_prediction"].columns)  # type: ignore # error at runtime
+    target_evaluation_metrics: set[target_eval_metric_t] = set(eval_res["performances_target_prediction"].columns)  # type: ignore[arg-type] # error at runtime
     for e in ("setting", "ligand"):
-        target_evaluation_metrics.remove(e)  # type: ignore
+        target_evaluation_metrics.remove(e)  # type: ignore[arg-type]
     performances_prediction_averaged = {}
     # median metric value per ligand for each metric
     performances_target_prediction_averaged: dict[target_eval_metric_t, Sequence[float]] = dict(
@@ -317,7 +317,7 @@ def compute_evaluation_scores(
         # ligand prediction could not be evaluated on any data set: only score target prediction
         return {
             "target_prediction": {
-                metric: f(performances_target_prediction_averaged[metric])  # type: ignore # target prediction keys should be fine
+                metric: f(performances_target_prediction_averaged[metric])  # type: ignore[index, misc] # target prediction keys should be fine
                 for metric, f in objective_fs["target_prediction"].items()
             },
             "ligand_prediction": dict.fromkeys(objective_fs["ligand_prediction"].keys(), 0),
@@ -359,7 +359,7 @@ def compute_evaluation_scores(
                     _average_performances(
                         ligand,
                         performances_ligand_prediction_summary,
-                        ligand_evaluation_metrics,  # type: ignore # error at runtime
+                        ligand_evaluation_metrics,  # type: ignore[arg-type] # error at runtime
                     )
                     for ligand in ligands
                 ),
@@ -376,7 +376,7 @@ def compute_evaluation_scores(
         ]
     # aggregate metrics over ligands
     return {
-        metric_type: {metric: f(performances_prediction_averaged[metric_type][metric]) for metric, f in fs.items()}  # type: ignore
+        metric_type: {metric: f(performances_prediction_averaged[metric_type][metric]) for metric, f in fs.items()}  # type: ignore[index, misc]
         for metric_type, fs in objective_fs.items()
     }
 
@@ -520,7 +520,7 @@ def construct_and_evaluate(
     weights = (
         source_weights
         if isinstance(source_weights, dict)
-        else dict(zip(source_weights["source"].tolist(), source_weights["weight"].tolist(), strict=True))  # type: ignore
+        else dict(zip(source_weights["source"].tolist(), source_weights["weight"].tolist(), strict=True))
     )
     # A model without ligand-signaling links (all ligand-receptor and signaling sources weighted 0 or not given)
     # can't propagate signals from ligands to transcription factors, so it is scored as an empty model instead of

@@ -646,7 +646,7 @@ def log_fold_change(
     """
     validate_matrix_type(mat1, f"mat1 should have type nichenet_matrix, was {type(mat1)}", "mat1")
     validate_matrix_type(mat2, f"mat2 should have type nichenet_matrix, was {type(mat2)}", "mat2")
-    if denormalize is not None and not isinstance(denormalize, Callable):  # type: ignore
+    if denormalize is not None and not callable(denormalize):
         raise TypeError(f"denormalize should be a Callable or None, had type {type(denormalize)}")
     if not _is_float(pseudocount):
         raise TypeError(f"pseudocount should have type float, was {type(pseudocount)}")
@@ -805,7 +805,7 @@ def group_metrics(
         raise TypeError(f"min_pct should be of type float, was {type(min_pct)}")
     if pval_thresh is not None and not _is_float(pval_thresh):
         raise TypeError(f"pval_thresh should be of type float, was {type(pval_thresh)}")
-    if lfc_denormalize is not None and not isinstance(lfc_denormalize, Callable):  # type: ignore
+    if lfc_denormalize is not None and not callable(lfc_denormalize):
         raise TypeError(f"lfc_denormalize should be a Callable or None, had type {type(lfc_denormalize)}")
     try:
         missing = ann.obs[groupby].isna().to_numpy()
@@ -847,7 +847,7 @@ def group_metrics(
     for group in comparison_groups:
         x, y, z = _single_group_metrics(
             ann,
-            mat,  # type: ignore # mat is type checked
+            mat,  # type: ignore[arg-type] # mat is type checked
             cell_groups,
             lfc_denormalize,
             lfc_pseudocount,
@@ -920,7 +920,7 @@ def _group_pvals(
     # p-values of each group in ann versus all other cells in ann, as a dataframe with genes as index and groups as columns
     if wilcoxon_limma:
         gene2index = dict(zip(ann.var_names, range(len(ann.var_names)), strict=True))
-        mat = subset_matrix(ann.layers[layer], cols=[gene2index[gene] for gene in test_genes])  # type: ignore # the layer is type checked
+        mat = subset_matrix(ann.layers[layer], cols=[gene2index[gene] for gene in test_genes])  # type: ignore[arg-type] # the layer is type checked
         groups = set(ann.obs[groupby])
         group_masks = {group: (ann.obs[groupby] == group).to_numpy() for group in groups}
         group_pvals: dict[Any, list[float]] = {group: [] for group in groups}

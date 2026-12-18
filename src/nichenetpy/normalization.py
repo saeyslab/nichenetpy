@@ -41,7 +41,7 @@ def relative_counts(data: nichenet_matrix, scale_factor: float = 10000) -> niche
     mp = np.divide(scale_factor, totals, out=np.zeros(len(totals)), where=totals != 0)
     if isinstance(data, np.ndarray):
         return data * mp[:, None]
-    return type(data)(diags_array(mp) @ data)  # pyright: ignore[reportCallIssue, reportArgumentType] # same sparse type as data
+    return type(data)(diags_array(mp) @ data)
 
 
 def log_normalize(data: nichenet_matrix, scale_factor: float = 10000) -> nichenet_matrix:
@@ -70,7 +70,7 @@ def log_normalize(data: nichenet_matrix, scale_factor: float = 10000) -> nichene
     if isinstance(data_rc, np.ndarray):
         return np.log1p(data_rc)
     else:
-        return data_rc.log1p()  # pyright: ignore[reportReturnType] # log1p exists for all spmatrix
+        return data_rc.log1p()
 
 
 def _scale_quantile_seq(

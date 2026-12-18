@@ -227,7 +227,7 @@ def get_avg_exp(
         celltype_col,
         keys=celltypes,
         layer=layer,
-        norm_f=norm_f,  # pyright: ignore[reportArgumentType]
+        norm_f=norm_f,
     )
     avg_celltype.index.name = "gene"
     if features is not None:

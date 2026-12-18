@@ -74,7 +74,7 @@ def _combination_name(members: Iterable[GeneSymbol]) -> GeneSymbol | GeneCombina
     """
     members = tuple(members)
     if all(isinstance(member, str) for member in members):
-        return "-".join(members)  # type: ignore # GeneSymbol is str here
+        return "-".join(members)  # type: ignore[arg-type, return-value] # GeneSymbol is str here
     return members
 
 

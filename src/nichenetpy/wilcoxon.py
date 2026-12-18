@@ -221,10 +221,10 @@ def wilcoxon_rank_sum_test(
             raise TypeError(f"genes should be a Sequence, numpy.ndarray or pandas.Index of gene_t, was {type(genes)}")
         genes = genes.tolist() if isinstance(genes, (np.ndarray, pd.Index)) else list(genes)
         gene2index = dict(zip(ann.var_names, range(len(ann.var_names)), strict=True))
-        mat = subset_matrix(mat, cols=[gene2index[gene] for gene in genes])  # type: ignore # mat is type checked
+        mat = subset_matrix(mat, cols=[gene2index[gene] for gene in genes])  # type: ignore[arg-type] # mat is type checked
     if missing.any():
-        mat = subset_matrix(mat, rows=np.flatnonzero(~missing))  # type: ignore # mat is type checked
-    ranks, sorted_groups, tie_stats = _rank_cells(mat, cell_groups, tie_correction=tie_correction)  # type: ignore # mat is type checked
+        mat = subset_matrix(mat, rows=np.flatnonzero(~missing))  # type: ignore[arg-type] # mat is type checked
+    ranks, sorted_groups, tie_stats = _rank_cells(mat, cell_groups, tie_correction=tie_correction)  # type: ignore[arg-type] # mat is type checked
     rank_sums = {}
     # for each gene
     for ranking, groups, tie_stat in zip(ranks, sorted_groups, tie_stats, strict=True):
@@ -257,8 +257,8 @@ def wilcoxon_rank_sum_test(
                 pvals[group] = [pval]
     if as_dataframe:
         pvals = pd.DataFrame(pvals, index=genes)  # pyright: ignore[reportArgumentType] # this behaves as expected
-        pvals.index.name = "gene"  # type: ignore
-    return pvals  # type: ignore
+        pvals.index.name = "gene"  # type: ignore[attr-defined]
+    return pvals
 
 
 def wilcoxon_rank_sum_test_with_correlation(

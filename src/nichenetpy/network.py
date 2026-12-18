@@ -89,11 +89,11 @@ class Network(Generic[GeneSymbol]):
             mapping = _links_from_mapping(mapping, ["from", "to"])
             # a sorted copy: the index needs the links of a "from" value next to each other, and the caller's list
             # mustn't be shared (sorting is stable and fast for a list that's already sorted)
-            self._mapping = sorted(mapping, key=lambda x: x[0])  # type: ignore
+            self._mapping = sorted(mapping, key=lambda x: x[0])
         elif filename is not None:
             if not isinstance(filename, (str, os.PathLike)):
                 raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
-            self._mapping = sorted(read_network(filename), key=lambda x: x[0])  # type: ignore # if filename is None then self._mapping has type list[tuple[str, str]]
+            self._mapping = sorted(read_network(filename), key=lambda x: x[0])  # type: ignore[arg-type] # if filename is None then self._mapping has type list[tuple[str, str]]
         else:
             raise ValueError("either mapping or filename must be provided as arguments")
         self._index: dict[GeneSymbol, list[int]] = {}
@@ -366,24 +366,24 @@ class WeightedNetwork(Network[GeneSymbol]):
         if mapping is not None:
             mapping = _links_from_mapping(mapping, ["from", "to", "weight"])
             # a sorted copy (see Network)
-            self._mapping = sorted(mapping, key=lambda x: x[0])  # type: ignore
+            self._mapping = sorted(mapping, key=lambda x: x[0])
         elif filename is not None:
             if not isinstance(filename, (str, os.PathLike)):
                 raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
-            self._mapping = sorted(read_weighted_network(filename), key=lambda x: x[0])  # type: ignore # if filename is None then self._mapping has type list[tuple[str, str, float]]
+            self._mapping = sorted(read_weighted_network(filename), key=lambda x: x[0])  # type: ignore[arg-type] # if filename is None then self._mapping has type list[tuple[str, str, float]]
         else:
             raise ValueError("either mapping or filename must be provided as arguments")
         self._index: dict[GeneSymbol, list[int]] = {}
         self._build_index()
 
-    def __getitem__(self, key: GeneSymbol) -> dict[GeneSymbol, float]:  # type: ignore # check class at runtime
+    def __getitem__(self, key: GeneSymbol) -> dict[GeneSymbol, float]:  # type: ignore[override] # check class at runtime
         start, count = self._index[key]
         return dict(item[1:3] for item in self._mapping[start : start + count])
 
-    def __iter__(self) -> Iterator[tuple[GeneSymbol, GeneSymbol, float]]:  # type: ignore # check class at runtime
+    def __iter__(self) -> Iterator[tuple[GeneSymbol, GeneSymbol, float]]:  # type: ignore[override] # check class at runtime
         return self._mapping.__iter__()
 
-    def item_iter(self) -> Iterator[tuple[GeneSymbol, dict[GeneSymbol, float]]]:  # type: ignore # check class at runtime
+    def item_iter(self) -> Iterator[tuple[GeneSymbol, dict[GeneSymbol, float]]]:  # type: ignore[override] # check class at runtime
         """
         Iterates over the "from" values in the mapping along with the corresponding "to" values and link weights.
 

@@ -131,7 +131,7 @@ def reorder_labels(
         mat = subset_matrix(mat, order_rows, order_cols)
         row_labels = [row_labels[i] for i in order_rows]
         col_labels = [col_labels[i] for i in order_cols]
-    return (mat, row_labels, col_labels)  # type: ignore # the labels were converted to lists
+    return (mat, row_labels, col_labels)  # pyright: ignore[reportReturnType] # the labels were converted to lists
 
 
 def prepare_ligand_target_visualization(
@@ -199,7 +199,7 @@ def prepare_ligand_target_visualization(
     ligand_target_vis = subset_matrix(
         ligand_target_vis, [target2index[target] for target in targets], [ligand2index[ligand] for ligand in ligands]
     )
-    return reorder_labels(ligand_target_vis, targets, ligands)  # type: ignore
+    return reorder_labels(ligand_target_vis, targets, ligands)
 
 
 def prepare_ligand_receptor_visualization(
@@ -272,8 +272,8 @@ def prepare_ligand_receptor_visualization(
         _check_iterable(ligand_ranking, "ligand_ranking", "ligands")
         # the ligands in ranking order, each once (its best position)
         ligand_ranking = list(dict.fromkeys(ligand_ranking))
-    ligands = sorted(ligand_receptor_links.get_ligands())  # type: ignore # false postive
-    receptors = sorted(ligand_receptor_links.get_receptors())  # type: ignore # false positive
+    ligands = sorted(ligand_receptor_links.get_ligands())
+    receptors = sorted(ligand_receptor_links.get_receptors())
     ligand2index = dict(zip(ligands, range(len(ligands)), strict=True))
     receptor2index = dict(zip(receptors, range(len(receptors)), strict=True))
     mat = np.zeros(shape=(len(ligands), len(receptors)))
@@ -497,11 +497,11 @@ def _construct_ligand_signaling_df(
     target2id = dict(zip(all_targets, range(len(all_targets)), strict=True))
     dfs = []
     for ligand in ligands_oi:
-        ltf_vis = pd.DataFrame(data=ltf_matrix[:, target2id[ligand]].toarray(), columns=["weight"], index=all_ligands)  # type: ignore # behaves as expected
+        ltf_vis = pd.DataFrame(data=ltf_matrix[:, target2id[ligand]].toarray(), columns=["weight"], index=all_ligands)  # type: ignore[call-overload] # behaves as expected
         ltf_vis.index.name = "TF"
         ltf_vis = ltf_vis.reset_index()
         # assign returns a new DataFrame, so the column isn't added to a view of ltf_vis
-        ltf_vis = ltf_vis[ltf_vis["weight"] > 0].assign(ligand=ligand)  # pyright: ignore[reportArgumentType] # a gene (str or int) is a valid value
+        ltf_vis = ltf_vis[ltf_vis["weight"] > 0].assign(ligand=ligand)
         for target in targets_oi:
             gr_filtered = gr[gr["to"] == target].rename(columns={"from": "TF", "weight": "weight_grn"})
             combined_df = ltf_vis.merge(gr_filtered, on="TF")
@@ -1332,7 +1332,7 @@ def create_mushroom_plot(
     xs = np.array(range(1, xmax + 1))
     ys = np.array(range(1, ymax + 1))
     ax.set_xticks(ticks=xs[:-1], labels=senders)
-    ax.set_yticks(ticks=ys[:-1], labels=interactions)  # type: ignore
+    ax.set_yticks(ticks=ys[:-1], labels=interactions)  # type: ignore[arg-type]
     leftout_color = "0.9"
     ax.hlines(ys - 0.5, xmin=xmin, xmax=xmax, colors=leftout_color)
     ax.vlines(xs - 0.5, ymin=ymin, ymax=ymax, colors=leftout_color)
@@ -1546,13 +1546,13 @@ def marker_plot(
         raise TypeError(f"c should have type Sequence or numpy.ndarray, was {type(c)}")
     # unique values in order of appearance (a set has no fixed order for strings, so the default colors and the color
     # legend would change between Python sessions)
-    _c = list(dict.fromkeys(c))  # type: ignore # c isn't None here (labels if it was None)
+    _c = list(dict.fromkeys(c))  # type: ignore[arg-type] # c isn't None here (labels if it was None)
     if val2color is None:
         val2color = dict(zip(_c, (i / len(_c) for i in range(len(_c))), strict=True))
     if isinstance(val2color, dict):
         val2color_dict = val2color
         val2color = lambda x: marker_cm(val2color_dict[x])
-    elif not isinstance(val2color, Callable):  # type: ignore
+    elif not callable(val2color):
         raise TypeError(f"val2color should have type dict or Callable, was {type(val2color)}")
     text_size = max_marker_size * 275
     xmin = np.floor(np.min(x) * num_ticks_x - 1) / num_ticks_x
@@ -1577,7 +1577,7 @@ def marker_plot(
     amax = float(np.max(np.abs(a)))
     a_scale = amax if amax > 0 else 1.0
     texts = []
-    for xp, yp, ap, cp, label in zip(x, y, a, c, labels, strict=True):  # type: ignore # c isn't None here
+    for xp, yp, ap, cp, label in zip(x, y, a, c, labels, strict=True):  # type: ignore[arg-type] # c isn't None here
         # linear with radius
         size_mult = ap / a_scale
         # linear with area
@@ -1729,7 +1729,7 @@ def _radar_factory(num_vars: int) -> np.ndarray[Any, np.dtype[np.floating]]:
             # Paths with non-unit interpolation steps correspond to gridlines,
             # in which case we force interpolation (to defeat PolarTransform's
             # autoconversion to circular arcs).
-            if path._interpolation_steps > 1:  # type: ignore # a private attribute of Path, not in the stubs
+            if path._interpolation_steps > 1:  # type: ignore[attr-defined] # a private attribute of Path, not in the stubs
                 path = path.interpolated(num_vars)
             return Path(self.transform(path.vertices), path.codes)
 
@@ -1842,11 +1842,11 @@ def create_radar_plot(
         raise TypeError(f"max_val should have type float, was {type(max_val)}")
     theta = _radar_factory(len(value_labels))
     fig, ax = plt.subplots(figsize=figsize, nrows=1, ncols=1, subplot_kw={"projection": "radar"})
-    ax.set_rgrids([i * max_val / 5 for i in range(1, 5)], labels=["" for _ in range(4)])  # type: ignore # attribute exists
+    ax.set_rgrids([i * max_val / 5 for i in range(1, 5)], labels=["" for _ in range(4)])  # type: ignore[attr-defined] # attribute exists
     for i, d in enumerate(data):
         color = cmap(i / len(data))
         ax.plot(theta, d, color=color)
         ax.fill(theta, d, facecolor=color, alpha=0.25, label="_nolegend_")
-    ax.set_varlabels(value_labels)  # type: ignore # attribute exists
+    ax.set_varlabels(value_labels)  # type: ignore[attr-defined] # attribute exists
     ax.tick_params(labelsize=label_size)
     return (fig, ax)

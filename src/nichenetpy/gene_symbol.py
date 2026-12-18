@@ -172,7 +172,7 @@ class GeneInfo:
                 *([word.strip("\"'") for word in _pat_gene_info.findall(line.rstrip())[0]] for line in lines[1:]),
                 strict=True,
             )
-            self.__init__(list(zip(symbol, symbol_mouse, strict=True)))  # type: ignore
+            self.__init__(list(zip(symbol, symbol_mouse, strict=True)))  # type: ignore[misc]
         elif isinstance(arg, Iterable):
             # a list, so a generator is not exhausted after the first mapping; missing symbols ("NA") are left out in
             # both directions

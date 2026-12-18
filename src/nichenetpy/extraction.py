@@ -55,7 +55,7 @@ def _get_expressed_features(
     # ncells x ngenes
     mat = ann.X if layer is None else sel_layer  # pyright: ignore[reportPossiblyUnboundVariable] # bound when layer is not None
     # select rows corresponding to cells of interest
-    exprs_m = subset_matrix(mat, rows=rows)  # type: ignore # sel_layer and ann.X are type checked
+    exprs_m = subset_matrix(mat, rows=rows)  # type: ignore[arg-type] # sel_layer and ann.X are type checked
     exps = exp_func(exprs_m)
     return [ann.var_names[gene] for gene, val in enumerate(exps) if val >= pct]
 
@@ -238,8 +238,8 @@ def get_lfc_celltype(
         # the positions of the cells of both conditions (by position, a cell name can occur more than once)
         conditions = ann_sender.obs[condition_col].to_numpy()
         lfc = log_fold_change(
-            subset_matrix(mat, rows=np.flatnonzero(conditions == condition_oi)),  # type: ignore # mat is type checked
-            subset_matrix(mat, rows=np.flatnonzero(conditions == condition_ref)),  # type: ignore # mat is type checked
+            subset_matrix(mat, rows=np.flatnonzero(conditions == condition_oi)),  # type: ignore[arg-type] # mat is type checked
+            subset_matrix(mat, rows=np.flatnonzero(conditions == condition_ref)),  # type: ignore[arg-type] # mat is type checked
         )
         return (genes, lfc.tolist())
 
@@ -293,9 +293,9 @@ def average_expression(
         data, f"the selected layer should be of type nichenet_matrix, was {type(data)}", "the selected layer"
     )
     if norm_f is not None:
-        if not isinstance(norm_f, Callable):  # type: ignore
+        if not callable(norm_f):
             raise TypeError(f"norm_f should be of type Callable, was {type(norm_f)}")
-        data = norm_f(data)  # type: ignore # data is type checked
+        data = norm_f(data)  # type: ignore[arg-type] # data is type checked
         validate_matrix_type(
             data, f"norm_f should return a nichenet_matrix, returned {type(data)}", "the result of norm_f"
         )
@@ -315,7 +315,7 @@ def average_expression(
     # ann.obs.loc for every group); np.asarray(...).ravel() works for dense and sparse means
     col_names, cols = zip(
         *(
-            (key, np.asarray(data[np.flatnonzero(groups == key), :].mean(axis=0)).ravel())  # type: ignore # data is type checked
+            (key, np.asarray(data[np.flatnonzero(groups == key), :].mean(axis=0)).ravel())  # type: ignore[index, union-attr] # data is type checked
             for key in keys
         ),
         strict=True,

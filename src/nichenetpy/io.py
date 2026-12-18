@@ -192,9 +192,9 @@ def write_ligand_target_matrix(
         names_source = "predictor."
     row_names = _name_list(row_names, "row_names")
     col_names = _name_list(col_names, "col_names")
-    _check_names_shape(row_names, col_names, mat.shape)  # type: ignore # mat can't be None at this point
+    _check_names_shape(row_names, col_names, mat.shape)  # type: ignore[union-attr] # mat can't be None at this point
     if not isinstance(mat, np.ndarray):
-        mat = mat.toarray(order="F" if column_major else "C")  # type: ignore # mat can't be None at this point
+        mat = mat.toarray(order="F" if column_major else "C")  # type: ignore[union-attr] # mat can't be None at this point
     _write_chunks(
         filename,
         _encode_names(row_names, f"{names_source}row_names"),
@@ -245,7 +245,7 @@ def read_ligand_target_matrix(
     row_names = _decode_names(row_names)
     col_names = _decode_names(col_names)
     mat = mat.reshape((len(row_names), len(col_names)), order=("F" if column_major else "C"))
-    return (mat, row_names, col_names)  # type: ignore
+    return (mat, row_names, col_names)  # type: ignore[return-value]
 
 
 def write_sparse_matrix(
@@ -340,7 +340,7 @@ def _read_sparse_matrix(
         indptr = _read_array(file, filename, np.int32)
     row_names = _decode_names(row_names)
     col_names = _decode_names(col_names)
-    return (data, indices, indptr, row_names, col_names)  # type: ignore # the names were decoded to lists of str
+    return (data, indices, indptr, row_names, col_names)  # type: ignore[return-value] # the names were decoded to lists of str
 
 
 @overload
@@ -616,7 +616,7 @@ def read_network(filename: str | os.PathLike[str]) -> list[tuple[str, str]]:
         for _ in range(k):
             output.append((fr, id2name[int.from_bytes(mapping[i : i + id_size])]))
             i += id_size
-    return output  # type: ignore
+    return output  # type: ignore[return-value]
 
 
 def read_weighted_network(filename: str | os.PathLike[str]) -> list[tuple[str, str, float]]:
@@ -662,4 +662,4 @@ def read_weighted_network(filename: str | os.PathLike[str]) -> list[tuple[str, s
                 )
             )
             i += id_size + _DOUBLE_SIZE
-    return output  # type: ignore
+    return output  # type: ignore[return-value]

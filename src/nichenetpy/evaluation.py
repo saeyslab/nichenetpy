@@ -88,7 +88,7 @@ class EvaluationData(Generic[GeneSymbol]):
                     self[key] = val
             elif isinstance(obj, Iterable):
                 for item in obj:
-                    self.add(item)  # type: ignore # obj has type Iterable[dict[str, dict]] due to above conditions
+                    self.add(item)  # type: ignore[arg-type] # obj has type Iterable[dict[str, dict]] due to above conditions
             else:
                 raise TypeError(f"obj should have type dict, pandas.DataFrame, ItemsView or Iterable, was {type(obj)}")
 
@@ -530,5 +530,5 @@ def evaluate_single_importances_ligand_prediction(
     )
     output["group"] = group
     output["ligand"] = [importances["true_ligand"].iloc[0]] * len(output)
-    output["metric"] = target_evaluation_metrics  # type: ignore # behaves as expected
+    output["metric"] = target_evaluation_metrics  # type: ignore[call-overload] # behaves as expected
     return output.reindex(list(chain(["metric", "group", "ligand"], ligand_evaluation_metrics)), axis=1)

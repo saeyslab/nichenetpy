@@ -102,15 +102,15 @@ def read_matrix_from_csv(
         extract_row_name = _default_row_name_pattern
     if isinstance(extract_row_name, Pattern):
         row_name_pattern = extract_row_name
-        extract_row_name = lambda x: _row_name_split(x, search(row_name_pattern, x).end())  # type: ignore # if search returns None then runtime error
-    if not isinstance(extract_row_name, Callable):  # type: ignore
+        extract_row_name = lambda x: _row_name_split(x, search(row_name_pattern, x).end())  # type: ignore[union-attr] # if search returns None then runtime error
+    if not callable(extract_row_name):
         raise TypeError(f"extract_row_name should have type Callable, re.Pattern or None, was {type(extract_row_name)}")
     if extract_col_name is None:
         extract_col_name = _default_extract_col_names
     if isinstance(extract_col_name, Pattern):
         col_name_pattern = extract_col_name
         extract_col_name = lambda x: [x[slice(*m.span(1))] for m in finditer(col_name_pattern, x)]
-    if not isinstance(extract_col_name, Callable):  # type: ignore
+    if not callable(extract_col_name):
         raise TypeError(f"extract_col_name should have type Callable, re.Pattern or None, was {type(extract_col_name)}")
     with open(filename) as file:
         lines: Sequence[str] = file.readlines()
@@ -153,8 +153,8 @@ def read_csv_rows(filename: str | os.PathLike[str], sep: str | Pattern = ",") ->
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     with open(filename) as file:
         lines = file.readlines()
-    lines = [[word.strip("\"'") for word in split(sep, line.rstrip())] for line in lines]  # type: ignore
-    return (lines[0], lines[1:])  # type: ignore
+    lines = [[word.strip("\"'") for word in split(sep, line.rstrip())] for line in lines]  # type: ignore[misc]
+    return (lines[0], lines[1:])  # type: ignore[return-value]
 
 
 def read_csv_cols(filename: str | os.PathLike[str], sep: str | Pattern = ",") -> dict[str, Sequence[str]]:
@@ -182,7 +182,7 @@ def read_csv_cols(filename: str | os.PathLike[str], sep: str | Pattern = ",") ->
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     with open(filename) as file:
         lines = file.readlines()
-    lines = [[word.strip("\"'") for word in split(sep, line.rstrip())] for line in lines]  # type: ignore
+    lines = [[word.strip("\"'") for word in split(sep, line.rstrip())] for line in lines]  # type: ignore[misc]
     return dict(zip(lines[0], zip(*lines[1:], strict=True), strict=True))
 
 
@@ -260,9 +260,9 @@ def _count_nonzero(mat: nichenet_matrix, axis: int | None = None) -> int | np.nd
         raise TypeError(f"mat should have type nichenet_matrix, was {type(mat)}")
     nonzero = mat != 0
     if axis is None:
-        return int(nonzero.sum())  # type: ignore # mat != 0 is a sparse boolean matrix (the stubs say bool)
+        return int(nonzero.sum())  # type: ignore[attr-defined] # mat != 0 is a sparse boolean matrix (the stubs say bool)
     # the sums are 2-D (1 x n or n x 1) for sparse matrices and 1-D for sparse arrays
-    return np.ravel(nonzero.sum(axis=axis))  # type: ignore # mat != 0 is a sparse boolean matrix (the stubs say bool)
+    return np.ravel(nonzero.sum(axis=axis))  # type: ignore[attr-defined] # mat != 0 is a sparse boolean matrix (the stubs say bool)
 
 
 @overload
@@ -601,7 +601,7 @@ def df_grouped_apply(df: pd.DataFrame, groupby: str, func: Callable, dest: str) 
         raise TypeError(f"df should have type pandas.DataFrame, was {type(df)}")
     if not isinstance(groupby, str):
         raise TypeError(f"groupby should have type str, was {type(groupby)}")
-    if not isinstance(func, Callable):  # type: ignore
+    if not callable(func):
         raise TypeError(f"func should have type Callable, was {type(func)}")
     if not isinstance(dest, str):
         raise TypeError(f"dest should have type str, was {type(dest)}")
@@ -776,7 +776,7 @@ def get_ties[T1, T2](it: Iterable[T1], key: Callable[[T1], T2]) -> dict[T2, list
     """
     if not isinstance(it, Iterable):
         raise TypeError(f"it should have type Iterable, was {type(it)}")
-    if not isinstance(key, Callable):  # type: ignore
+    if not callable(key):
         raise TypeError(f"key should have type Callable, was {type(key)}")
     output: dict[T2, list[int]] = {}
     for i, v in enumerate(it):
@@ -784,7 +784,7 @@ def get_ties[T1, T2](it: Iterable[T1], key: Callable[[T1], T2]) -> dict[T2, list
         if v in output:
             output[v].append(i)
         else:
-            output[v] = [i]  # type: ignore
+            output[v] = [i]  # type: ignore[index]
     return output
 
 

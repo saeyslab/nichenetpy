@@ -309,24 +309,24 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             is_index = False
         if not is_index:
             # raises a NotInModelError for an unknown gene symbol
-            index = self.ligand2index(index)  # type: ignore # if is_index == False then index has type GeneSymbol
+            index = self.ligand2index(index)  # type: ignore[arg-type] # if is_index == False then index has type GeneSymbol
         elif not _is_int(index):
             raise TypeError(f"index should have type int if is_index, was {type(index)}")
-        index = int(index)  # type: ignore # index is an int or a numpy integer at this point
+        index = int(index)  # type: ignore[arg-type] # index is an int or a numpy integer at this point
         n_cols = self.ligand_target_matrix.shape[1]
-        if not -n_cols <= index < n_cols:  # type: ignore # index is int at this point
+        if not -n_cols <= index < n_cols:
             raise IndexError(
                 f"column index out of bounds, {index} for ligand-target matrix of shape {self.ligand_target_matrix.shape}"
             )
         # a negative index counts from the last column, as for a list (the sparse indexing below needs index >= 0)
-        if index < 0:  # type: ignore # index is int at this point
-            index += n_cols  # type: ignore # index is int at this point
+        if index < 0:
+            index += n_cols
         if isinstance(self.ligand_target_matrix, np.ndarray):
-            return self.ligand_target_matrix[:, index]  # type: ignore
+            return self.ligand_target_matrix[:, index]  # pyright: ignore[reportArgumentType, reportCallIssue] # index is an int at this point
         else:  # csc_matrix or csc_array
             # the stored values of the column are data[start:end], in the rows indices[start:end]
-            start = self.ligand_target_matrix.indptr[index]  # type: ignore
-            end = self.ligand_target_matrix.indptr[index + 1]  # type: ignore
+            start = self.ligand_target_matrix.indptr[index]  # pyright: ignore[reportArgumentType, reportCallIssue] # index is an int at this point
+            end = self.ligand_target_matrix.indptr[index + 1]  # pyright: ignore[reportOperatorIssue] # index is an int at this point
             col = np.zeros(shape=(self.ligand_target_matrix.shape[0],))
             col[self.ligand_target_matrix.indices[start:end]] = self.ligand_target_matrix.data[start:end]
             return col
@@ -392,7 +392,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
     def _shared_genes(self, genes: Iterable[GeneSymbol]) -> tuple[list[GeneSymbol], list[int]]:
         # the genes that are both in genes and in the ligand-target matrix, sorted (predictions and responses are matched
         # in this order), and their rows in the ligand-target matrix
-        shared = sorted(self._gene2index.keys() & genes)  # type: ignore # genes of one type (str or int) are comparable
+        shared = sorted(self._gene2index.keys() & genes)
         return shared, [self._gene2index[gene] for gene in shared]
 
     def predict_ligand_activities(
@@ -647,12 +647,10 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             k = self.ligand_target_matrix.shape[0] - n
             top_n_score = np.partition(slc, k)[k]
             targets = sorted(
-                {e[0] for e in zip(self._row_names, slc, strict=True) if e[1] >= top_n_score}.intersection(geneset)  # type: ignore # sorted false positive type complaint
+                {e[0] for e in zip(self._row_names, slc, strict=True) if e[1] >= top_n_score}.intersection(geneset)
             )
         else:
-            targets = sorted(
-                {e[0] for e in zip(self._row_names, slc, strict=True)}.intersection(geneset)  # type: ignore # sorted false positive type complaint
-            )
+            targets = sorted({e[0] for e in zip(self._row_names, slc, strict=True)}.intersection(geneset))
         if len(targets) == 0:
             return {"ligand": ligand, "target": None, "weight": None}
         else:
@@ -713,7 +711,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
                 )
             mat = self.ligand_target_matrix.tocsc()
             # smallest positive score: explicitly stored zeros must not lower the noise range to 0
-            m = mat.data[mat.data > 0].min()  # type: ignore # mat is sparse here
+            m = mat.data[mat.data > 0].min()  # type: ignore[attr-defined, operator] # mat is sparse here
             # all-zero columns have no (non-zero) stored values, so they have to be added as new entries
             zero_cols = np.flatnonzero(_count_nonzero(mat, axis=0) == 0)
             if zero_cols.size > 0:
@@ -727,7 +725,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
                 cols = np.tile(zero_cols, n_rows)
                 noise = uniform(0, m, size=rows.size)
                 # the noise matrix only has entries in the zero columns, so the other columns are left unchanged
-                mat = mat + type(mat)((noise, (rows, cols)), shape=mat.shape)  # type: ignore # mat is sparse here
+                mat = mat + type(mat)((noise, (rows, cols)), shape=mat.shape)  # type: ignore[arg-type, misc, operator] # mat is sparse here
             self.ligand_target_matrix = mat
 
     def gene_presence(self, genes: Collection[GeneSymbol]) -> float:
@@ -889,7 +887,7 @@ def assess_rf_class_probabilities(
         # random forest trained on some genes
         # predicts if the gene is differentially expressed based on the regulatory potential scores of the ligands of interest
         rf = RandomForestClassifier(n_estimators=ntrees, random_state=random_state)
-        rf.fit(X=pred_mat, y=res)  # type: ignore # TODO: test this
+        rf.fit(X=pred_mat, y=res)  # TODO: test this
         row_names, res = zip(
             *chain(
                 ((geneset[id][0], 1) for id in geneset_test),
@@ -903,7 +901,7 @@ def assess_rf_class_probabilities(
             cols=ligand_ids,
         )
         # prediction for the remaining genes
-        pred = rf.apply(pred_mat)  # type: ignore # TODO: test this
+        pred = rf.apply(pred_mat)  # TODO: test this
         # the amount of trees that predict that the gene is differentially expressed (for each gene)
         score = [
             sum(

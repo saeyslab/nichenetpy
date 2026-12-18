@@ -534,7 +534,7 @@ def run_nichenet(
             output["prioritization_table"] = generate_prioritization_table(
                 info_tables["sender_receiver_info"],
                 info_tables["sender_receiver_de"],
-                ligand_activities_sorted_focused,  # type: ignore # false positive
+                ligand_activities_sorted_focused,  # type: ignore[arg-type] # false positive
                 info_tables["lr_condition_de"] if case_control else None,
                 target_evaluation_metric=target_evaluation_metric,
             )

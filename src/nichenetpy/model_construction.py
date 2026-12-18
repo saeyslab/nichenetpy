@@ -528,7 +528,7 @@ def construct_ligand_tf_matrix(
         for _ligands in ligands:
             row = np.zeros(len(all_genes))
             for ligand in _ligands:
-                row[gene2id[ligand]] = 1 / len(_ligands)  # type: ignore[arg-type] # correct, ligands holds the lists of members built above (the parameter name is reused)
+                row[gene2id[ligand]] = 1 / len(_ligands)
             complete_matrix.append(row)
             mask.append(row > 0)
     elif algorithm == "PPR":
@@ -560,7 +560,7 @@ def construct_ligand_tf_matrix(
             # the scores of the members (a copy, the quantile clip changes it), averaged over the members
             ppr_matrix = ppr_scores[[seed2row[gene2id[ligand]] for ligand in _ligands]]
             _quantile_clip(ppr_matrix, ltf_cutoff)
-            complete_matrix.append(ppr_matrix.mean(axis=0))  # type: ignore[arg-type] # correct, a 1-D row as in the other branches (numpy's shape types differ)
+            complete_matrix.append(ppr_matrix.mean(axis=0))
     elif algorithm == "SPL":
         # the adjancy matrix (and adjacency graph)
         lr_sig_mat = csr_array(
@@ -1036,11 +1036,11 @@ def construct_ligand_target_matrix(
     # the direct regulatory links start at any ligand of the ligand-receptor network, so a ligand's row doesn't depend
     # on which other ligands are requested; the requested ligands (and the members of combinations) are added, so a
     # ligand's own regulatory links are always direct
-    direct_regulators = set(lr_network["from"].tolist()).union(*ligands)  # type: ignore[arg-type] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
+    direct_regulators = set(lr_network["from"].tolist()).union(*ligands)  # pyright: ignore[reportArgumentType] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
     if split_direct == "no":
-        ltf_matrix, ltf_rows, ltf_cols = construct_ligand_tf_matrix(
+        ltf_matrix, ltf_rows, ltf_cols = construct_ligand_tf_matrix(  # pyright: ignore[reportCallIssue] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
             weighted_networks,
-            ligands,  # type: ignore[arg-type] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
+            ligands,  # pyright: ignore[reportArgumentType] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
             ltf_cutoff,
             algorithm,
             damping_factor,
@@ -1049,9 +1049,9 @@ def construct_ligand_target_matrix(
         tft_matrix, grn_rows, grn_cols = construct_tf_target_matrix(weighted_networks)
         ligand2target = ltf_matrix @ tft_matrix
     elif split_direct == "ltf":
-        ltf_matrix, ltf_rows, ltf_cols = construct_ligand_tf_matrix(
+        ltf_matrix, ltf_rows, ltf_cols = construct_ligand_tf_matrix(  # pyright: ignore[reportCallIssue] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
             weighted_networks,
-            ligands,  # type: ignore[arg-type] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
+            ligands,  # pyright: ignore[reportArgumentType] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
             ltf_cutoff,
             algorithm,
             damping_factor,
@@ -1065,9 +1065,9 @@ def construct_ligand_target_matrix(
         rp_indirect = ltf_indirect @ tft_matrix
         ligand2target = direct_coef * rp_direct + (1 - direct_coef) * rp_indirect
     elif split_direct == "tft":
-        ltf_matrix, ltf_rows, ltf_cols = construct_ligand_tf_matrix(
+        ltf_matrix, ltf_rows, ltf_cols = construct_ligand_tf_matrix(  # pyright: ignore[reportCallIssue] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
             weighted_networks,
-            ligands,  # type: ignore[arg-type] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
+            ligands,  # pyright: ignore[reportArgumentType] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
             ltf_cutoff,
             algorithm,
             damping_factor,
@@ -1077,13 +1077,13 @@ def construct_ligand_target_matrix(
         tft_direct, tft_indirect = _split_tft_direct(
             weighted_networks["gr"], direct_regulators, tft_matrix, grn_rows, grn_cols
         )
-        rp_direct: np.ndarray[Any, np.dtype[np.floating]] = ltf_matrix @ tft_direct  # type: ignore # returns ndarray
-        rp_indirect: np.ndarray[Any, np.dtype[np.floating]] = ltf_matrix @ tft_indirect  # type: ignore # returns ndarray
+        rp_direct: np.ndarray[Any, np.dtype[np.floating]] = ltf_matrix @ tft_direct  # type: ignore[no-redef] # returns ndarray
+        rp_indirect: np.ndarray[Any, np.dtype[np.floating]] = ltf_matrix @ tft_indirect  # type: ignore[no-redef] # returns ndarray
         ligand2target = direct_coef * rp_direct + (1 - direct_coef) * rp_indirect
     elif split_direct == "ltf-tft":
-        ltf_matrix, ltf_rows, ltf_cols = construct_ligand_tf_matrix(
+        ltf_matrix, ltf_rows, ltf_cols = construct_ligand_tf_matrix(  # pyright: ignore[reportCallIssue] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
             weighted_networks,
-            ligands,  # type: ignore[arg-type] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
+            ligands,  # pyright: ignore[reportArgumentType] # correct, ligands holds tuples or re-iterables of members here (the parameter name is reused)
             ltf_cutoff,
             algorithm,
             damping_factor,
