@@ -22,7 +22,15 @@ from nichenetpy.exception import NicheNetError, NotInModelError, NoTrueSamplesEr
 from nichenetpy.extraction import get_expressed_genes
 from nichenetpy.gene_symbol import GeneAliasInfo
 from nichenetpy.io import write_ligand_target_matrix, write_network, write_sparse_matrix, write_weighted_network
-from nichenetpy.metrics import calculate_evaluation_metrics, calculate_prediction_evaluation_metrics, group_metrics
+from nichenetpy.metrics import (
+    average_precision_at_k,
+    calculate_evaluation_metrics,
+    calculate_prediction_evaluation_metrics,
+    dcg_at_k,
+    group_metrics,
+    ndcg_at_k,
+    precision_at_k,
+)
 from nichenetpy.model_construction import (
     apply_hub_correction,
     construct_ligand_target_matrix,
@@ -214,6 +222,26 @@ def test_calculate_evaluation_metrics_unknown_metric(metrics, allow_nan):
     # an unknown metric name is an error, also with allow_nan (which turns undefined metrics into NaN)
     with pytest.raises(ValueError, match=_match("metrics should be a subset of 'aupr', 'aupr_corrected', 'auroc'")):
         calculate_evaluation_metrics([0.1, 0.9, 0.4], [0, 1, 0], metrics(), allow_nan=allow_nan)
+
+
+@pytest.mark.parametrize("k", [-1, -3, np.int64(-2)], ids=["-1", "-3", "numpy-int"])
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda k: precision_at_k([0, 1, 2, 3], [1.0, 0.0, 1.0, 0.0], k),
+        lambda k: dcg_at_k([0, 1, 2, 3], [1.0, 0.0, 1.0, 0.0], k),
+        lambda k: average_precision_at_k([1.0, 0.0, 1.0, 0.0], [0.9, 0.7, 0.5, 0.1], k),
+        lambda k: ndcg_at_k([1.0, 0.0, 1.0, 0.0], [0.9, 0.7, 0.5, 0.1], k),
+    ],
+    ids=["precision", "dcg", "average_precision", "ndcg"],
+)
+def test_metrics_at_k_negative_k(call, k):
+    # k is the index of the last position in the top (0 is the top 1), so it can't be negative (a negative k sliced
+    # from the end of the ranking)
+    with pytest.raises(
+        ValueError, match=_match(f"k should be at least 0 (the index of the last position in the top), was {k}")
+    ):
+        call(k)
 
 
 def _group_metrics_kwargs():

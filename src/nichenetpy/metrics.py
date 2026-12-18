@@ -249,7 +249,8 @@ def precision_at_k(
     response : list or tuple or numpy.ndarray of float
         vector indicating whether a target is a True (1) target of the possibly active ligand(s) or a False (0)
     k : int
-        the index at which to compute the precision
+        the index at which to compute the precision (0 is the top 1); positions after the end of the ranking count as
+        false (the precision is divided by k + 1)
 
     Returns
     -------
@@ -260,6 +261,8 @@ def precision_at_k(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if k is negative
     """
     if not isinstance(ranking, (Sequence, np.ndarray)):
         raise TypeError(f"ranking should be a Sequence or numpy.ndarray of floats, had type {type(ranking)}")
@@ -268,6 +271,8 @@ def precision_at_k(
     if not _is_int(k):
         raise TypeError(f"k should be of type int, had type {type(k)}")
     k = int(k)
+    if k < 0:
+        raise ValueError(f"k should be at least 0 (the index of the last position in the top), was {k}")
     top = np.asarray(ranking[: k + 1], dtype=np.intp)
     return float(np.asarray(response, dtype=np.float64)[top].sum() / (k + 1))
 
@@ -289,17 +294,19 @@ def average_precision_at_k(
     prediction : list or tuple or numpy.ndarray of float
         vector which contains probability scores for each target gene (for one particular ligand)
     k : int or None
-        the index at which to compute the precision or None to compute the precision over everything
+        the index at which to compute the precision (0 is the top 1) or None to compute the precision over everything
 
     Returns
     -------
     float
-        the precision at k
+        the average precision at k
 
     Raises
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if k is negative
     """
     if not isinstance(response, (Sequence, np.ndarray)):
         raise TypeError(f"response should be a Sequence or numpy.ndarray of floats, had type {type(response)}")
@@ -307,9 +314,12 @@ def average_precision_at_k(
         raise TypeError(f"prediction should be a Sequence or numpy.ndarray of floats, had type {type(prediction)}")
     if k is None:
         k = len(response) - 1
-    elif not _is_int(k):
-        raise TypeError(f"k should be of type int, had type {type(k)}")
-    k = int(k)
+    else:
+        if not _is_int(k):
+            raise TypeError(f"k should be of type int, had type {type(k)}")
+        k = int(k)
+        if k < 0:
+            raise ValueError(f"k should be at least 0 (the index of the last position in the top), was {k}")
     ranked, group, starts = _tied_ranking(response, prediction)
     n = ranked.sum()
     if n == 0:
@@ -355,7 +365,7 @@ def dcg_at_k(
     response : list or tuple or numpy.ndarray of float
         vector indicating whether a target is a True (1) target of the possibly active ligand(s) or a False (0)
     k : int
-        the index at which to compute the dcg
+        the index at which to compute the dcg (0 is the top 1)
 
     Returns
     -------
@@ -366,6 +376,8 @@ def dcg_at_k(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if k is negative
     """
     if not isinstance(response, (Sequence, np.ndarray)):
         raise TypeError(f"response should be a Sequence or numpy.ndarray of floats, had type {type(response)}")
@@ -374,6 +386,8 @@ def dcg_at_k(
     if not _is_int(k):
         raise TypeError(f"k should be of type int, had type {type(k)}")
     k = int(k)
+    if k < 0:
+        raise ValueError(f"k should be at least 0 (the index of the last position in the top), was {k}")
     top = np.asarray(ranking[: k + 1], dtype=np.intp)
     return _dcg(np.asarray(response, dtype=np.float64)[top])
 
@@ -395,7 +409,7 @@ def ndcg_at_k(
     prediction : Sequence or numpy.ndarray of float
         vector which contains probability scores for each target gene (for one particular ligand)
     k : int or None
-        the index at which to compute the ndcg or None to compute the ndcg over everything
+        the index at which to compute the ndcg (0 is the top 1) or None to compute the ndcg over everything
 
     Returns
     -------
@@ -406,6 +420,8 @@ def ndcg_at_k(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if k is negative
     """
     if not isinstance(response, (Sequence, np.ndarray)):
         raise TypeError(f"response should be a Sequence or numpy.ndarray of floats, had type {type(response)}")
@@ -413,9 +429,12 @@ def ndcg_at_k(
         raise TypeError(f"prediction should be a Sequence or numpy.ndarray of floats, had type {type(prediction)}")
     if k is None:
         k = len(response) - 1
-    elif not _is_int(k):
-        raise TypeError(f"k should be of type int, had type {type(k)}")
-    k = int(k)
+    else:
+        if not _is_int(k):
+            raise TypeError(f"k should be of type int, had type {type(k)}")
+        k = int(k)
+        if k < 0:
+            raise ValueError(f"k should be at least 0 (the index of the last position in the top), was {k}")
     ranked, group, starts = _tied_ranking(response, prediction)
     n = ranked.sum()
     if n == 0:
