@@ -41,7 +41,7 @@ dependencies = [
   "pandas>=2.2.3",
   "pycirclize>=1.9",
   "scanpy>=1.10.4",
-  "scikit-learn>=1.5.2",
+  "scikit-learn>=1.6",
   "scipy>=1.16",
 ]
 # personalized PageRank as in nichenetpy 1.x (ppr_implementation="scikit-network")
