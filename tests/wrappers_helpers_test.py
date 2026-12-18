@@ -182,9 +182,76 @@ def test_prepare_ligand_receptor_visualization():
     assert _cells(mat, ligands, receptors) == pytest.approx(expected)
 
 
+@pytest.mark.parametrize("kwargs", [{}, {"clustering": "correlation"}], ids=["default", "correlation"])
+def test_prepare_ligand_receptor_visualization_correlation_order(kwargs):
+    # clustering="correlation" (the default) orders as reorder_labels on the matrix with sorted ligands (rows) and
+    # receptors (columns)
+    links = [("L3", "R2", 0.4), ("L1", "R1", 0.9), ("L1", "R2", 0.1), ("L2", "R3", 0.5), ("L4", "R3", 0.2)]
+    links += [("L2", "R1", 0.3), ("L4", "R2", 0.6), ("L3", "R1", 0.7)]
+    ligands = ["L1", "L2", "L3", "L4"]
+    receptors = ["R1", "R2", "R3"]
+    mat = np.zeros((len(ligands), len(receptors)))
+    for ligand, receptor, weight in links:
+        mat[ligands.index(ligand), receptors.index(receptor)] = weight
+    expected_mat, expected_ligands, expected_receptors = reorder_labels(mat, ligands, receptors)
+    result_mat, result_ligands, result_receptors = prepare_ligand_receptor_visualization(
+        WeightedNetwork(links), **kwargs
+    )
+    assert result_ligands == expected_ligands
+    assert result_receptors == expected_receptors
+    np.testing.assert_array_equal(result_mat, expected_mat)
+    # the clustering reorders (the test isn't trivially the sorted order)
+    assert (result_ligands, result_receptors) != (ligands, receptors)
+
+
 def test_prepare_ligand_receptor_visualization_wrong_type():
     with pytest.raises(TypeError):
         prepare_ligand_receptor_visualization([("L1", "R1", 0.5)])
+    with pytest.raises(TypeError, match="^clustering should have type str"):
+        prepare_ligand_receptor_visualization(WeightedNetwork([("L1", "R1", 0.5)]), clustering=1)
+
+
+def test_prepare_ligand_receptor_visualization_unknown_clustering():
+    with pytest.raises(ValueError, match="^clustering should be 'correlation' or 'binary', was 'jaccard'"):
+        prepare_ligand_receptor_visualization(WeightedNetwork([("L1", "R1", 0.5)]), clustering="jaccard")
+
+
+# L1 and L3 have links to R1 and R2, L2 and L4 to R3 (with different weights): with the binary distance (whether
+# there is a link) L1 and L3, L2 and L4, and R1 and R2 have distance 0, so each pair is a cluster: adjacent
+BINARY_LINKS = [
+    ("L1", "R1", 0.9),
+    ("L1", "R2", 0.1),
+    ("L2", "R3", 0.5),
+    ("L3", "R1", 0.1),
+    ("L3", "R2", 0.9),
+    ("L4", "R3", 0.2),
+]
+
+
+def _adjacent(labels, a, b):
+    return abs(labels.index(a) - labels.index(b)) == 1
+
+
+def test_prepare_ligand_receptor_visualization_binary():
+    mat, ligands, receptors = prepare_ligand_receptor_visualization(WeightedNetwork(BINARY_LINKS), clustering="binary")
+    assert sorted(ligands) == ["L1", "L2", "L3", "L4"]
+    assert sorted(receptors) == ["R1", "R2", "R3"]
+    assert _adjacent(ligands, "L1", "L3") and _adjacent(ligands, "L2", "L4")
+    assert _adjacent(receptors, "R1", "R2")
+    # every value keeps its labels
+    expected = {(ligand, receptor): 0.0 for ligand in ligands for receptor in receptors}
+    expected.update({(ligand, receptor): weight for ligand, receptor, weight in BINARY_LINKS})
+    assert _cells(mat, ligands, receptors) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("links", [[("L1", "R1", 0.5), ("L2", "R1", 0.2)], [("L1", "R2", 0.5), ("L1", "R1", 0.2)]])
+@pytest.mark.parametrize("clustering", ["correlation", "binary"])
+def test_prepare_ligand_receptor_visualization_single_ligand_or_receptor(links, clustering):
+    # with a single ligand or receptor nothing is clustered: the labels are sorted
+    mat, ligands, receptors = prepare_ligand_receptor_visualization(WeightedNetwork(links), clustering=clustering)
+    assert ligands == sorted(ligands)
+    assert receptors == sorted(receptors)
+    assert _cells(mat, ligands, receptors) == pytest.approx({(lig, rec): w for lig, rec, w in links})
 
 
 def test_reorder_labels_is_permutation():

@@ -5,7 +5,7 @@ from collections.abc import Callable, Collection, Iterable, Sequence
 from contextlib import redirect_stdout
 from itertools import chain, groupby, repeat
 from math import isnan, sqrt
-from typing import Any
+from typing import Any, Literal
 
 import matplotlib.pyplot as plt
 import matplotlib.transforms as mtrans
@@ -59,6 +59,17 @@ def _cluster_order(mat: np.ndarray[Any, np.dtype[np.floating]], rowvar: bool) ->
     corr = 1 - corr
     dist = scipy.spatial.distance.cdist(corr, corr)  # pyright: ignore[reportArgumentType] # a matrix, see above
     clust = scipy.cluster.hierarchy.ward(scipy.spatial.distance.squareform(dist))
+    return scipy.cluster.hierarchy.leaves_list(clust)
+
+
+def _binary_cluster_order(
+    mat: np.ndarray[Any, np.dtype[np.floating]], rowvar: bool
+) -> np.ndarray[Any, np.dtype[np.integer]]:
+    # order of the rows (rowvar=True) or columns (rowvar=False) after Ward clustering on the binary distance (whether
+    # a value is non-zero), as NicheNetR's dist(method = "binary") with hclust(method = "ward.D2"): the binary distance
+    # is the Jaccard distance and scipy's ward is ward.D2
+    present = mat != 0 if rowvar else (mat != 0).T
+    clust = scipy.cluster.hierarchy.ward(scipy.spatial.distance.pdist(present, "jaccard"))
     return scipy.cluster.hierarchy.leaves_list(clust)
 
 
@@ -192,6 +203,7 @@ def prepare_ligand_target_visualization(
 
 def prepare_ligand_receptor_visualization(
     ligand_receptor_links: WeightedNetwork[GeneSymbol],
+    clustering: Literal["correlation"] | Literal["binary"] = "correlation",
 ) -> tuple[np.ndarray[Any, np.dtype[np.floating]], list[GeneSymbol], list[GeneSymbol]]:
     """
     Compute the data for a heatmap of prior interaction potential.
@@ -200,6 +212,13 @@ def prepare_ligand_receptor_visualization(
     ----------
     ligand_receptor_links : WeigthedNetwork
         the weighted ligand-receptor links between a possible ligand and its receptors
+    clustering : str
+        how the ligands and receptors are ordered by hierarchical clustering (Ward):
+        "correlation": on the correlation of their weights, as `reorder_labels`;
+        "binary": on the binary distance (whether there is a link, the weights aren't used), as NicheNetR's
+        prepare_ligand_receptor_visualization.
+        With a single ligand or receptor the ligands and receptors aren't reordered (sorted).
+        Default: "correlation"
 
     Returns
     -------
@@ -214,9 +233,15 @@ def prepare_ligand_receptor_visualization(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if clustering isn't "correlation" or "binary"
     """
     if not isinstance(ligand_receptor_links, WeightedNetwork):
         raise TypeError(f"ligand_receptor_links should have type WeightedNetwork, was {type(ligand_receptor_links)}")
+    if not isinstance(clustering, str):
+        raise TypeError(f"clustering should have type str, was {type(clustering)}")
+    if clustering not in ("correlation", "binary"):
+        raise ValueError(f"clustering should be 'correlation' or 'binary', was {clustering!r}")
     ligands = sorted(ligand_receptor_links.get_ligands())  # type: ignore # false postive
     receptors = sorted(ligand_receptor_links.get_receptors())  # type: ignore # false positive
     ligand2index = dict(zip(ligands, range(len(ligands)), strict=True))
@@ -224,7 +249,15 @@ def prepare_ligand_receptor_visualization(
     mat = np.zeros(shape=(len(ligands), len(receptors)))
     for ligand, receptor, weight in ligand_receptor_links:
         mat[ligand2index[ligand], receptor2index[receptor]] = weight
-    return reorder_labels(mat, ligands, receptors)
+    if clustering == "correlation":
+        return reorder_labels(mat, ligands, receptors)
+    if len(ligands) > 1 and len(receptors) > 1:
+        order_ligands = _binary_cluster_order(mat, rowvar=True)
+        order_receptors = _binary_cluster_order(mat, rowvar=False)
+        mat = subset_matrix(mat, order_ligands, order_receptors)
+        ligands = [ligands[i] for i in order_ligands]
+        receptors = [receptors[i] for i in order_receptors]
+    return (mat, ligands, receptors)
 
 
 def heatmap_1d(

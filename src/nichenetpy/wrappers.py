@@ -899,6 +899,7 @@ def create_prior_interaction_potential_heatmap(
     cbar_label: str = "prior interaction potential",
     cmap: str | Colormap = "Oranges",
     figsize: tuple[float, float] = (6, 6),
+    clustering: Literal["correlation"] | Literal["binary"] = "correlation",
 ) -> tuple[Figure, Axes]:
     """
     Creates a prior interaction potential heatmap.
@@ -917,6 +918,10 @@ def create_prior_interaction_potential_heatmap(
         the color map
     figsize : tuple of float
         the size of the figure
+    clustering : str
+        how the ligands and receptors are ordered: "correlation" or "binary" (as NicheNetR), see
+        `visualization.prepare_ligand_receptor_visualization`.
+        Default: "correlation"
 
     Returns
     -------
@@ -924,8 +929,15 @@ def create_prior_interaction_potential_heatmap(
         the figure
     Axes
         the axes
+
+    Raises
+    ------
+    TypeError
+        if the arguments have the wrong type
+    ValueError
+        if clustering isn't "correlation" or "binary"
     """
-    mat, ligands, receptors = prepare_ligand_receptor_visualization(ligand_receptor_links)
+    mat, ligands, receptors = prepare_ligand_receptor_visualization(ligand_receptor_links, clustering=clustering)
     return heatmap_2d(
         mat,
         xlabels=receptors,

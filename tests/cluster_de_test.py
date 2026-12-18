@@ -132,10 +132,16 @@ def test_prepare_ligand_target_visualization_clusters_same_as_nichenetr(ligand_t
     assert_clusters(ligand_target_visualization[axis], name)
 
 
-@pytest.fixture(scope="module")
-def ligand_receptor_visualization():
+@pytest.fixture(scope="module", params=["correlation", "binary"])
+def ligand_receptor_visualization(request):
     links = pd.read_csv(os.path.join(reference_path, "DE_ligand_receptor_links.csv"), keep_default_na=False)
-    return prepare_ligand_receptor_visualization(WeightedNetwork(links))
+    return prepare_ligand_receptor_visualization(WeightedNetwork(links), clustering=request.param)
+
+
+@pytest.fixture(scope="module")
+def ligand_receptor_visualization_binary():
+    links = pd.read_csv(os.path.join(reference_path, "DE_ligand_receptor_links.csv"), keep_default_na=False)
+    return prepare_ligand_receptor_visualization(WeightedNetwork(links), clustering="binary")
 
 
 def test_prepare_ligand_receptor_visualization_same_as_nichenetr(ligand_receptor_visualization):
@@ -144,15 +150,13 @@ def test_prepare_ligand_receptor_visualization_same_as_nichenetr(ligand_receptor
     assert_same_matrix(mat.T, receptors, ligands, read_matrix("DE_vis_ligand_receptor.csv"))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="known deviation from nichenetr, designated future work (not backwards compatible): nichenetpy clusters on "
-    "1 - correlation of the weights (reorder_labels), nichenetr's prepare_ligand_receptor_visualization on the binary "
-    "distance (whether a link exists)",
-)
 @pytest.mark.parametrize(
     "axis, name",
     [(1, "DE_vis_ligand_receptor_ligand_clusters.csv"), (2, "DE_vis_ligand_receptor_receptor_clusters.csv")],
 )
-def test_prepare_ligand_receptor_visualization_clusters_same_as_nichenetr(ligand_receptor_visualization, axis, name):
-    assert_clusters(ligand_receptor_visualization[axis], name)
+def test_prepare_ligand_receptor_visualization_clusters_same_as_nichenetr(
+    ligand_receptor_visualization_binary, axis, name
+):
+    # clustering="binary" orders as nichenetr (binary distance, ward.D2); the default ("correlation") clusters on the
+    # correlation of the weights
+    assert_clusters(ligand_receptor_visualization_binary[axis], name)

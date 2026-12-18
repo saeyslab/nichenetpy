@@ -415,6 +415,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `typing.validate_matrix_type` has an optional argument `name`: the name of the matrix in the message when its elements aren't bool, int or float.
 
+- `visualization.prepare_ligand_receptor_visualization` and `wrappers.create_prior_interaction_potential_heatmap` have an optional argument `clustering`: `"binary"` orders the ligands and receptors as NicheNetR's `prepare_ligand_receptor_visualization`, by Ward clustering on the binary distance (whether there is a link). The default, `"correlation"`, keeps the order of earlier versions (Ward clustering on the correlation of the weights).
+
 ### Changed
 
 - Two internal checks that can't fail are removed: the length checks of the trapezoid rule behind the AUPR (`metrics.calculate_aupr`, `metrics.calculate_evaluation_metrics`) and the `TypeError` around the conversion of the matrix to a sparse matrix in `wilcoxon.wilcoxon_rank_sum_test`.
