@@ -5,7 +5,9 @@ Each file stores the data together with its row and column names (or gene names)
 names that belong to it. Unlike pickle files, these files only contain names and numbers and don't execute code when
 they are read, so files from other sources are safe to read.
 
-File layout: a sequence of chunks, each preceded by its length in bytes (8-byte big-endian integer).
+File layout: a sequence of chunks, each preceded by its length in bytes (8-byte big-endian integer). Matrix files start
+with a header: a marker, a version byte and the layout of the values (column- or row-major for a ligand-target matrix,
+CSC or CSR for a sparse matrix), so each reader recognizes its own files.
 Names are stored as one UTF-8 chunk, separated by newlines (names can't contain a newline). Matrix values are float64,
 sparse indices int32 and network weights float64, in the machine's native byte order (little-endian on common
 hardware). A network file starts with the size of its gene ids in bytes (8-byte big-endian integer), and stores each
@@ -41,6 +43,14 @@ _DOUBLE_SIZE = 8
 # 0xFF (that would be a length of more than 2^63 bytes), so both can be read.
 _SPARSE_MARKER = b"\xffNNPYSPM"
 _SPARSE_VERSION = 1
+# ligand-target matrix (dense) files start the same way: a marker, a version byte and the layout of the values (b"F"
+# column-major or b"C" row-major, as numpy's order)
+_DENSE_MARKER = b"\xffNNPYLTM"
+_DENSE_VERSION = 1
+# every marker starts with this byte: a file that starts with it but has an unknown marker, version or format was
+# written by a newer version of NicheNetPy
+_MARKER_START = b"\xff"
+_NEWER_VERSION_HINT = "; it was probably written by a newer version of NicheNetPy, upgrade NicheNetPy to read it"
 
 
 def _write_chunks(
@@ -164,7 +174,8 @@ def write_ligand_target_matrix(
     col_names : Sequence of str or None
         the names of the columns
     column_major : bool
-        whether to use column_major or row_major data format
+        whether to store the values column-major or row-major (the file stores which one, `read_ligand_target_matrix`
+        returns a matrix in that layout)
 
     Raises
     ------
@@ -202,11 +213,12 @@ def write_ligand_target_matrix(
         # the reader assumes float64 data (np.frombuffer default), so other float types are converted
         # ravel returns a view (no copy) if the matrix is already in the requested order
         mat.astype(np.float64, copy=False).ravel(order=("F" if column_major else "C")),
+        header=_DENSE_MARKER + _DENSE_VERSION.to_bytes(1) + (b"F" if column_major else b"C"),
     )
 
 
 def read_ligand_target_matrix(
-    filename: str | os.PathLike[str], column_major: bool = True
+    filename: str | os.PathLike[str], column_major: bool | None = None
 ) -> tuple[np.ndarray[Any, np.dtype[np.floating]], list[str], list[str]]:
     """
     Reads a ligand-target matrix from a file.
@@ -215,8 +227,12 @@ def read_ligand_target_matrix(
     ----------
     filename : str or os.PathLike
         the name of the file to read from
-    column_major : bool
-        whether to use column_major or row_major data format
+    column_major : bool or None
+        whether the values in the file are column-major or row-major (the layout of the returned matrix too); None
+        takes it from the file. Files written by NicheNetPy 2.1.0 and later store it, so it only needs to be given for
+        an older file written row-major (an older file is read column-major by default, the default of
+        `write_ligand_target_matrix`)
+        Default: None
 
     Returns
     -------
@@ -232,14 +248,49 @@ def read_ligand_target_matrix(
     TypeError
         if the arguments have the wrong type
     ValueError
+        if column_major doesn't match the layout stored in the file
+        if the file contains a sparse matrix (read it with `read_csc_matrix` or `read_csr_matrix`) or has an unknown
+        header, version or layout (a file written by a newer version of NicheNetPy)
         if the file is truncated
+
+    Notes
+    -----
+    NicheNetPy versions before 2.1.0 can't read the files written by 2.1.0 and later (they don't know the header).
     """
     if not isinstance(filename, (str, os.PathLike)):
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
-    if type(column_major) is not bool:
-        raise TypeError(f"column_major should have type bool, was {type(column_major)}")
+    if column_major is not None and type(column_major) is not bool:
+        raise TypeError(f"column_major should have type bool or None, was {type(column_major)}")
     with open(filename, "rb") as file:
-        row_names = file.read(int.from_bytes(file.read(_INT_SIZE)))
+        first = file.read(_INT_SIZE)
+        if first == _SPARSE_MARKER:
+            raise ValueError(f"{filename} contains a sparse matrix, read it with read_csc_matrix or read_csr_matrix")
+        if first == _DENSE_MARKER:
+            version = int.from_bytes(file.read(1))
+            if version != _DENSE_VERSION:
+                raise ValueError(
+                    f"{filename} has ligand-target matrix file version {version}, only {_DENSE_VERSION} can be read"
+                    f"{_NEWER_VERSION_HINT}"
+                )
+            layout = file.read(1)
+            if layout not in (b"F", b"C"):
+                raise ValueError(f"{filename} has an unknown layout {layout!r}{_NEWER_VERSION_HINT}")
+            stored_column_major = layout == b"F"
+            if column_major is not None and column_major != stored_column_major:
+                stored = "column-major" if stored_column_major else "row-major"
+                raise ValueError(
+                    f"{filename} stores the values {stored}, column_major should be {stored_column_major} (or None)"
+                )
+            column_major = stored_column_major
+            first = file.read(_INT_SIZE)
+        elif first[:1] == _MARKER_START:
+            raise ValueError(f"{filename} has an unknown header {first!r}{_NEWER_VERSION_HINT}")
+        elif column_major is None:
+            # a file without a header (written before nichenetpy 2.1.0) doesn't store its layout: column-major, the
+            # default of write_ligand_target_matrix
+            column_major = True
+        # the first 8 bytes after the header (the first 8 of a file without one) are the length of the row names
+        row_names = file.read(int.from_bytes(first))
         col_names = file.read(int.from_bytes(file.read(_INT_SIZE)))
         mat = _read_array(file, filename)
     row_names = _decode_names(row_names)
@@ -318,19 +369,26 @@ def _read_sparse_matrix(
 ]:
     with open(filename, "rb") as file:
         first = file.read(_INT_SIZE)
+        if first == _DENSE_MARKER:
+            raise ValueError(f"{filename} contains a ligand-target matrix, read it with read_ligand_target_matrix")
         if first == _SPARSE_MARKER:
             version = int.from_bytes(file.read(1))
             if version != _SPARSE_VERSION:
                 raise ValueError(
                     f"{filename} has sparse matrix file version {version}, only {_SPARSE_VERSION} can be read"
+                    f"{_NEWER_VERSION_HINT}"
                 )
             stored_format = file.read(3)
             if stored_format not in (b"CSC", b"CSR"):
-                raise ValueError(f"{filename} has an unknown sparse matrix format {stored_format!r}")
+                raise ValueError(
+                    f"{filename} has an unknown sparse matrix format {stored_format!r}{_NEWER_VERSION_HINT}"
+                )
             if stored_format != sparse_format:
                 reader = "read_csr_matrix" if stored_format == b"CSR" else "read_csc_matrix"
                 raise ValueError(f"{filename} contains a {stored_format.decode()} matrix, read it with {reader}")
             first = file.read(_INT_SIZE)
+        elif first[:1] == _MARKER_START:
+            raise ValueError(f"{filename} has an unknown header {first!r}{_NEWER_VERSION_HINT}")
         # a file without a header (as written by nichenetpy 1.x): the format isn't known, the first 8 bytes are the
         # length of the row names
         row_names = file.read(int.from_bytes(first))
@@ -389,7 +447,9 @@ def read_csc_matrix(
     TypeError
         if the arguments have the wrong type
     ValueError
-        if the file contains a matrix in the other format (read it with `read_csr_matrix`) or has an unknown version
+        if the file contains a matrix in the other format (read it with `read_csr_matrix`)
+        if the file has an unknown header, version or format (a file written by a newer version of NicheNetPy)
+        if the file contains a ligand-target matrix (read it with `read_ligand_target_matrix`)
         if the file is truncated
     """
     if not isinstance(filename, (str, os.PathLike)):
@@ -448,7 +508,9 @@ def read_csr_matrix(
     TypeError
         if the arguments have the wrong type
     ValueError
-        if the file contains a matrix in the other format (read it with `read_csc_matrix`) or has an unknown version
+        if the file contains a matrix in the other format (read it with `read_csc_matrix`)
+        if the file has an unknown header, version or format (a file written by a newer version of NicheNetPy)
+        if the file contains a ligand-target matrix (read it with `read_ligand_target_matrix`)
         if the file is truncated
     """
     if not isinstance(filename, (str, os.PathLike)):

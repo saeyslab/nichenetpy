@@ -62,6 +62,7 @@ test = [
   "coverage>=7.10",
   "pytest",
   "pytest-cov",     # For VS Code’s coverage functionality
+  "requests",       # tests/common.py downloads the test data
 ]
 doc = [
   "ipykernel",
