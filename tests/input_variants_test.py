@@ -768,7 +768,15 @@ def test_generate_info_tables_keeps_group_metrics():
     previous = pd.DataFrame({"gene": ["x"]})
     ann.uns["group_metrics"] = previous
     tables = generate_info_tables(
-        ann, "celltype", ["S1", "S2"], ["R"], LigandReceptorNetwork(links), "condition", "case", "ctrl", case_control=True
+        ann,
+        "celltype",
+        ["S1", "S2"],
+        ["R"],
+        LigandReceptorNetwork(links),
+        "condition",
+        "case",
+        "ctrl",
+        case_control=True,
     )
     assert "lr_condition_de" in tables
     assert ann.uns["group_metrics"] is previous
