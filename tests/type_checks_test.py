@@ -775,6 +775,25 @@ def test_network_mapping(network_type, arg, value, match):
             match=r"^the weights in mapping should have type float",
             id="dataframe-bool",
         ),
+        # a numeric column that doesn't hold floats: complex numbers, or a nullable column with a missing value (pd.NA)
+        _case(
+            "mapping",
+            pd.DataFrame({"from": ["L1"], "to": ["R1"], "weight": [1j]}),
+            match=r"^the weights in mapping should have type float",
+            id="dataframe-complex",
+        ),
+        _case(
+            "mapping",
+            pd.DataFrame({"from": ["L1", "L2"], "to": ["R1", "R2"], "weight": pd.array([1.0, None], dtype="Float64")}),
+            match=r"^the weights in mapping should have type float",
+            id="dataframe-Float64-NA",
+        ),
+        _case(
+            "mapping",
+            pd.DataFrame({"from": ["L1", "L2"], "to": ["R1", "R2"], "weight": pd.array([1, None], dtype="Int64")}),
+            match=r"^the weights in mapping should have type float",
+            id="dataframe-Int64-NA",
+        ),
     ],
 )
 def test_weighted_network_weights(arg, value, match):

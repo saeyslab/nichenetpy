@@ -2,6 +2,7 @@ import os
 from collections.abc import Collection, Iterator
 from typing import Generic, Self, overload
 
+import numpy as np
 import pandas as pd
 
 from nichenetpy.io import read_network, read_weighted_network
@@ -19,11 +20,11 @@ def _links_from_mapping(mapping: object, columns: list[str]) -> list[tuple]:
                 f"is missing {', '.join(map(repr, missing))}"
             )
         links = list(zip(*(mapping[column].tolist() for column in columns), strict=True))
-        # the links are tuples of the right length; with a numeric (not bool) weight column, the weights are floats
-        # or ints, so the links don't need to be checked one by one
-        if len(columns) == 2 or (
-            pd.api.types.is_numeric_dtype(mapping["weight"]) and not pd.api.types.is_bool_dtype(mapping["weight"])
-        ):
+        # the links are tuples of the right length; with a numpy int or float weight column (kinds i, u and f), the
+        # weights are ints or floats, so the links don't need to be checked one by one; other columns, also the
+        # nullable pandas dtypes (which can hold pd.NA) and complex numbers, are checked as a list
+        weight_dtype = mapping["weight"].dtype if len(columns) == 3 else None
+        if len(columns) == 2 or (isinstance(weight_dtype, np.dtype) and weight_dtype.kind in "iuf"):
             return links
     elif type(mapping) is list:
         links = mapping

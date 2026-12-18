@@ -164,6 +164,23 @@ def test_network_from_dataframe_same_as_list(network_class):
         assert result.get_receptors() == expected.get_receptors()
 
 
+WEIGHTED_LINKS = [("B", "R1", 0.5), ("A", "R2", 1.0), ("B", "R3", 0.25)]
+
+
+@pytest.mark.parametrize(
+    "dtype", ["float64", "float32", "int64", "Float64", "Int64", "object"], ids=lambda dtype: f"weight-{dtype}"
+)
+def test_weighted_network_from_dataframe_same_as_list(dtype):
+    # every weight column of ints or floats, also the nullable pandas dtypes without missing values and an object
+    # column, gives the links of the list (0.5 and 0.25 are exact in float32; int weights for the int dtypes)
+    links = [(f, t, int(w * 4)) for f, t, w in WEIGHTED_LINKS] if "int" in dtype.lower() else WEIGHTED_LINKS
+    df = pd.DataFrame(links, columns=["from", "to", "weight"]).astype({"weight": dtype})
+    result = WeightedNetwork(df)
+    assert list(result) == list(WeightedNetwork(links))
+    # the weights are Python numbers (not numpy or pandas scalars)
+    assert all(type(w) in (int, float) for _, _, w in result)
+
+
 # get_expressed_genes: an Iterable of cell types instead of a single str, X instead of a layer, a sparse layer
 
 
