@@ -407,7 +407,7 @@ and this project adheres to [Semantic Versioning][].
 
 - The wheels of 2.0.0, 2.0.1 and 2.0.2 on PyPI contain no code: `pip install nichenetpy` succeeds, but `import nichenetpy` raises `ModuleNotFoundError`. The sdist moved the package from `src/nichenetpy` to `nichenetpy`, and the wheel, which is built from the sdist, only looked for `src/nichenetpy`. The sdist keeps the `src` layout now. The build check in CI installs the wheel in a fresh environment and imports every module.
 
-## [2.1.0] - 2026-12-17
+## [2.1.0] - 2026-12-18
 
 ### Added
 
