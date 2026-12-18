@@ -50,7 +50,7 @@ def get_geneset_oi(
     scanpy_corr_method: Literal["bonferroni"] | Literal["benjamini-hochberg"] = "benjamini-hochberg",
     scanpy_tie_correct: bool = False,
     celltype_col: str = "celltype",
-    lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # pyright: ignore[reportArgumentType] # this works fine
+    lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
 ) -> set[str]:
     """
     Gets the geneset of interest from an AnnData object. The gene set of interest are genes within the receiver cell type that are likely to be influenced by ligands from the CCC event.
@@ -260,7 +260,7 @@ def run_nichenet(
     get_prioritization_table: bool = False,
     case_control: bool = True,
     use_scanpy: bool = False,
-    lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # pyright: ignore[reportArgumentType] # this works fine
+    lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
     target_evaluation_metric: target_eval_metric_t = "aupr_corrected",
 ) -> dict[str, Any]:
     """
@@ -419,7 +419,8 @@ def run_nichenet(
     # checked first, so the analysis doesn't run for nothing
     if get_prioritization_table and sender_celltypes is None:
         raise ValueError("sender_celltypes needs to be provided if get_prioritization_table is True")
-    output = {}
+    # the results of the steps, each of its own type
+    output: dict[str, Any] = {}
     expressed_genes_receiver = set(
         get_expressed_genes(receiver, ann, pct=expression_pct, celltype_col=celltype_col, layer=layer)
     )
@@ -555,7 +556,7 @@ def run_nichenet_cluster_de(
     expression_pct: float = 0.1,
     ligands_top_n: int | None = 30,
     targets_top_n: int = 200,
-    lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # pyright: ignore[reportArgumentType] # this works fine
+    lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
     geneset: Literal["DE"] | Literal["up"] | Literal["down"] = "DE",
     target_evaluation_metric: target_eval_metric_t = "aupr_corrected",
 ) -> dict[str, Any]:

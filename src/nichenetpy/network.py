@@ -85,6 +85,8 @@ class Network(Generic[GeneSymbol]):
         filename: str | os.PathLike[str] | None = None,
     ) -> None:
         self._mapping: list[tuple[GeneSymbol, GeneSymbol]]
+        # the (from, to) pairs for __contains__, None until it's needed (built by __contains__, reset by _build_index)
+        self._pairs: set[tuple[GeneSymbol, GeneSymbol]] | None
         if mapping is not None:
             mapping = _links_from_mapping(mapping, ["from", "to"])
             # a sorted copy: the index needs the links of a "from" value next to each other, and the caller's list
@@ -362,7 +364,7 @@ class WeightedNetwork(Network[GeneSymbol]):
         mapping: list[tuple[GeneSymbol, GeneSymbol, float]] | pd.DataFrame | None = None,
         filename: str | os.PathLike[str] | None = None,
     ) -> None:
-        self._mapping: list[tuple[GeneSymbol, GeneSymbol, float]]
+        self._mapping: list[tuple[GeneSymbol, GeneSymbol, float]]  # type: ignore[assignment] # correct, a weighted link has its weight as third element (Network's links have 2)
         if mapping is not None:
             mapping = _links_from_mapping(mapping, ["from", "to", "weight"])
             # a sorted copy (see Network)

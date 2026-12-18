@@ -124,7 +124,7 @@ class GeneAliasInfo:
         """
         if type(obj) is list or type(obj) is tuple:
             output = []
-            mapped_genes = {}
+            mapped_genes: dict[str, set[str]] = {}
             for gene in obj:
                 ngene = self[gene][0] if gene in self else gene
                 output.append(ngene)

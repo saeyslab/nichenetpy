@@ -135,8 +135,10 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         self._col_names: list[GeneSymbol | GeneCombination[GeneSymbol]] = list(
             col_names.tolist() if isinstance(col_names, (np.ndarray, pd.Index)) else col_names
         )
-        self._ligand2index = dict(zip(self._col_names, range(len(self._col_names)), strict=True))
-        self._gene2index = dict(zip(self._row_names, range(len(self._row_names)), strict=True))
+        self._ligand2index: dict[GeneSymbol | GeneCombination[GeneSymbol], int] = dict(
+            zip(self._col_names, range(len(self._col_names)), strict=True)
+        )
+        self._gene2index: dict[GeneSymbol, int] = dict(zip(self._row_names, range(len(self._row_names)), strict=True))
         # a duplicate name would make all but its last row/column unreachable
         if len(self._gene2index) != len(self._row_names):
             raise ValueError("row_names contains duplicates")
@@ -588,7 +590,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
                     auroc.append(calculate_auroc(resp, pred))
                 if calc_pearson:
                     pearson.append(pearsonr(resp, pred).statistic)
-        output = {
+        output: dict[str, Iterable[Any]] = {
             "cell": chain(*(repeat(cell, len(potential_ligands)) for cell in cells)),
             "ligand": chain(*repeat(potential_ligands, len(cells))),
         }
@@ -711,7 +713,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
                 )
             mat = self.ligand_target_matrix.tocsc()
             # smallest positive score: explicitly stored zeros must not lower the noise range to 0
-            m = mat.data[mat.data > 0].min()  # type: ignore[attr-defined, operator] # mat is sparse here
+            m = mat.data[mat.data > 0].min()
             # all-zero columns have no (non-zero) stored values, so they have to be added as new entries
             zero_cols = np.flatnonzero(_count_nonzero(mat, axis=0) == 0)
             if zero_cols.size > 0:
@@ -725,7 +727,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
                 cols = np.tile(zero_cols, n_rows)
                 noise = uniform(0, m, size=rows.size)
                 # the noise matrix only has entries in the zero columns, so the other columns are left unchanged
-                mat = mat + type(mat)((noise, (rows, cols)), shape=mat.shape)  # type: ignore[arg-type, misc, operator] # mat is sparse here
+                mat = mat + type(mat)((noise, (rows, cols)), shape=mat.shape)
             self.ligand_target_matrix = mat
 
     def gene_presence(self, genes: Collection[GeneSymbol]) -> float:

@@ -153,8 +153,8 @@ def read_csv_rows(filename: str | os.PathLike[str], sep: str | Pattern = ",") ->
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     with open(filename) as file:
         lines = file.readlines()
-    lines = [[word.strip("\"'") for word in split(sep, line.rstrip())] for line in lines]  # type: ignore[misc]
-    return (lines[0], lines[1:])  # type: ignore[return-value]
+    lines = [[word.strip("\"'") for word in split(sep, line.rstrip())] for line in lines]
+    return (lines[0], lines[1:])
 
 
 def read_csv_cols(filename: str | os.PathLike[str], sep: str | Pattern = ",") -> dict[str, Sequence[str]]:
@@ -182,7 +182,7 @@ def read_csv_cols(filename: str | os.PathLike[str], sep: str | Pattern = ",") ->
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     with open(filename) as file:
         lines = file.readlines()
-    lines = [[word.strip("\"'") for word in split(sep, line.rstrip())] for line in lines]  # type: ignore[misc]
+    lines = [[word.strip("\"'") for word in split(sep, line.rstrip())] for line in lines]
     return dict(zip(lines[0], zip(*lines[1:], strict=True), strict=True))
 
 
@@ -548,7 +548,7 @@ def ligand_activities_df(
         if the ligands don't all have the same metrics
     """
     if isinstance(ligand_activities, dict):
-        ligand_activities = ligand_activities.items()
+        ligand_activities = ligand_activities.items()  # pyright: ignore[reportAssignmentType] # correct, the argument is replaced by its converted value (pyright keeps the declared type of a parameter)
     elif not isinstance(ligand_activities, Iterable):
         raise TypeError(f"ligand_activities should be of type dict or Iterable, was {type(ligand_activities)}")
     # the ligands and their metrics (ligand_activities is iterated once)
@@ -784,7 +784,7 @@ def get_ties[T1, T2](it: Iterable[T1], key: Callable[[T1], T2]) -> dict[T2, list
         if v in output:
             output[v].append(i)
         else:
-            output[v] = [i]  # type: ignore[index]
+            output[v] = [i]
     return output
 
 

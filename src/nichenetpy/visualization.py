@@ -129,8 +129,8 @@ def reorder_labels(
         order_cols = _cluster_order(mat, rowvar=False)
         order_rows = _cluster_order(mat, rowvar=True)
         mat = subset_matrix(mat, order_rows, order_cols)
-        row_labels = [row_labels[i] for i in order_rows]
-        col_labels = [col_labels[i] for i in order_cols]
+        row_labels = [row_labels[i] for i in order_rows]  # pyright: ignore[reportAssignmentType] # correct, the argument is replaced by its converted value (pyright keeps the declared type of a parameter)
+        col_labels = [col_labels[i] for i in order_cols]  # pyright: ignore[reportAssignmentType] # correct, the argument is replaced by its converted value (pyright keeps the declared type of a parameter)
     return (mat, row_labels, col_labels)  # pyright: ignore[reportReturnType] # the labels were converted to lists
 
 
@@ -738,8 +738,8 @@ def visualize_ligand_signaling_graph(
         seed = int(seed)
     # the weights of duplicate links within a dataframe are summed (as in get_ligand_signaling_path), a link in both
     # dataframes gets an edge in each color: key 0 for the first edge between two nodes, key 1 for the second
-    tf_signaling = tf_signaling.groupby(["from", "to"], as_index=False)["weight"].sum()
-    tf_regulatory = tf_regulatory.groupby(["from", "to"], as_index=False)["weight"].sum()
+    tf_signaling = tf_signaling.groupby(["from", "to"], as_index=False)["weight"].sum()  # pyright: ignore[reportAssignmentType] # correct, with as_index=False the sum is a DataFrame
+    tf_regulatory = tf_regulatory.groupby(["from", "to"], as_index=False)["weight"].sum()  # pyright: ignore[reportAssignmentType] # correct, with as_index=False the sum is a DataFrame
     graph = nx.MultiDiGraph()
     for fr, to, w, c in chain(
         zip(
@@ -871,7 +871,7 @@ def assign_ligands_to_celltype(
         celltype: [ann_sub.var_names[j] for j, e in enumerate(avg_expression_ligands[i, :].tolist()) if e > assig[j]]
         for i, celltype in enumerate(celltypes)
     }
-    count = {}
+    count: dict[str, int] = {}
     for e in chain(*sender_ligand_assignment.values()):
         if e in count:
             count[e] += 1
@@ -1332,7 +1332,7 @@ def create_mushroom_plot(
     xs = np.array(range(1, xmax + 1))
     ys = np.array(range(1, ymax + 1))
     ax.set_xticks(ticks=xs[:-1], labels=senders)
-    ax.set_yticks(ticks=ys[:-1], labels=interactions)  # type: ignore[arg-type]
+    ax.set_yticks(ticks=ys[:-1], labels=interactions)
     leftout_color = "0.9"
     ax.hlines(ys - 0.5, xmin=xmin, xmax=xmax, colors=leftout_color)
     ax.vlines(xs - 0.5, ymin=ymin, ymax=ymax, colors=leftout_color)
@@ -1541,12 +1541,12 @@ def marker_plot(
         raise TypeError(f"num_ticks_y should have type int, was {type(num_ticks_y)}")
     num_ticks_y = int(num_ticks_y)
     if c is None:
-        c = labels
+        c = labels  # pyright: ignore[reportAssignmentType] # correct, the argument is replaced by its converted value (pyright keeps the declared type of a parameter)
     elif not isinstance(c, Sequence) and type(c) is not np.ndarray:
         raise TypeError(f"c should have type Sequence or numpy.ndarray, was {type(c)}")
     # unique values in order of appearance (a set has no fixed order for strings, so the default colors and the color
     # legend would change between Python sessions)
-    _c = list(dict.fromkeys(c))  # type: ignore[arg-type] # c isn't None here (labels if it was None)
+    _c = list(dict.fromkeys(c))  # pyright: ignore[reportArgumentType] # c isn't None here (labels if it was None)
     if val2color is None:
         val2color = dict(zip(_c, (i / len(_c) for i in range(len(_c))), strict=True))
     if isinstance(val2color, dict):
@@ -1569,7 +1569,7 @@ def marker_plot(
     ax.set_xticks(ticks=xs[:-1])
     ax.set_yticks(ticks=ys[:-1])
     ax.set_xticklabels(ax.get_xticklabels(), rotation=45, ha="right")
-    marker_cm = cm["gist_rainbow"]
+    marker_cm: Colormap = cm["gist_rainbow"]
     # Ellipse is used in stead of circle because the markers are 'stretched' in case xmax - xmin != ymax - ymin
     max_marker_width = max_marker_size * (xmax - xmin)
     max_marker_height = max_marker_size * (ymax - ymin)
@@ -1577,7 +1577,7 @@ def marker_plot(
     amax = float(np.max(np.abs(a)))
     a_scale = amax if amax > 0 else 1.0
     texts = []
-    for xp, yp, ap, cp, label in zip(x, y, a, c, labels, strict=True):  # type: ignore[arg-type] # c isn't None here
+    for xp, yp, ap, cp, label in zip(x, y, a, c, labels, strict=True):  # pyright: ignore[reportArgumentType] # c isn't None here (labels if it was None)
         # linear with radius
         size_mult = ap / a_scale
         # linear with area

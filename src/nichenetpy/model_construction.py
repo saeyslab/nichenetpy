@@ -485,7 +485,7 @@ def construct_ligand_tf_matrix(
     _check_ppr_implementation(ppr_implementation)
     lr_sig = weighted_networks["lr_sig"]
     gr = weighted_networks["gr"]
-    all_genes: list[GeneSymbol] = _network_genes(lr_sig, gr)
+    all_genes: list[GeneSymbol] = _network_genes(lr_sig, gr)  # type: ignore[assignment] # correct, the genes of networks of GeneSymbol (mypy infers the union of the constraints)
     gene2id = dict(zip(all_genes, range(len(all_genes)), strict=True))
     gene_index = pd.Index(all_genes)
     requested = []
@@ -602,7 +602,7 @@ def construct_ligand_tf_matrix(
     col_names = all_genes
     if algorithm == "PPR" and split_ppr:
         mask = np.array(mask)  # pyright: ignore[reportPossiblyUnboundVariable] # bound when split_ppr
-        return ((np.multiply(ltf_matrix, mask), np.multiply(ltf_matrix, ~mask)), row_names, col_names)  # type: ignore[operator] # correct, mask is a numpy bool array here (the list name is reused)
+        return ((np.multiply(ltf_matrix, mask), np.multiply(ltf_matrix, ~mask)), row_names, col_names)
     return (ltf_matrix, row_names, col_names)
 
 
@@ -1029,7 +1029,7 @@ def construct_ligand_target_matrix(
     _check_ppr_implementation(ppr_implementation)
     # a single ligand (in a tuple) or a combination (an Iterable of ligands); each is iterated twice: for the direct
     # regulators and to construct the ligand-tf matrix
-    ligands = [
+    ligands = [  # pyright: ignore[reportAssignmentType] # correct, the argument is replaced by its converted value (pyright keeps the declared type of a parameter)
         _reiterable(_ligands) if isinstance(_ligands, Iterable) and not isinstance(_ligands, str) else (_ligands,)
         for _ligands in ligands
     ]
@@ -1118,7 +1118,7 @@ def construct_ligand_target_matrix(
                     (
                         (ltf_direct.transpose(), ltf_indirect.transpose())  # pyright: ignore[reportPossiblyUnboundVariable] # bound when split_direct starts with "ltf"
                         if split_direct[:3] == "ltf"
-                        else ltf_matrix.transpose()
+                        else ltf_matrix.transpose()  # type: ignore[union-attr] # correct, a single matrix when split_direct doesn't start with "ltf"
                     ),
                     ltf_cols,
                     ltf_rows,
@@ -1235,7 +1235,6 @@ def construct_model_from_source_weights(
     if ligands is None:
         # in the order of first appearance (the order of a set changes between Python processes)
         ligands = list(dict.fromkeys(lr_network["from"].tolist()))
-    ligand2target: np.ndarray[Any, np.dtype[np.floating]]
     # an empty ligand-signaling network (all ligand-receptor and signaling sources weighted 0) is handled by
     # construct_ligand_tf_matrix, so every model goes through the same construction path and the output has the
     # same layout (targets x ligands ligand-target matrix, ltf and grn matrices with matching orientation)
@@ -1252,10 +1251,12 @@ def construct_model_from_source_weights(
         direct_coef=direct_coef,
         ppr_implementation=ppr_implementation,
     )
+    # the ligand-target matrix with its row and column names
+    ligand2target: tuple[np.ndarray[Any, np.dtype[np.floating]], list[Any], list[Any]]
     if return_all_matrices:
-        ligand2target, ltf_matrix, grn_matrix = res
+        ligand2target, ltf_matrix, grn_matrix = res  # type: ignore[assignment] # correct, res has this layout when return_all_matrices
     else:
-        ligand2target = res
+        ligand2target = res  # type: ignore[assignment] # correct, res is the ligand-target matrix with its names when not return_all_matrices
         grn_matrix = None
         ltf_matrix = None
     output = {

@@ -602,7 +602,7 @@ def calculate_prediction_evaluation_metrics(
 
 def _sub_log_fold_change(
     data: nichenet_matrix,
-    denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # pyright: ignore[reportArgumentType] # np.expm1 is valid
+    denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
     pseudocount: float = 1,
 ) -> np.ndarray[Any, np.dtype[np.floating]]:
     if denormalize is not None:
@@ -616,7 +616,7 @@ def _sub_log_fold_change(
 def log_fold_change(
     mat1: nichenet_matrix,
     mat2: nichenet_matrix,
-    denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # pyright: ignore[reportArgumentType] # np.expm1 is valid
+    denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
     pseudocount: float = 1,
 ) -> np.ndarray[Any, np.dtype[np.floating]]:
     """
@@ -725,7 +725,7 @@ def group_metrics(
     min_pct: float = 0,
     pval_thresh: float | None = None,  # 0.01 in seurat
     wilcoxon_limma: bool = False,
-    lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # pyright: ignore[reportArgumentType] # np.expm1 is valid
+    lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
 ) -> None:
     """
     For each gene, calculate the percentage of cells that have an expression value greater than 0,
@@ -859,7 +859,7 @@ def group_metrics(
         pct.append(y)
         pct_ref.append(z)
     output = pd.melt(
-        pd.DataFrame(np.column_stack(lfc), index=genes, columns=comparison_groups),  # pyright: ignore[reportCallIssue, reportArgumentType] # genes is a list, tuple, numpy array or pandas Index
+        pd.DataFrame(np.column_stack(lfc), index=genes, columns=comparison_groups),  # type: ignore[arg-type] # correct, genes is a list, tuple, numpy array or pandas Index
         var_name=groupby,
         value_name="lfc",
         ignore_index=False,

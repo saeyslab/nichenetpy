@@ -80,7 +80,7 @@ def _scale_quantile_seq(
     known = data[~np.isnan(data)]
     if len(known) == 0:
         return np.full(data.shape, np.nan)
-    qs: tuple[float, float] = (np.quantile(known, cutoff), np.quantile(known, 1 - cutoff))
+    qs = (np.quantile(known, cutoff), np.quantile(known, 1 - cutoff))
     sub = qs[0]
     div = 1 if qs[0] == qs[1] else qs[1] - qs[0]
     return np.clip((data - sub) / div, 0, 1)
@@ -284,9 +284,9 @@ def scaling_modified_zscore(
     elif isinstance(data, (np.ndarray, pd.Series)):
         md = np.median(data)
         if median_abs_deviation(data, nan_policy="omit", scale=scale_factor) == 0:
-            return scale_factor * (data - md)
+            return scale_factor * (data - md)  # type: ignore[operator] # correct, pandas' stubs don't take a numpy float for a Series
         else:
             mad = median_abs_deviation(data, scale=scale_factor)
-            return scale_factor * (data - md) / mad
+            return scale_factor * (data - md) / mad  # type: ignore[operator] # correct, pandas' stubs don't take a numpy float for a Series
     else:
         raise TypeError(f"data should have type Sequence[float] or numpy.ndarray or pandas.Series, was {type(data)}")

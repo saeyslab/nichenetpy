@@ -44,6 +44,8 @@ def _rank_cells(
         indices_non_zero = mat.indices[mat.indptr[ci] : mat.indptr[ci + 1]]
         values_non_zero = mat.data[mat.indptr[ci] : mat.indptr[ci + 1]]
         # reorder the groups of the cells so it matches the ranking
+        groups_sorted: Sequence[str]
+        non_zero: Sequence[float]
         if len(values_non_zero) > 0:
             groups_sorted, non_zero = zip(
                 *sorted(
@@ -204,6 +206,8 @@ def wilcoxon_rank_sum_test(
         cell_groups = cell_groups[~missing]
     group_sizes = dict(cell_groups.value_counts())
     n_total = len(cell_groups)
+    # the p-values per group, as a dataframe when as_dataframe
+    pvals: dict[str, list[float]] | pd.DataFrame
     pvals = {}
     if layer is None:
         validate_matrix_type(ann.X, f"ann.X should be of type nichenet_matrix, was {type(ann.X)}", "ann.X")
@@ -257,7 +261,7 @@ def wilcoxon_rank_sum_test(
                 pvals[group] = [pval]
     if as_dataframe:
         pvals = pd.DataFrame(pvals, index=genes)  # pyright: ignore[reportArgumentType] # this behaves as expected
-        pvals.index.name = "gene"  # type: ignore[attr-defined]
+        pvals.index.name = "gene"
     return pvals
 
 

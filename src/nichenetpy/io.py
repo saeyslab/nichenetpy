@@ -188,7 +188,7 @@ def write_ligand_target_matrix(
             raise TypeError(f"predictor should have type LigandActivityPredictor, was {type(predictor)}")
         mat = predictor.ligand_target_matrix
         row_names = predictor.row_names
-        col_names = predictor.col_names
+        col_names = predictor.col_names  # pyright: ignore[reportAssignmentType] # correct, the argument is replaced by its converted value (pyright keeps the declared type of a parameter)
         names_source = "predictor."
     row_names = _name_list(row_names, "row_names")
     col_names = _name_list(col_names, "col_names")
@@ -500,8 +500,8 @@ def write_network(filename: str | os.PathLike[str], mapping: Iterable[tuple[str,
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     if isinstance(mapping, str) or not isinstance(mapping, Iterable):
         raise TypeError(f"mapping should be an Iterable of tuple[str, str], was {type(mapping)}")
-    grouped_mapping = {}
-    name2id = {}
+    grouped_mapping: dict[str, list[str]] = {}
+    name2id: dict[str, int] = {}
     for fr, to in mapping:
         if fr in grouped_mapping:
             grouped_mapping[fr].append(to)
@@ -557,8 +557,8 @@ def write_weighted_network(filename: str | os.PathLike[str], mapping: Iterable[t
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     if isinstance(mapping, str) or not isinstance(mapping, Iterable):
         raise TypeError(f"mapping should be an Iterable of tuple[str, str, float], was {type(mapping)}")
-    grouped_mapping = {}
-    name2id = {}
+    grouped_mapping: dict[str, list[tuple[str, float]]] = {}
+    name2id: dict[str, int] = {}
     for fr, to, w in mapping:
         if fr in grouped_mapping:
             grouped_mapping[fr].append((to, w))
@@ -616,7 +616,7 @@ def read_network(filename: str | os.PathLike[str]) -> list[tuple[str, str]]:
         for _ in range(k):
             output.append((fr, id2name[int.from_bytes(mapping[i : i + id_size])]))
             i += id_size
-    return output  # type: ignore[return-value]
+    return output
 
 
 def read_weighted_network(filename: str | os.PathLike[str]) -> list[tuple[str, str, float]]:
@@ -662,4 +662,4 @@ def read_weighted_network(filename: str | os.PathLike[str]) -> list[tuple[str, s
                 )
             )
             i += id_size + _DOUBLE_SIZE
-    return output  # type: ignore[return-value]
+    return output

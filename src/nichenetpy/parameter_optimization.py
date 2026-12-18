@@ -25,7 +25,7 @@ from nichenetpy.utils import _ligand_sort_key
 # Can only add docstrings to single line variable declarations (note: *.__doc__ is read-only)
 objective_fs_dct: dict[
     str, dict[Literal["target_prediction"] | Literal["ligand_prediction"], dict[eval_metric_t, ObjectiveFunction]]
-] = None  # will be overwritten
+]
 """
 sets of objective functions for the source weight optimization
 
@@ -37,7 +37,7 @@ map&ndcg
     Only rank ligands using `aupr_corrected` and `auroc`. Use `map` and `ndcg` to evaluate the ligand ranking.
 """
 
-metric_score_f_dct: dict[str, MetricScoreFunction] = None  # will be overwritten
+metric_score_f_dct: dict[str, MetricScoreFunction]
 """
 the function that computes the metric score (which decides the best metric to rank the ligands with)
 
@@ -141,6 +141,8 @@ def evaluate_model(
         raise TypeError(f"predictor should have type LigandActivityPredictor, was {type(predictor)}")
     if type(evaluation_data) is not EvaluationData:
         raise TypeError(f"evaluation_data should have type EvaluationData, was {type(evaluation_data)}")
+    # collected per column, then converted to a dataframe
+    performances_target_prediction: dict[str, list[Any]] | pd.DataFrame
     performances_target_prediction = {"setting": [], "ligand": []}
     for met in target_evaluation_metrics:
         performances_target_prediction[met] = []
@@ -153,7 +155,8 @@ def evaluate_model(
         de_genes_name=de_genes_name,
     )
     # sorted, so the rows and the results don't depend on the iteration order of a set
-    all_ligands = sorted(evaluation_data.get_ligands(combination=False))
+    all_ligands: list[GeneSymbol] = sorted(evaluation_data.get_ligands(combination=False))
+    ligand_importances: dict[str, list[Any]] | pd.DataFrame
     ligand_importances = {"setting": [], "test_ligand": [], "true_ligand": []}
     for met in target_evaluation_metrics:
         ligand_importances[met] = []
@@ -166,7 +169,9 @@ def evaluate_model(
             else _combination_name(setting[ligand_name])
         )
         true_res, *ligand_res = predictor._evaluate_target_predictions(
-            [true_ligand, *all_ligands], setting[de_genes_name], target_evaluation_metrics
+            [true_ligand, *all_ligands],  # type: ignore[list-item] # correct, true_ligand and the ligands are of GeneSymbol (mypy checks each constraint of the TypeVar apart)
+            setting[de_genes_name],
+            target_evaluation_metrics,
         )
         performances_target_prediction["setting"].append(setting_id)
         performances_target_prediction["ligand"].append(setting[ligand_name])
@@ -184,7 +189,7 @@ def evaluate_model(
     # setting has an active ligand and its ligand prediction can be evaluated
     performances_ligand_prediction_single = [
         evaluate_single_importances_ligand_prediction(
-            ligand_importances,  # type: ignore[arg-type] # false positive
+            ligand_importances,
             group=setting_id,
             allow_nan=True,
             ligand_evaluation_metrics=ligand_evaluation_metrics,
@@ -197,8 +202,8 @@ def evaluate_model(
     else:
         performances_ligand_prediction_single = None
     return {
-        "performances_target_prediction": performances_target_prediction,  # type: ignore[dict-item]
-        "performances_ligand_prediction": performances_ligand_prediction_single,  # type: ignore[dict-item]
+        "performances_target_prediction": performances_target_prediction,
+        "performances_ligand_prediction": performances_ligand_prediction_single,
     }
 
 
@@ -288,7 +293,7 @@ def compute_evaluation_scores(
     target_evaluation_metrics: set[target_eval_metric_t] = set(eval_res["performances_target_prediction"].columns)  # type: ignore[arg-type] # error at runtime
     for e in ("setting", "ligand"):
         target_evaluation_metrics.remove(e)  # type: ignore[arg-type]
-    performances_prediction_averaged = {}
+    performances_prediction_averaged: dict[str, dict[Any, Sequence[float]]] = {}
     # median metric value per ligand for each metric
     performances_target_prediction_averaged: dict[target_eval_metric_t, Sequence[float]] = dict(
         zip(
@@ -351,7 +356,7 @@ def compute_evaluation_scores(
         eval_res["performances_ligand_prediction"]["metric"] == best_metric
     ]
     # median metric value for each metric per ligand
-    performances_ligand_prediction_averaged = dict(
+    performances_ligand_prediction_averaged: dict[str, Sequence[float]] = dict(
         zip(
             ligand_evaluation_metrics,
             zip(
@@ -371,12 +376,12 @@ def compute_evaluation_scores(
     performances_prediction_averaged["ligand_prediction"] = performances_ligand_prediction_averaged
     # a ligand with a NaN median is left out of that metric only (NicheNetR leaves it out of every metric)
     for e in performances_ligand_prediction_averaged.keys():
-        performances_ligand_prediction_averaged[e] = [  # pyright: ignore[reportArgumentType] # target prediction keys should be fine
+        performances_ligand_prediction_averaged[e] = [
             e for e in performances_ligand_prediction_averaged[e] if not np.isnan(e)
         ]
     # aggregate metrics over ligands
     return {
-        metric_type: {metric: f(performances_prediction_averaged[metric_type][metric]) for metric, f in fs.items()}  # type: ignore[index, misc]
+        metric_type: {metric: f(performances_prediction_averaged[metric_type][metric]) for metric, f in fs.items()}  # type: ignore[misc]
         for metric_type, fs in objective_fs.items()
     }
 
