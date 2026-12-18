@@ -911,6 +911,8 @@ def create_prior_interaction_potential_heatmap(
     cmap: str | Colormap = "Oranges",
     figsize: tuple[float, float] = (6, 6),
     clustering: Literal["correlation"] | Literal["binary"] = "correlation",
+    order_hclust: Literal["both"] | Literal["ligands"] | Literal["receptors"] | Literal["none"] = "both",
+    ligand_ranking: Iterable[str] | None = None,
 ) -> tuple[Figure, Axes]:
     """
     Creates a prior interaction potential heatmap.
@@ -933,6 +935,15 @@ def create_prior_interaction_potential_heatmap(
         how the ligands and receptors are ordered: "correlation" or "binary" (as NicheNetR), see
         `visualization.prepare_ligand_receptor_visualization`.
         Default: "correlation"
+    order_hclust : str
+        which of them are clustered: "both", "ligands", "receptors" or "none" (as NicheNetR), see
+        `visualization.prepare_ligand_receptor_visualization`.
+        Default: "both"
+    ligand_ranking : Iterable of str or None
+        the ligands from best to worst (e.g. "best_upstream_ligands" in the output of `run_nichenet`), drawn with the
+        best ligand at the top when the ligands aren't clustered, see
+        `visualization.prepare_ligand_receptor_visualization`.
+        Default: None
 
     Returns
     -------
@@ -946,9 +957,12 @@ def create_prior_interaction_potential_heatmap(
     TypeError
         if the arguments have the wrong type
     ValueError
-        if clustering isn't "correlation" or "binary"
+        if clustering isn't "correlation" or "binary", order_hclust isn't "both", "ligands", "receptors" or "none", or
+        ligand_ranking (when it's used) doesn't contain every ligand of ligand_receptor_links
     """
-    mat, ligands, receptors = prepare_ligand_receptor_visualization(ligand_receptor_links, clustering=clustering)
+    mat, ligands, receptors = prepare_ligand_receptor_visualization(
+        ligand_receptor_links, clustering=clustering, order_hclust=order_hclust, ligand_ranking=ligand_ranking
+    )
     return heatmap_2d(
         mat,
         xlabels=receptors,

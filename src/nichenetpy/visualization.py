@@ -205,6 +205,8 @@ def prepare_ligand_target_visualization(
 def prepare_ligand_receptor_visualization(
     ligand_receptor_links: WeightedNetwork[GeneSymbol],
     clustering: Literal["correlation"] | Literal["binary"] = "correlation",
+    order_hclust: Literal["both"] | Literal["ligands"] | Literal["receptors"] | Literal["none"] = "both",
+    ligand_ranking: Iterable[GeneSymbol] | None = None,
 ) -> tuple[np.ndarray[Any, np.dtype[np.floating]], list[GeneSymbol], list[GeneSymbol]]:
     """
     Compute the data for a heatmap of prior interaction potential.
@@ -218,8 +220,19 @@ def prepare_ligand_receptor_visualization(
         "correlation": on the correlation of their weights, as `reorder_labels`;
         "binary": on the binary distance (whether there is a link, the weights aren't used), as NicheNetR's
         prepare_ligand_receptor_visualization.
-        With a single ligand or receptor the ligands and receptors aren't reordered (sorted).
+        With a single ligand or receptor the ligands and receptors aren't clustered.
         Default: "correlation"
+    order_hclust : str
+        which of them are clustered, as NicheNetR's order_hclust: "both", "ligands", "receptors" or "none".
+        Receptors that aren't clustered are sorted; ligands that aren't clustered are in the reverse order of
+        ligand_ranking (so `heatmap_2d`, which draws the first row at the bottom, shows the best ligand at the top, as
+        NicheNetR), or sorted without ligand_ranking.
+        Default: "both"
+    ligand_ranking : Iterable of gene_t or None
+        the ligands from best to worst (e.g. the best upstream ligands of `wrappers.run_nichenet`), only used when the
+        ligands aren't clustered; it should contain every ligand of ligand_receptor_links (NicheNetR leaves the
+        others out of the heatmap), ligands without links are skipped (not a single str)
+        Default: None
 
     Returns
     -------
@@ -235,7 +248,15 @@ def prepare_ligand_receptor_visualization(
     TypeError
         if the arguments have the wrong type
     ValueError
-        if clustering isn't "correlation" or "binary"
+        if clustering isn't "correlation" or "binary", order_hclust isn't "both", "ligands", "receptors" or "none", or
+        ligand_ranking (when it's used) doesn't contain every ligand of ligand_receptor_links
+
+    Notes
+    -----
+    With clustering="binary" the order can still differ from NicheNetR's when the clustering has ties: when two merges
+    are equally close, R's hclust and scipy can merge a different pair first, so some rows or columns end up in a
+    different order. Both orders come from a valid Ward clustering of the same distances. Ties are common with the
+    binary distance, because many pairs of ligands (or receptors) have the same distance.
     """
     if not isinstance(ligand_receptor_links, WeightedNetwork):
         raise TypeError(f"ligand_receptor_links should have type WeightedNetwork, was {type(ligand_receptor_links)}")
@@ -243,6 +264,14 @@ def prepare_ligand_receptor_visualization(
         raise TypeError(f"clustering should have type str, was {type(clustering)}")
     if clustering not in ("correlation", "binary"):
         raise ValueError(f"clustering should be 'correlation' or 'binary', was {clustering!r}")
+    if not isinstance(order_hclust, str):
+        raise TypeError(f"order_hclust should have type str, was {type(order_hclust)}")
+    if order_hclust not in ("both", "ligands", "receptors", "none"):
+        raise ValueError(f"order_hclust should be 'both', 'ligands', 'receptors' or 'none', was {order_hclust!r}")
+    if ligand_ranking is not None:
+        _check_iterable(ligand_ranking, "ligand_ranking", "ligands")
+        # the ligands in ranking order, each once (its best position)
+        ligand_ranking = list(dict.fromkeys(ligand_ranking))
     ligands = sorted(ligand_receptor_links.get_ligands())  # type: ignore # false postive
     receptors = sorted(ligand_receptor_links.get_receptors())  # type: ignore # false positive
     ligand2index = dict(zip(ligands, range(len(ligands)), strict=True))
@@ -250,15 +279,26 @@ def prepare_ligand_receptor_visualization(
     mat = np.zeros(shape=(len(ligands), len(receptors)))
     for ligand, receptor, weight in ligand_receptor_links:
         mat[ligand2index[ligand], receptor2index[receptor]] = weight
-    if clustering == "correlation":
-        return reorder_labels(mat, ligands, receptors)
-    if len(ligands) > 1 and len(receptors) > 1:
-        order_ligands = _binary_cluster_order(mat, rowvar=True)
-        order_receptors = _binary_cluster_order(mat, rowvar=False)
-        mat = subset_matrix(mat, order_ligands, order_receptors)
-        ligands = [ligands[i] for i in order_ligands]
-        receptors = [receptors[i] for i in order_receptors]
-    return (mat, ligands, receptors)
+    cluster_order = _cluster_order if clustering == "correlation" else _binary_cluster_order
+    # with a single ligand or receptor nothing is clustered (a correlation of one value is undefined)
+    can_cluster = len(ligands) > 1 and len(receptors) > 1
+    if can_cluster and order_hclust in ("both", "ligands"):
+        order_ligands = cluster_order(mat, rowvar=True).tolist()
+    elif ligand_ranking is not None:
+        ranked = set(ligand_ranking)
+        missing = [ligand for ligand in ligands if ligand not in ranked]
+        if len(missing) > 0:
+            raise ValueError(f"ligand_ranking should contain every ligand of ligand_receptor_links, missed {missing}")
+        # reversed: heatmap_2d draws the first row at the bottom, so the best ligand is at the top
+        order_ligands = [ligand2index[ligand] for ligand in reversed(ligand_ranking) if ligand in ligand2index]
+    else:
+        order_ligands = list(range(len(ligands)))
+    if can_cluster and order_hclust in ("both", "receptors"):
+        order_receptors = cluster_order(mat, rowvar=False).tolist()
+    else:
+        order_receptors = list(range(len(receptors)))
+    mat = subset_matrix(mat, order_ligands, order_receptors)
+    return (mat, [ligands[i] for i in order_ligands], [receptors[i] for i in order_receptors])
 
 
 def heatmap_1d(

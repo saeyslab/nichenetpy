@@ -415,7 +415,7 @@ and this project adheres to [Semantic Versioning][].
 
 - `typing.validate_matrix_type` has an optional argument `name`: the name of the matrix in the message when its elements aren't bool, int or float.
 
-- `visualization.prepare_ligand_receptor_visualization` and `wrappers.create_prior_interaction_potential_heatmap` have an optional argument `clustering`: `"binary"` orders the ligands and receptors as NicheNetR's `prepare_ligand_receptor_visualization`, by Ward clustering on the binary distance (whether there is a link). The default, `"correlation"`, keeps the order of earlier versions (Ward clustering on the correlation of the weights).
+- `visualization.prepare_ligand_receptor_visualization` and `wrappers.create_prior_interaction_potential_heatmap` have an optional argument `clustering`: `"binary"` orders the ligands and receptors as NicheNetR's `prepare_ligand_receptor_visualization`, by Ward clustering on the binary distance (whether there is a link); where the clustering has ties, R and scipy can order some rows or columns differently (see the Notes of `prepare_ligand_receptor_visualization`). The default, `"correlation"`, keeps the order of earlier versions (Ward clustering on the correlation of the weights). They also have the optional arguments `order_hclust` and `ligand_ranking`, like NicheNetR's `order_hclust` and `best_upstream_ligands`: `order_hclust` (`"both"`, the default, `"ligands"`, `"receptors"` or `"none"`) says which axes are clustered. The receptors that aren't clustered are sorted. The ligands that aren't clustered are in the reverse order of `ligand_ranking`, so the best ligand is at the top of the heatmap, or sorted without a ranking.
 
 ### Changed
 

@@ -188,6 +188,24 @@ def test_create_prior_interaction_potential_heatmap_clustering(clustering):
     assert _tick_labels(ax.get_xticklabels()) == receptors
 
 
+@pytest.mark.parametrize("order_hclust", ["both", "ligands", "receptors", "none"])
+def test_create_prior_interaction_potential_heatmap_order_hclust(order_hclust):
+    # order_hclust and ligand_ranking are passed on: the heatmap is in the order of prepare_ligand_receptor_visualization
+    links = [("L1", "R1", 0.9), ("L1", "R2", 0.1), ("L2", "R3", 0.5), ("L3", "R1", 0.1), ("L3", "R2", 0.9)]
+    ranking = ["L2", "L3", "L1"]
+    _, ligands, receptors = prepare_ligand_receptor_visualization(
+        WeightedNetwork(links), order_hclust=order_hclust, ligand_ranking=ranking
+    )
+    fig, ax = create_prior_interaction_potential_heatmap(
+        WeightedNetwork(links), order_hclust=order_hclust, ligand_ranking=ranking
+    )
+    assert _tick_labels(ax.get_yticklabels()) == ligands
+    assert _tick_labels(ax.get_xticklabels()) == receptors
+    if order_hclust in ("none", "receptors"):
+        # the best ligand at the top (the last row)
+        assert ligands == ["L1", "L3", "L2"]
+
+
 # create_lfc_heatmap
 
 
