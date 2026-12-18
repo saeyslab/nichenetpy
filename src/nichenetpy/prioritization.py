@@ -12,7 +12,7 @@ from nichenetpy.metrics import group_metrics
 from nichenetpy.network import LigandReceptorNetwork
 from nichenetpy.normalization import relative_counts, scale_quantile_adapted, scaling_zscore
 from nichenetpy.typing import GeneSymbol, _check_iterable, _is_float, nichenet_matrix, target_eval_metric_t
-from nichenetpy.utils import df_grouped_apply, ligand_activities_df, rank_genes_groups_to_dataframe
+from nichenetpy.utils import ligand_activities_df, rank_genes_groups_to_dataframe
 
 
 def calculate_de(
@@ -409,6 +409,20 @@ def _prioritization(de: pd.DataFrame, lig_rec: str, send_rcvr: str | None = None
     return output
 
 
+def _scale_per_group(df: pd.DataFrame, groupby: str, column: str, dest: str) -> pd.DataFrame:
+    # scale_quantile_adapted (cutoff 0) of column within each group of groupby, for all groups at once: the minimum and
+    # maximum of a group are its quantiles 0 and 1 (NaN values left out, a group of only NaN stays NaN), the values are
+    # scaled to (value - minimum) / (maximum - minimum), divided by 1 if all values are equal, plus the pseudocount
+    # 0.001; the rows are sorted by group (a missing value last), the rows of a group stay in their order
+    values = df[column].astype(np.float64)
+    grouped = values.groupby(df[groupby], sort=False, dropna=False, observed=True)
+    low = grouped.transform("min")
+    high = grouped.transform("max")
+    div = (high - low).where(high != low, 1.0)
+    df = df.assign(**{dest: ((values - low) / div).clip(0, 1) + 0.001})
+    return df.sort_values(by=groupby, kind="stable", na_position="last")
+
+
 def generate_prioritization_table(
     sender_receiver_info: pd.DataFrame,
     sender_receiver_de: pd.DataFrame,
@@ -556,11 +570,8 @@ def generate_prioritization_table(
     ligand_celltype_specificity_prioritization = sender_receiver_info[
         ["sender", "ligand", "avg_ligand"]
     ].drop_duplicates()
-    ligand_celltype_specificity_prioritization = df_grouped_apply(
-        ligand_celltype_specificity_prioritization,
-        groupby="ligand",
-        func=lambda group: scale_quantile_adapted(group["avg_ligand"], by_row=True),
-        dest="scaled_avg_exprs_ligand",
+    ligand_celltype_specificity_prioritization = _scale_per_group(
+        ligand_celltype_specificity_prioritization, "ligand", "avg_ligand", "scaled_avg_exprs_ligand"
     )
     ligand_celltype_specificity_prioritization = ligand_celltype_specificity_prioritization.sort_values(
         by="scaled_avg_exprs_ligand", ascending=False
@@ -568,11 +579,8 @@ def generate_prioritization_table(
     receptor_celltype_specificity_prioritization = sender_receiver_info[
         ["receiver", "receptor", "avg_receptor"]
     ].drop_duplicates()
-    receptor_celltype_specificity_prioritization = df_grouped_apply(
-        receptor_celltype_specificity_prioritization,
-        groupby="receptor",
-        func=lambda group: scale_quantile_adapted(group["avg_receptor"], by_row=True),
-        dest="scaled_avg_exprs_receptor",
+    receptor_celltype_specificity_prioritization = _scale_per_group(
+        receptor_celltype_specificity_prioritization, "receptor", "avg_receptor", "scaled_avg_exprs_receptor"
     )
     receptor_celltype_specificity_prioritization = receptor_celltype_specificity_prioritization.sort_values(
         by="scaled_avg_exprs_receptor", ascending=False
