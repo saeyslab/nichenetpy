@@ -9,9 +9,9 @@ Reference values for `test_prepare_ligand_receptor_visualization_order_hclust_sa
 > nichenetr are not needed to run it. The script documents where the values come from and is only run by hand
 > (`Rscript generate_reference.R`, from this directory), to regenerate them after changing the links or the ranking.
 
-| File                   | Content                                                                                             |
-| ---------------------- | --------------------------------------------------------------------------------------------------- |
-| `generate_reference.R` | computes the orders with nichenetr and writes the CSV file                                          |
+| File                   | Content                                                                                               |
+| ---------------------- | ----------------------------------------------------------------------------------------------------- |
+| `generate_reference.R` | computes the orders with nichenetr and writes the CSV file                                            |
 | `orders.csv`           | per `order_hclust` and axis (`ligands` or `receptors`), the labels in the order of nichenetr's matrix |
 
 The links are small and written in the script and the test: 6 ligands and 8 receptors, chosen so that the clustering of
