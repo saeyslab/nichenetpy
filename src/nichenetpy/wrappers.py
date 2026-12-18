@@ -209,6 +209,8 @@ def _check_common_arguments(
         raise ValueError(f"expression_pct should be between 0 and 1, was {expression_pct}")
     if not _is_int(targets_top_n):
         raise TypeError(f"targets_top_n should have type int, was {type(targets_top_n)}")
+    if targets_top_n < 0:
+        raise ValueError(f"targets_top_n should be at least 0, was {targets_top_n}")
     if lfc_denormalize is not None and not callable(lfc_denormalize):
         raise TypeError(f"lfc_denormalize should be a Callable or None, was {type(lfc_denormalize)}")
     if not isinstance(target_evaluation_metric, str):
@@ -377,7 +379,8 @@ def run_nichenet(
         if the arguments have the wrong type
     ValueError
         if get_prioritization_table is True and sender_celltypes is not provided, if expression_pct isn't between 0 and
-        1 or if target_evaluation_metric isn't 'aupr', 'aupr_corrected', 'auroc' or 'pearson'
+        1, if ligands_top_n or targets_top_n is negative or if target_evaluation_metric isn't 'aupr', 'aupr_corrected',
+        'auroc' or 'pearson'
     """
     _check_common_arguments(
         predictor, lr_network, max_pval_adj, expression_pct, targets_top_n, lfc_denormalize, target_evaluation_metric
@@ -395,6 +398,8 @@ def run_nichenet(
     if not _is_int(ligands_top_n):
         raise TypeError(f"ligands_top_n should have type int, was {type(ligands_top_n)}")
     ligands_top_n = int(ligands_top_n)
+    if ligands_top_n < 0:
+        raise ValueError(f"ligands_top_n should be at least 0, was {ligands_top_n}")
     for name, value in (
         ("get_ltl", get_ltl),
         ("get_lfc", get_lfc),
@@ -627,8 +632,8 @@ def run_nichenet_cluster_de(
     TypeError
         if the arguments have the wrong type
     ValueError
-        if geneset is not "DE", "up" or "down", if expression_pct isn't between 0 and 1 or if target_evaluation_metric
-        isn't 'aupr', 'aupr_corrected', 'auroc' or 'pearson'
+        if geneset is not "DE", "up" or "down", if expression_pct isn't between 0 and 1, if ligands_top_n or
+        targets_top_n is negative or if target_evaluation_metric isn't 'aupr', 'aupr_corrected', 'auroc' or 'pearson'
     """
     _check_common_arguments(
         predictor, lr_network, max_pval_adj, expression_pct, targets_top_n, lfc_denormalize, target_evaluation_metric
@@ -642,6 +647,8 @@ def run_nichenet_cluster_de(
         raise TypeError(f"ligands_top_n should have type int or None, was {type(ligands_top_n)}")
     if ligands_top_n is not None:
         ligands_top_n = int(ligands_top_n)
+        if ligands_top_n < 0:
+            raise ValueError(f"ligands_top_n should be at least 0, was {ligands_top_n}")
     if not isinstance(geneset, str):
         raise TypeError(f"geneset should have type str, was {type(geneset)}")
     elif geneset not in ("DE", "up", "down"):

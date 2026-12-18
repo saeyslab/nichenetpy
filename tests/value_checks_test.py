@@ -718,6 +718,10 @@ def test_run_nichenet_prioritization_table_without_senders():
             "target_evaluation_metric should be 'aupr', 'aupr_corrected', 'auroc' or 'pearson', was 'pearsonr'",
             id="target_evaluation_metric",
         ),
+        # a negative top n sliced from the end of the ranking (ligands) or was only rejected by an inner function
+        # (targets), with the name n
+        pytest.param({"ligands_top_n": -1}, "ligands_top_n should be at least 0, was -1", id="ligands_top_n"),
+        pytest.param({"targets_top_n": -1}, "targets_top_n should be at least 0, was -1", id="targets_top_n"),
     ],
 )
 @pytest.mark.parametrize("wrapper", ["run_nichenet", "run_nichenet_cluster_de"])

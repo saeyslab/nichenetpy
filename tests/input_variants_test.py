@@ -790,6 +790,41 @@ def test_run_nichenet_cluster_de_numpy_int_same_as_int(arg):
     _assert_nichenet_output_equal(_run_nichenet_cluster_de(["S1", "S2"], **{arg: np.int64(2)}), expected)
 
 
+@pytest.mark.parametrize("wrapper", ["run_nichenet", "run_nichenet_cluster_de"])
+def test_run_nichenet_top_n_zero(wrapper):
+    # 0 is a valid top n: no best upstream ligands (ligands_top_n) or no ligand-target links (targets_top_n), while
+    # the ligand activities are computed as usual
+    if wrapper == "run_nichenet":
+
+        def run(**kwargs):
+            ann, predictor, links, lr_sig = _nichenet_inputs()
+            return run_nichenet(
+                ann,
+                predictor,
+                LigandReceptorNetwork(links),
+                "R",
+                "condition",
+                "case",
+                "ctrl",
+                sender_celltypes=["S1", "S2"],
+                lr_sig=lr_sig,
+                get_ltl=True,
+                **kwargs,
+            )
+    else:
+
+        def run(**kwargs):
+            return _run_nichenet_cluster_de(["S1", "S2"], **kwargs)
+
+    no_ligands = run(ligands_top_n=0)
+    assert no_ligands["best_upstream_ligands"] == []
+    assert no_ligands.get("best_upstream_ligands_focused", []) == []
+    assert len(list(no_ligands["active_ligand_target_links"])) == 0
+    no_targets = run(targets_top_n=0)
+    assert len(no_targets["best_upstream_ligands"]) == 3
+    assert len(list(no_targets["active_ligand_target_links"])) == 0
+
+
 @pytest.mark.parametrize("container", [tuple, np.array, pd.Index], ids=["tuple", "ndarray", "Index"])
 def test_run_nichenet_cluster_de_senders_same_as_list(container):
     expected = _run_nichenet_cluster_de(["S1", "S2"])
