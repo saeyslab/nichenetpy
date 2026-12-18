@@ -461,6 +461,8 @@ and this project adheres to [Semantic Versioning][].
 
 - Arguments documented as `float` reject a `bool` and a complex number with a `TypeError`. The checks accepted any number, so e.g. `pct=True` was taken as 1 and a complex number failed later with an unclear error.
 
+- `wilcoxon.wilcoxon_rank_sum_test` returns a float p-value of 1 for a gene with the same value in every cell (e.g. 0 everywhere) and for a group that contains every cell. It returned the int 1, so the lists of p-values mixed ints and floats, and with a single group the dataframe had an int column. The docstring documents this p-value of 1 (as limma's `rankSumTestWithCorrelation`; `scipy.stats.mannwhitneyu` gives NaN there).
+
 [2.1.0]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...v2.0.2

@@ -158,8 +158,9 @@ def wilcoxon_rank_sum_test(
     Returns
     -------
     pandas.DataFrame or dict
-        the p-value for each gene (rows) and group (columns), or a dict with for each group the list of p-values (in
-        the order of the genes)
+        the p-value (float) for each gene (rows) and group (columns), or a dict with for each group the list of
+        p-values (in the order of the genes); a gene with the same value in every cell (e.g. 0 everywhere) and a group
+        that contains every cell get p-value 1
 
     Raises
     ------
@@ -171,6 +172,10 @@ def wilcoxon_rank_sum_test(
     Notes
     -----
     implementation based on https://github.com/bnprks/BPCells
+
+    a gene with the same value in every cell has no difference between the groups: the statistic equals its mean and
+    its variance is 0 (with tie correction), so the p-value is 1, as in limma's rankSumTestWithCorrelation (and
+    `wilcoxon_rank_sum_test_with_correlation`); scipy.stats.mannwhitneyu gives NaN there
 
     please make sure the optional "genes" argument does not contain duplicates
     """
@@ -240,8 +245,9 @@ def wilcoxon_rank_sum_test(
             u_mean = n_group * n_other / 2
             u_std = sqrt(u_mean / 6 * (n_total + 1 - tie_stat / (n_total * (n_total - 1))))
             continuity_correction = 0.5 if u > u_mean else 0
+            # variance 0: every cell has the same value, or the group contains every cell (there are no other cells)
             if u_std == 0:
-                pval = 1
+                pval = 1.0
             else:
                 z_score = (u - continuity_correction - u_mean) / u_std
                 pval = erfc(z_score / sqrt(2))
