@@ -435,6 +435,8 @@ and this project adheres to [Semantic Versioning][].
 
 ### Fixed
 
+- The minimum version of scipy is 1.16 (it was 1.14.1): with an older scipy, `nichenetpy.io`, `model_construction`, `utils` and `visualization` couldn't be imported on Python 3.12 and 3.13 (a `TypeError`: the type hints of their functions use `csr_matrix[...]` and the other sparse types, which scipy supports from 1.16).
+
 - `parameter_optimization.compute_evaluation_scores` returns scores of 0 when `performances_target_prediction` has no rows (no setting could be evaluated, e.g. none of the evaluation data is applicable), as for a model that can't predict anything. It raised a `KeyError` for the first metric (selecting the settings of a ligand in an empty data frame selected columns instead of rows). The docstring documents that the ligand prediction scores are 0 when `performances_ligand_prediction` is None.
 
 - Some `TypeError` messages named the wrong argument or didn't say what was expected: `visualization.visualize_ligand_signaling_graph` named `font_size` instead of `label_size`, `parameter_optimization.evaluate_model` named `settings` instead of `evaluation_data`, and `evaluation.EvaluationData` named `key` and `val` for a dict `obj` whose keys aren't str or whose values aren't dicts (it names the key and the data element now). `visualization.create_radar_plot` accepts a tuple or a list for `figsize`, its message and docstring said only a tuple. `utils.ncycle` showed the value of `it` instead of its type.
