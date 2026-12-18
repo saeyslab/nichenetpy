@@ -1,4 +1,3 @@
-import warnings
 from collections.abc import Callable, Iterable, Sequence
 from itertools import chain
 from typing import Any, Literal
@@ -7,7 +6,6 @@ import numpy as np
 import pandas as pd
 
 from nichenetpy.evaluation import EvaluationData, evaluate_single_importances_ligand_prediction
-from nichenetpy.exception import NoTrueSamplesError
 from nichenetpy.model_construction import construct_model_from_source_weights
 from nichenetpy.prediction import LigandActivityPredictor
 from nichenetpy.typing import (
@@ -98,26 +96,6 @@ def _average_performances(
     return tuple(performances_oi[metric].median() for metric in metrics)
 
 
-def _evaluate_single_importances_ligand_prediction(
-    ligand_importances: pd.DataFrame,
-    group: str,
-    ligand_evaluation_metrics: Iterable[ligand_eval_metric_t] = ("aupr", "aupr_corrected", "auroc", "pearson"),
-    target_evaluation_metrics: Iterable[target_eval_metric_t] = ("aupr", "aupr_corrected", "auroc", "pearson"),
-) -> pd.DataFrame | None:
-    # a setting without an active ligand can't be evaluated, it's left out; other errors aren't caught
-    try:
-        return evaluate_single_importances_ligand_prediction(
-            ligand_importances,
-            group,
-            allow_nan=True,
-            ligand_evaluation_metrics=ligand_evaluation_metrics,
-            target_evaluation_metrics=target_evaluation_metrics,
-        )
-    except NoTrueSamplesError as ex:
-        warnings.warn(f"Could not evaluate ligand importance scores for {group}: {ex}", stacklevel=2)
-        return None
-
-
 def evaluate_model(
     predictor: LigandActivityPredictor[GeneSymbol],
     evaluation_data: EvaluationData[GeneSymbol],
@@ -141,7 +119,9 @@ def evaluate_model(
     Returns
     -------
     dict
-        A dictionary with keys 'performances_target_prediction' and 'performances_ligand_prediction'
+        A dictionary with keys 'performances_target_prediction' and 'performances_ligand_prediction'; without
+        applicable evaluation data (see `EvaluationData.get_applicable_evaluation_datasets`)
+        'performances_target_prediction' has no rows and 'performances_ligand_prediction' is None
 
     Raises
     ------
@@ -200,18 +180,17 @@ def evaluate_model(
                 ligand_importances[k].append(v)
     performances_target_prediction = pd.DataFrame(performances_target_prediction)
     ligand_importances = pd.DataFrame(ligand_importances)
+    # the true ligand of every setting (or each member of a true combination) is one of the tested ligands, so every
+    # setting has an active ligand and its ligand prediction can be evaluated
     performances_ligand_prediction_single = [
-        e
-        for e in (
-            _evaluate_single_importances_ligand_prediction(
-                ligand_importances,  # type: ignore # false positive
-                group=setting_id,
-                ligand_evaluation_metrics=ligand_evaluation_metrics,
-                target_evaluation_metrics=target_evaluation_metrics,
-            )
-            for setting_id in evaluation_data.keys()
+        evaluate_single_importances_ligand_prediction(
+            ligand_importances,  # type: ignore # false positive
+            group=setting_id,
+            allow_nan=True,
+            ligand_evaluation_metrics=ligand_evaluation_metrics,
+            target_evaluation_metrics=target_evaluation_metrics,
         )
-        if e is not None
+        for setting_id in evaluation_data.keys()
     ]
     if len(performances_ligand_prediction_single) > 0:
         performances_ligand_prediction_single = pd.concat(performances_ligand_prediction_single)
@@ -256,6 +235,7 @@ def compute_evaluation_scores(
     -------
     dict
         nested dictionary with keys "target_prediction" and "ligand_prediction", the nested dictionaries have metric names as keys
+        (the keys of the dictionaries of objective_fs)
 
     Raises
     ------
@@ -272,6 +252,10 @@ def compute_evaluation_scores(
     NaN (the metric is undefined in all its settings) is only left out of the objective of that metric, it still
     counts for the other metrics. This differs from NicheNetR, which leaves such a ligand out of every objective (it
     drops the ligands with any missing median, also of a metric that isn't an objective).
+
+    If eval_res["performances_target_prediction"] has no rows (no setting could be evaluated), all scores are 0, as
+    for a model that can't predict anything. If only eval_res["performances_ligand_prediction"] is None, the target
+    prediction scores are computed and the ligand prediction scores are 0.
     """
     # the defaults are looked up here instead of in the signature, so the signature (and its documentation) doesn't
     # contain the dictionaries of functions themselves (note: the default is still the shared module-level object)
@@ -298,6 +282,9 @@ def compute_evaluation_scores(
         raise KeyError(
             f"objective_fs should have exactly 'target_prediction' and 'ligand_prediction' as keys, got {objective_fs.keys()}"
         )
+    if len(eval_res["performances_target_prediction"]) == 0:
+        # no setting could be evaluated: the scores of an empty model (there are no medians per ligand to aggregate)
+        return _empty_solution(objective_fs)[1]
     target_evaluation_metrics: set[target_eval_metric_t] = set(eval_res["performances_target_prediction"].columns)  # type: ignore # error at runtime
     for e in ("setting", "ligand"):
         target_evaluation_metrics.remove(e)  # type: ignore
@@ -524,7 +511,9 @@ def construct_and_evaluate(
     Notes
     -----
     If all source weights are 0, or all ligand-receptor and signaling sources have weight 0 (no ligand-signaling
-    network), no model is constructed and all prediction scores are 0.
+    network), no model is constructed; if the constructed ligand-target matrix is all 0 (e.g. all gene regulatory
+    sources have weight 0), it isn't evaluated. In both cases all values of the returned model are None and all
+    prediction scores are 0.
     """
     _check_iterable(ligand_evaluation_metrics, "ligand_evaluation_metrics", "metric names")
     _check_iterable(target_evaluation_metrics, "target_evaluation_metrics", "metric names")
@@ -565,6 +554,8 @@ def construct_and_evaluate(
     ligand2target, row_names, col_names = model["ligand-target matrix"]
     if ligand2target.flags.c_contiguous:
         ligand2target = np.array(ligand2target, order="F")
+    # an all-zero ligand-target matrix (e.g. all gene regulatory sources weighted 0) predicts nothing, it is scored as
+    # an empty model as well
     if np.sum(ligand2target) == 0:
         return _empty_solution(objective_fs)
     predictor = LigandActivityPredictor(ligand2target, row_names, col_names)

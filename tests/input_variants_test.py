@@ -14,12 +14,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
+import scanpy as sc
 from anndata import AnnData
 from matplotlib import colormaps
 from scipy.sparse import csc_matrix, csr_matrix
 
 from nichenetpy.ann_utils import subset_ann
-from nichenetpy.evaluation import EvaluationData
+from nichenetpy.evaluation import EvaluationData, evaluate_single_importances_ligand_prediction
 from nichenetpy.extraction import (
     average_expression,
     get_expressed_genes,
@@ -61,7 +62,7 @@ from nichenetpy.utils import (
 )
 from nichenetpy.visualization import create_radar_plot, heatmap_1d, heatmap_2d
 from nichenetpy.wilcoxon import wilcoxon_rank_sum_test
-from nichenetpy.wrappers import run_nichenet, run_nichenet_cluster_de
+from nichenetpy.wrappers import generate_info_tables, run_nichenet, run_nichenet_cluster_de
 
 
 @pytest.fixture(autouse=True)
@@ -749,6 +750,47 @@ def test_run_nichenet_cluster_de_senders_same_as_list(container):
     _assert_nichenet_output_equal(_run_nichenet_cluster_de(container(["S1", "S2"])), expected)
 
 
+def test_run_nichenet_cluster_de_without_senders():
+    # sender_celltypes=None: all genes of the data and the model count as expressed by the senders; S1 and S2 express
+    # all ligands, so the result is the same as with both senders, except for the expressed sender genes
+    ann, predictor, _, _ = _nichenet_inputs()
+    expected = _run_nichenet_cluster_de(["S1", "S2"])
+    result = _run_nichenet_cluster_de(None)
+    assert result["expressed_genes_sender"] == set(ann.var_names) | predictor.get_genes() | predictor.get_ligands()
+    assert len(expected["best_upstream_ligands"]) > 0
+    del result["expressed_genes_sender"], expected["expressed_genes_sender"]
+    _assert_nichenet_output_equal(result, expected)
+
+
+def test_generate_info_tables_keeps_group_metrics():
+    # ann (including ann.uns) is not changed: a group_metrics result of the caller is kept
+    ann, _, links, _ = _nichenet_inputs()
+    previous = pd.DataFrame({"gene": ["x"]})
+    ann.uns["group_metrics"] = previous
+    tables = generate_info_tables(
+        ann, "celltype", ["S1", "S2"], ["R"], LigandReceptorNetwork(links), "condition", "case", "ctrl", case_control=True
+    )
+    assert "lr_condition_de" in tables
+    assert ann.uns["group_metrics"] is previous
+
+
+@pytest.mark.parametrize("features", [None, ["t1", "t0", "R1"]], ids=["all_genes", "features"])
+def test_get_lfc_celltype_scanpy_same_as_rank_genes_groups(features):
+    # scanpy_lfc=True: the genes and log fold changes of scanpy.tl.rank_genes_groups (wilcoxon) on the cells of the cell
+    # type (and the genes of features), in its order
+    ann, _, _, _ = _nichenet_inputs()
+    receiver = ann[ann.obs["celltype"] == "R"]
+    receiver = receiver[:, features].copy() if features is not None else receiver.copy()
+    sc.tl.rank_genes_groups(
+        receiver, groupby="condition", method="wilcoxon", layer="data", groups=["case"], reference="ctrl"
+    )
+    expected = receiver.uns["rank_genes_groups"]
+    genes, lfc = get_lfc_celltype(ann, "R", "condition", "case", "ctrl", "data", features=features, scanpy_lfc=True)
+    assert genes == expected["names"]["case"].tolist()
+    np.testing.assert_array_equal(lfc, expected["logfoldchanges"]["case"])
+    assert sorted(genes) == sorted(ann.var_names if features is None else features)
+
+
 @pytest.mark.parametrize("senders", [None, ["S1", "S2"]], ids=["sender-agnostic", "sender-focused"])
 def test_run_nichenet_ligand_not_in_model_left_out_with_warning(senders):
     # L4 binds an expressed receptor but isn't in the ligand-target matrix (nor in the data): it is left out, the
@@ -757,6 +799,29 @@ def test_run_nichenet_ligand_not_in_model_left_out_with_warning(senders):
     with pytest.warns(UserWarning, match=r"1 potential ligands are not in the ligand-target matrix.*'L4'"):
         result = _run_nichenet(senders, extra_links=[("L4", "R2")])
     _assert_nichenet_output_equal(result, expected)
+
+
+# evaluation metrics as a set: the same result as the metrics in sorted order
+
+
+def test_evaluate_single_importances_metrics_set_same_as_sorted_list():
+    importances = pd.DataFrame(
+        {
+            "setting": ["s1"] * 4,
+            "test_ligand": ["L1", "L2", "L3", "L4"],
+            "true_ligand": ["L1"] * 4,
+            "aupr": [0.9, 0.2, 0.4, 0.1],
+            "auroc": [0.8, 0.5, 0.3, 0.6],
+        }
+    )
+    expected = evaluate_single_importances_ligand_prediction(
+        importances, "s1", ligand_evaluation_metrics=["aupr", "auroc"], target_evaluation_metrics=["aupr", "auroc"]
+    )
+    for metrics in ({"auroc", "aupr"}, frozenset({"auroc", "aupr"})):
+        result = evaluate_single_importances_ligand_prediction(
+            importances, "s1", ligand_evaluation_metrics=["aupr", "auroc"], target_evaluation_metrics=metrics
+        )
+        pd.testing.assert_frame_equal(result, expected)
 
 
 # file names as a pathlib.Path (an os.PathLike) instead of a str

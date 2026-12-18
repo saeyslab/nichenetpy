@@ -8,10 +8,12 @@ With more ligands than fit in one batch, the scores are compared with the exact 
 """
 
 import os
+import sys
 
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.sparse import csr_array
 
 from nichenetpy import model_construction, parameter_optimization
 from nichenetpy.model_construction import (
@@ -223,4 +225,29 @@ def test_ppr_implementation_passed_on_construct_and_evaluate(monkeypatch):
             sig_network,
             Evaluation(),
             ppr_implementation="scikit-network",
+        )
+
+
+def test_ppr_max_iter_reached():
+    # 0 -> 1 (weight 1), 1 has no outgoing links; damping 0.5
+    # seed 1: its score stays at 1 (its walker always returns to it), so it converges in the first iteration
+    # seed 0: one power iteration step gives 0.5 * [0, 1] + 0.5 * [1, 0] = [0.5, 0.5]; with max_iter=1 it hasn't
+    # converged and these scores are returned; converged, x0 = 0.5 + 0.5 * x1 (x1 returns to the seed) and
+    # x1 = 0.5 * x0, so x0 = 2/3 and x1 = 1/3
+    adjacency = csr_array(np.array([[0.0, 1.0], [0.0, 0.0]]))
+    np.testing.assert_allclose(
+        model_construction._personalized_pagerank(adjacency, [0, 1], 0.5, max_iter=1), [[0.5, 0.5], [0.0, 1.0]]
+    )
+    np.testing.assert_allclose(
+        model_construction._personalized_pagerank(adjacency, [0, 1], 0.5), [[2 / 3, 1 / 3], [0.0, 1.0]], atol=1e-9
+    )
+
+
+def test_scikit_network_not_installed(monkeypatch):
+    # ppr_implementation="scikit-network" without scikit-network installed: an ImportError (None in sys.modules makes
+    # the import fail as if the package weren't installed)
+    monkeypatch.setitem(sys.modules, "sknetwork.ranking", None)
+    with pytest.raises(ImportError, match="ppr_implementation='scikit-network' needs scikit-network"):
+        construct_ligand_tf_matrix(
+            weighted_networks, ligands, ltf_cutoff=0, algorithm="PPR", ppr_implementation="scikit-network"
         )

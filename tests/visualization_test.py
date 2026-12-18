@@ -7,6 +7,7 @@ Here we test some of the processing functions from nichenetpy.visualization
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import pytest
 from common import (
     equals_iter,
     get_ltf_matrix,
@@ -161,3 +162,16 @@ def test_create_mushroom_plot_sorts_by_rank():
         plt.close(fig)
     # the caller's dataframe isn't sorted
     assert df["ligand"].tolist() == ["L3", "L2", "L1"]
+
+
+@pytest.mark.parametrize("minmax_scaling", [False, True])
+@pytest.mark.parametrize(("ligands_oi", "targets_oi"), [([], ["X"]), (["L"], []), ([], [])])
+def test_get_ligand_signaling_path_no_ligands_or_targets(ligands_oi, targets_oi, minmax_scaling):
+    # without ligands or targets of interest there are no paths: both data frames are empty
+    lr_sig = pd.DataFrame({"from": ["L", "A"], "to": ["A", "T"], "weight": [0.5, 1.0]})
+    gr = pd.DataFrame({"from": ["T"], "to": ["X"], "weight": [1.0]})
+    tf_signaling, tf_regulatory = get_ligand_signaling_path(
+        csr_matrix(np.array([[1.0]])), ligands_oi, targets_oi, ["T"], ["L"], lr_sig, gr, minmax_scaling=minmax_scaling
+    )
+    assert len(tf_signaling) == 0
+    assert len(tf_regulatory) == 0

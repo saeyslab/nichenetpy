@@ -632,20 +632,6 @@ def log_fold_change(
     ).ravel()
 
 
-def _calc_pct(mat: nichenet_matrix, direction: str = "both") -> list[float]:
-    if not isinstance(mat, (csc_matrix, csr_matrix, csc_array, csr_array, np.ndarray)):
-        raise TypeError(f"mat should be of type nichenet_matrix, was {type(mat)}")
-    if direction == "positive":
-        hits = mat > 0  # type: ignore
-    elif direction == "negative":
-        hits = mat < 0  # type: ignore
-    else:
-        # the non-zero elements are the hits
-        hits = mat
-    # the number of hits per column (gene)
-    return (_count_nonzero(hits, axis=0) / mat.shape[0]).tolist()  # type: ignore # hits can be a boolean matrix
-
-
 def gene_expression_pct(mat: nichenet_matrix) -> list[float]:
     """
     For each gene, calculate the percentage of cells that have an expression value not equal to 0.
@@ -665,7 +651,10 @@ def gene_expression_pct(mat: nichenet_matrix) -> list[float]:
     TypeError
         if the arguments have the wrong type
     """
-    return _calc_pct(mat)
+    if not isinstance(mat, (csc_matrix, csr_matrix, csc_array, csr_array, np.ndarray)):
+        raise TypeError(f"mat should be of type nichenet_matrix, was {type(mat)}")
+    # the number of non-zero elements per column (gene), divided by the number of cells
+    return (_count_nonzero(mat, axis=0) / mat.shape[0]).tolist()
 
 
 def _single_group_metrics(

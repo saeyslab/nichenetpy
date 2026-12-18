@@ -27,12 +27,13 @@ from nichenetpy.model_construction import (
     apply_hub_correction,
     construct_ligand_target_matrix,
     construct_ligand_tf_matrix,
+    construct_weighted_networks,
 )
 from nichenetpy.network import LigandReceptorNetwork, Network, WeightedNetwork
 from nichenetpy.normalization import scale_quantile
 from nichenetpy.parameter_optimization import compute_evaluation_scores
 from nichenetpy.prediction import LigandActivityPredictor
-from nichenetpy.prioritization import generate_prioritization_table
+from nichenetpy.prioritization import generate_prioritization_table, process_table_to_ic
 from nichenetpy.utils import decomplexify, rank_genes_groups_to_dataframe, subset_matrix
 from nichenetpy.wilcoxon import wilcoxon_rank_sum_test
 from nichenetpy.wrappers import run_nichenet, run_nichenet_cluster_de
@@ -250,6 +251,18 @@ def _weighted_networks():
     }
 
 
+@pytest.mark.parametrize("n_output_networks", [1, 4])
+def test_construct_weighted_networks_n_output_networks(n_output_networks):
+    with pytest.raises(ValueError, match=_match("n_output_networks should be 2 or 3")):
+        construct_weighted_networks(
+            pd.DataFrame({"from": ["L"], "to": ["R"], "source": ["lr"]}),
+            pd.DataFrame({"from": ["R"], "to": ["T"], "source": ["sig"]}),
+            pd.DataFrame({"from": ["T"], "to": ["G"], "source": ["gr"]}),
+            {"lr": 1.0, "sig": 1.0, "gr": 1.0},
+            n_output_networks=n_output_networks,
+        )
+
+
 @pytest.mark.parametrize("hub", [pytest.param(-0.1, id="negative"), pytest.param(1.5, id="above_1")])
 def test_apply_hub_correction_hub(hub):
     with pytest.raises(ValueError, match=_match(f"hub should be in the interval [0, 1], was {hub}")):
@@ -289,6 +302,11 @@ def _ligand_tf_kwargs():
             id="same_combination_name",
         ),
         pytest.param({"ligands": [["Z"]]}, "none of the ligands are present in the weighted networks", id="no_ligands"),
+        pytest.param(
+            {"weighted_networks": {key: df.iloc[:0] for key, df in _weighted_networks().items()}},
+            "none of the ligands are present in the weighted networks",
+            id="empty_networks",
+        ),
         pytest.param({"algorithm": "BFS"}, "algorithm should be 'PPR', 'SPL' or 'direct', was BFS", id="algorithm"),
     ],
 )
@@ -363,7 +381,14 @@ def test_construct_ligand_target_matrix_value_checks(overrides, message):
 # network
 
 
-@pytest.mark.parametrize("cls", [pytest.param(Network, id="Network"), pytest.param(LigandReceptorNetwork, id="LR")])
+@pytest.mark.parametrize(
+    "cls",
+    [
+        pytest.param(Network, id="Network"),
+        pytest.param(LigandReceptorNetwork, id="LR"),
+        pytest.param(WeightedNetwork, id="Weighted"),
+    ],
+)
 def test_network_without_mapping_or_filename(cls):
     with pytest.raises(ValueError, match=_match("either mapping or filename must be provided as arguments")):
         cls()
@@ -533,6 +558,15 @@ def test_gene2index_unknown_gene():
 
 
 # prioritization.generate_prioritization_table
+
+
+@pytest.mark.parametrize("table_type", ["DE", "Expression", ""])
+def test_process_table_to_ic_table_type(table_type):
+    tab = pd.DataFrame({"celltype": ["S"], "gene": ["g0"], "avg_exp": [1.0]})
+    with pytest.raises(
+        ValueError, match=_match("table_type argument should be 'expression', 'celltype_DE' or 'group_DE'")
+    ):
+        process_table_to_ic(tab, table_type, LigandReceptorNetwork([("g0", "g1")]))
 
 
 def _prioritizing_weights(**changes):

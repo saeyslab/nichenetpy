@@ -10,6 +10,7 @@ messages have another wording, their case gives the expected message).
 
 import re
 
+import anndata
 import numpy as np
 import pandas as pd
 import pytest
@@ -42,6 +43,7 @@ from nichenetpy.io import (
     write_weighted_network,
 )
 from nichenetpy.metrics import (
+    average_precision_at_k,
     calculate_aupr,
     calculate_auroc,
     calculate_evaluation_metrics,
@@ -50,6 +52,8 @@ from nichenetpy.metrics import (
     gene_expression_pct,
     group_metrics,
     log_fold_change,
+    ndcg_at_k,
+    precision_at_k,
 )
 from nichenetpy.model_construction import (
     apply_hub_correction,
@@ -197,6 +201,15 @@ def test_evaluation_data_get_ligands(arg, value, match):
     _check(EvaluationData(_settings()).get_ligands, {"combination": True}, arg, value, match)
 
 
+@pytest.mark.parametrize(("arg", "value", "match"), [_case("predictor", np.zeros((3, 2)))])
+def test_evaluation_data_get_applicable_evaluation_datasets(arg, value, match):
+    # a generator: the TypeError is raised when the iteration starts
+    def first(**kwargs):
+        return next(EvaluationData(_settings()).get_applicable_evaluation_datasets(**kwargs))
+
+    _check(first, {"predictor": _predictor(), "combination": True}, arg, value, match)
+
+
 @pytest.mark.parametrize(
     ("arg", "value", "match"),
     [
@@ -318,6 +331,32 @@ def test_get_lfc_celltype(arg, value, match):
 def test_average_expression(arg, value, match):
     valid = {"ann": _ann(), "groupby": "celltype", "keys": ["A", "B"], "layer": "counts", "norm_f": np.log1p}
     _check(average_expression, valid, arg, value, match)
+
+
+def _lazy_ann(tmp_path):
+    # an AnnData read lazily (anndata >= 0.12, needs xarray and dask): its obs is an xarray Dataset2D, not a DataFrame
+    pytest.importorskip("xarray")
+    pytest.importorskip("dask")
+    read_lazy = getattr(anndata.experimental, "read_lazy", None)
+    if read_lazy is None:
+        pytest.skip("anndata.experimental.read_lazy needs anndata >= 0.12")
+    filename = tmp_path / "lazy.h5ad"
+    _ann().write_h5ad(filename)
+    return read_lazy(filename)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(lambda ann: subset_ann(ann, val="A"), id="subset_ann"),
+        pytest.param(lambda ann: get_expressed_genes("A", ann), id="get_expressed_genes"),
+        pytest.param(lambda ann: get_lfc_celltype(ann, "A", "condition", "c", "d", "data"), id="get_lfc_celltype"),
+        pytest.param(lambda ann: average_expression(ann, "celltype"), id="average_expression"),
+    ],
+)
+def test_lazy_ann_obs(tmp_path, call):
+    with pytest.raises(TypeError, match=r"^ann.obs should be of type pandas.DataFrame"):
+        call(_lazy_ann(tmp_path))
 
 
 # nichenetpy.gene_symbol
@@ -478,9 +517,22 @@ def test_calculate_evaluation_metrics(arg, value, match):
     _check(calculate_evaluation_metrics, valid, arg, value, match)
 
 
-@pytest.mark.parametrize(("arg", "value", "match"), [_case("k", 1.0), _case("k", True, id="k-bool")])
-def test_dcg_at_k(arg, value, match):
-    _check(dcg_at_k, {"ranking": [1, 0, 2], "response": [1.0, 0.0, 1.0], "k": 1}, arg, value, match)
+@pytest.mark.parametrize(
+    ("arg", "value", "match"),
+    [_case("ranking", 5), _case("response", 5), _case("k", 1.0), _case("k", True, id="k-bool")],
+)
+@pytest.mark.parametrize("func", [dcg_at_k, precision_at_k], ids=["dcg", "precision"])
+def test_ranking_at_k(func, arg, value, match):
+    _check(func, {"ranking": [1, 0, 2], "response": [1.0, 0.0, 1.0], "k": 1}, arg, value, match)
+
+
+@pytest.mark.parametrize(
+    ("arg", "value", "match"),
+    [_case("response", 5), _case("prediction", 5), _case("k", 1.0), _case("k", True, id="k-bool")],
+)
+@pytest.mark.parametrize("func", [average_precision_at_k, ndcg_at_k], ids=["average_precision", "ndcg"])
+def test_prediction_at_k(func, arg, value, match):
+    _check(func, {"response": [1.0, 0.0, 1.0], "prediction": [0.9, 0.2, 0.5], "k": 1}, arg, value, match)
 
 
 @pytest.mark.parametrize(("arg", "value", "match"), [_case("prediction", 5), _case("response", 5)])

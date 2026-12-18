@@ -6,7 +6,10 @@ Here we test the EvaluationData class.
 
 from collections import OrderedDict
 
+import numpy as np
+
 from nichenetpy.evaluation import EvaluationData
+from nichenetpy.prediction import LigandActivityPredictor
 
 
 def test_empty_evaluation_data_to_dataframe():
@@ -33,3 +36,20 @@ def test_evaluation_data_dict_subclass():
     data = EvaluationData()
     data.add(setting)
     assert data.to_dataframe().to_dict() == expected.to_dict()
+
+
+def test_get_applicable_evaluation_datasets():
+    # applicable = the ligand is in the model and at least one true response gene is in the model
+    predictor = LigandActivityPredictor(
+        np.asfortranarray([[0.5, 0.1], [0.2, 0.3], [0.0, 0.4]]), ["g1", "g2", "g3"], ["L1", "L2"]
+    )
+    data = EvaluationData(
+        [
+            {"name": "applicable", "from": "L1", "response": {"g1": False, "g2": True}},
+            {"name": "all_false", "from": "L1", "response": {"g1": False, "g2": False}},
+            {"name": "true_gene_not_in_model", "from": "L2", "response": {"gX": True, "g1": False}},
+            {"name": "empty_response", "from": "L2", "response": {}},
+            {"name": "ligand_not_in_model", "from": "LX", "response": {"g1": True}},
+        ]
+    )
+    assert [key for key, _ in data.get_applicable_evaluation_datasets(predictor)] == ["applicable"]

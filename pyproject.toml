@@ -58,6 +58,7 @@ dev = [
   "twine>=4.0.2",
 ]
 test = [
+  "anndata[lazy]",  # xarray and dask, to test AnnData objects read with anndata.experimental.read_lazy
   "coverage>=7.10",
   "pytest",
   "pytest-cov",     # For VS Code’s coverage functionality

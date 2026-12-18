@@ -425,7 +425,13 @@ and this project adheres to [Semantic Versioning][].
 
 - Docstrings list the errors the functions raise: the `ValueError` of `metrics.calculate_aupr`, `metrics.calculate_auroc`, `network.WeightedNetwork` and `prioritization.process_table_to_ic`, the `TypeError` of `metrics.precision_at_k`, `metrics.average_precision_at_k`, `metrics.ndcg_at_k`, `normalization.log_normalize` and `evaluation.EvaluationData.get_applicable_evaluation_datasets`, and the `KeyError` of `network.Network.mapping_iter`. `network.Network.__getitem__`, `gene_symbol.GeneAliasInfo.__getitem__` and `evaluation.EvaluationData.__setitem__` have a docstring.
 
+- Internal code that never ran is removed: the `direction` argument of the private function behind `metrics.gene_expression_pct`, and the handling of a `NoTrueSamplesError` in `parameter_optimization.evaluate_model` (every setting has an active ligand among the tested ligands, so the error can't occur).
+
+- The docstrings document existing behaviour: `parameter_optimization.evaluate_model` returns a `performances_target_prediction` without rows and a `performances_ligand_prediction` of None when none of the evaluation data is applicable, and `parameter_optimization.construct_and_evaluate` returns the empty model (all values None) and scores of 0 also when the constructed ligand-target matrix is all 0 (e.g. all gene regulatory sources have weight 0).
+
 ### Fixed
+
+- `parameter_optimization.compute_evaluation_scores` returns scores of 0 when `performances_target_prediction` has no rows (no setting could be evaluated, e.g. none of the evaluation data is applicable), as for a model that can't predict anything. It raised a `KeyError` for the first metric (selecting the settings of a ligand in an empty data frame selected columns instead of rows). The docstring documents that the ligand prediction scores are 0 when `performances_ligand_prediction` is None.
 
 - Some `TypeError` messages named the wrong argument or didn't say what was expected: `visualization.visualize_ligand_signaling_graph` named `font_size` instead of `label_size`, `parameter_optimization.evaluate_model` named `settings` instead of `evaluation_data`, and `evaluation.EvaluationData` named `key` and `val` for a dict `obj` whose keys aren't str or whose values aren't dicts (it names the key and the data element now). `visualization.create_radar_plot` accepts a tuple or a list for `figsize`, its message and docstring said only a tuple. `utils.ncycle` showed the value of `it` instead of its type.
 
