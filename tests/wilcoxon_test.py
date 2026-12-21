@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from anndata import AnnData
+from scipy.sparse import csc_matrix, csr_matrix
 
 from nichenetpy.wilcoxon import wilcoxon_rank_sum_test
 
@@ -34,3 +35,37 @@ def test_wilcoxon_rank_sum_test_cells_without_group(missing_value, zero_row):
         with pytest.warns(UserWarning, match="1 cells without a value in the column 'g' are left out"):
             result = wilcoxon_rank_sum_test(_ann(mat, column), "g")
         assert result == expected
+
+
+# gene0 differs between the cells, gene1 is 0 in every cell, gene2 is 2 in every cell
+CONSTANT_MAT = np.array([[1.0, 0, 2], [2, 0, 2], [0, 0, 2], [4, 0, 2], [5, 0, 2], [3, 0, 2]])
+
+
+@pytest.mark.parametrize("matrix_type", [np.asarray, csr_matrix, csc_matrix])
+@pytest.mark.parametrize("tie_correction", [True, False])
+def test_wilcoxon_rank_sum_test_constant_gene(matrix_type, tie_correction):
+    # a gene with the same value in every cell has no difference between the groups: the rank sums equal their means,
+    # so the p-value is 1 for every group (with tie correction the variance is 0, without it z is 0)
+    ann = _ann(CONSTANT_MAT, ["A", "A", "B", "B", "C", "C"])
+    ann.layers["data"] = matrix_type(CONSTANT_MAT)
+    result = wilcoxon_rank_sum_test(ann, "g", tie_correction=tie_correction)
+    for group in ("A", "B", "C"):
+        assert result[group][1:] == [1.0, 1.0]
+        # the gene that differs between the cells is tested (the test can fail)
+        assert result[group][0] < 1
+
+
+@pytest.mark.parametrize("tie_correction", [True, False])
+def test_wilcoxon_rank_sum_test_single_group(tie_correction):
+    # a group that contains every cell has no other cells to compare with: the variance is 0 and the p-value 1
+    result = wilcoxon_rank_sum_test(_ann(CONSTANT_MAT, ["A"] * 6), "g", tie_correction=tie_correction)
+    assert result == {"A": [1.0, 1.0, 1.0]}
+
+
+@pytest.mark.parametrize("groups", [["A", "A", "B", "B", "C", "C"], ["A"] * 6], ids=["groups", "single-group"])
+def test_wilcoxon_rank_sum_test_pvalues_are_float(groups):
+    # every p-value is a float, also a p-value of 1 (variance 0), in the dict and in the dataframe
+    result = wilcoxon_rank_sum_test(_ann(CONSTANT_MAT, groups), "g")
+    assert all(type(pval) is float for pvals in result.values() for pval in pvals)
+    df = wilcoxon_rank_sum_test(_ann(CONSTANT_MAT, groups), "g", as_dataframe=True)
+    assert (df.dtypes == np.float64).all()

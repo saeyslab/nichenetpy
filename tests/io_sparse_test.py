@@ -4,7 +4,8 @@
 Round trips of the io module that test_io doesn't cover: sparse matrices (CSR and CSC, matrix and array types), dense
 ligand-target matrices passed as a matrix instead of a predictor (also sparse and row-major), and networks whose links
 of a source gene aren't next to each other. Reading back what was written must give the same values and names. The
-files without a header (nichenetpy 1.x) are built from the file layout described in the io module docstring.
+files without a header (sparse: nichenetpy 1.x, ligand-target matrices: before 2.1.0) are built from the file layout
+described in the io module docstring.
 """
 
 import numpy as np
@@ -105,7 +106,7 @@ def test_sparse_matrix_unknown_version(tmp_path):
     filename = str(tmp_path / "mat.bin")
     write_sparse_matrix(filename, csc_array(_dense()), ROW_NAMES, COL_NAMES)
     _replace_header_byte(filename, 8, bytes([2]))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="version 2.*written by a newer version of NicheNetPy"):
         read_csc_matrix(filename)
 
 
@@ -113,7 +114,7 @@ def test_sparse_matrix_unknown_format(tmp_path):
     filename = str(tmp_path / "mat.bin")
     write_sparse_matrix(filename, csc_array(_dense()), ROW_NAMES, COL_NAMES)
     _replace_header_byte(filename, 9, b"XYZ")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="unknown sparse matrix format.*written by a newer version of NicheNetPy"):
         read_csc_matrix(filename)
 
 
@@ -176,6 +177,97 @@ def test_ligand_target_matrix_round_trip_row_major_array(tmp_path, column_major)
         )
         mat_read, _, _ = read_ligand_target_matrix(filename, column_major=column_major)
         assert_array_equal(mat_read, dense)
+
+
+@pytest.mark.parametrize("column_major", [True, False])
+def test_ligand_target_matrix_layout_from_file(tmp_path, column_major):
+    # the file stores the layout: read without column_major, the matrix comes back right, in the layout of the file
+    filename = str(tmp_path / "ltm.bin")
+    dense = _dense()
+    write_ligand_target_matrix(filename, mat=dense, row_names=ROW_NAMES, col_names=COL_NAMES, column_major=column_major)
+    for kwargs in ({}, {"column_major": None}):
+        mat_read, rows, cols = read_ligand_target_matrix(filename, **kwargs)
+        assert (rows, cols) == (ROW_NAMES, COL_NAMES)
+        assert_array_equal(mat_read, dense)
+        assert mat_read.flags.f_contiguous if column_major else mat_read.flags.c_contiguous
+
+
+@pytest.mark.parametrize("column_major", [True, False])
+def test_ligand_target_matrix_layout_mismatch(tmp_path, column_major):
+    # a column_major that contradicts the file raised no error and scrambled the matrix; it raises a ValueError now
+    filename = str(tmp_path / "ltm.bin")
+    write_ligand_target_matrix(
+        filename, mat=_dense(), row_names=ROW_NAMES, col_names=COL_NAMES, column_major=column_major
+    )
+    stored = "column-major" if column_major else "row-major"
+    with pytest.raises(ValueError, match=f"stores the values {stored}, column_major should be {column_major}"):
+        read_ligand_target_matrix(filename, column_major=not column_major)
+
+
+def _write_old_dense_file(filename, mat, row_names, col_names, column_major=True):
+    # a file without a header (nichenetpy before 2.1.0): the names (as in _write_old_sparse_file) and the float64
+    # values in the given layout
+    chunks = [
+        "\n".join(row_names).encode("utf-8"),
+        "\n".join(col_names).encode("utf-8"),
+        mat.astype(np.float64).ravel(order="F" if column_major else "C").tobytes(),
+    ]
+    with open(filename, "wb") as file:
+        for chunk in chunks:
+            file.write(len(chunk).to_bytes(8, "big"))
+            file.write(chunk)
+
+
+@pytest.mark.parametrize("column_major", [True, False])
+def test_ligand_target_matrix_read_file_without_header(tmp_path, column_major):
+    # an older file is read with the layout given by column_major, column-major by default (as before)
+    filename = str(tmp_path / "old.bin")
+    dense = _dense()
+    _write_old_dense_file(filename, dense, ROW_NAMES, COL_NAMES, column_major=column_major)
+    mat_read, rows, cols = read_ligand_target_matrix(filename, column_major=column_major)
+    assert (rows, cols) == (ROW_NAMES, COL_NAMES)
+    assert_array_equal(mat_read, dense)
+    if column_major:
+        assert_array_equal(read_ligand_target_matrix(filename)[0], dense)
+
+
+def test_ligand_target_matrix_unknown_version_and_layout(tmp_path):
+    # the header is an 8-byte marker, the version (1 byte) and the layout (1 byte)
+    filename = str(tmp_path / "ltm.bin")
+    for position, new, match in ((8, bytes([2]), "version 2"), (9, b"X", "unknown layout")):
+        write_ligand_target_matrix(filename, mat=_dense(), row_names=ROW_NAMES, col_names=COL_NAMES)
+        _replace_header_byte(filename, position, new)
+        with pytest.raises(ValueError, match=f"{match}.*written by a newer version of NicheNetPy"):
+            read_ligand_target_matrix(filename)
+
+
+@pytest.mark.parametrize("reader", [read_ligand_target_matrix, read_csc_matrix, read_csr_matrix])
+@pytest.mark.parametrize("sparse", [False, True])
+def test_matrix_file_unknown_marker(tmp_path, reader, sparse):
+    # a file that starts with 0xFF but has a marker this version doesn't know (a new kind of file) is reported as
+    # written by a newer version, instead of being read as a file without a header
+    filename = str(tmp_path / "mat.bin")
+    if sparse:
+        write_sparse_matrix(filename, csc_array(_dense()), ROW_NAMES, COL_NAMES)
+    else:
+        write_ligand_target_matrix(filename, mat=_dense(), row_names=ROW_NAMES, col_names=COL_NAMES)
+    _replace_header_byte(filename, 1, b"NNPYXYZ")
+    with pytest.raises(ValueError, match="unknown header.*written by a newer version of NicheNetPy"):
+        reader(filename)
+
+
+@pytest.mark.parametrize("sparse_type", [csc_array, csr_array])
+def test_matrix_files_read_with_the_wrong_kind_of_reader(tmp_path, sparse_type):
+    # a sparse matrix file read as a ligand-target matrix, and the other way around, raises a ValueError naming the
+    # right reader
+    filename = str(tmp_path / "mat.bin")
+    write_sparse_matrix(filename, sparse_type(_dense()), ROW_NAMES, COL_NAMES)
+    with pytest.raises(ValueError, match="contains a sparse matrix, read it with read_csc_matrix or read_csr_matrix"):
+        read_ligand_target_matrix(filename)
+    write_ligand_target_matrix(filename, mat=_dense(), row_names=ROW_NAMES, col_names=COL_NAMES)
+    sparse_reader = read_csc_matrix if sparse_type is csc_array else read_csr_matrix
+    with pytest.raises(ValueError, match="contains a ligand-target matrix, read it with read_ligand_target_matrix"):
+        sparse_reader(filename)
 
 
 def test_ligand_target_matrix_names_shape_mismatch(tmp_path):

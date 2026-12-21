@@ -3,7 +3,6 @@ from __future__ import annotations  # Series[T] typehint can throw an Error at r
 import warnings
 from collections.abc import Iterable, Sequence
 from math import erfc, sqrt
-from numbers import Number
 from typing import Any, Literal, overload
 
 import numpy as np
@@ -12,7 +11,7 @@ from anndata import AnnData
 from scipy.sparse import csc_array, csc_matrix
 from scipy.stats import rankdata, t
 
-from nichenetpy.typing import GeneSymbol, nichenet_matrix, validate_matrix_type
+from nichenetpy.typing import GeneSymbol, _is_float, nichenet_matrix, validate_matrix_type
 from nichenetpy.utils import subset_matrix
 
 
@@ -23,10 +22,7 @@ def _rank_cells(
         # indexing series is slow and deprecated (warning is thrown)
         cell_groups = cell_groups.tolist()
     if not isinstance(mat, (csc_matrix, csc_array)):
-        try:
-            mat = csc_array(mat)
-        except TypeError as error:
-            raise TypeError(f"mat should be a 2-D np.ndarray or a sparse matrix/array, was {type(mat)}") from error
+        mat = csc_array(mat)
     if (mat.data == 0).any():
         # explicitly stored zeros would be ranked above the implicit zeros, remove them from a copy (the caller's
         # matrix is not changed)
@@ -48,6 +44,8 @@ def _rank_cells(
         indices_non_zero = mat.indices[mat.indptr[ci] : mat.indptr[ci + 1]]
         values_non_zero = mat.data[mat.indptr[ci] : mat.indptr[ci + 1]]
         # reorder the groups of the cells so it matches the ranking
+        groups_sorted: Sequence[str]
+        non_zero: Sequence[float]
         if len(values_non_zero) > 0:
             groups_sorted, non_zero = zip(
                 *sorted(
@@ -162,8 +160,9 @@ def wilcoxon_rank_sum_test(
     Returns
     -------
     pandas.DataFrame or dict
-        the p-value for each gene (rows) and group (columns), or a dict with for each group the list of p-values (in
-        the order of the genes)
+        the p-value (float) for each gene (rows) and group (columns), or a dict with for each group the list of
+        p-values (in the order of the genes); a gene with the same value in every cell (e.g. 0 everywhere) and a group
+        that contains every cell get p-value 1
 
     Raises
     ------
@@ -176,18 +175,22 @@ def wilcoxon_rank_sum_test(
     -----
     implementation based on https://github.com/bnprks/BPCells
 
+    a gene with the same value in every cell has no difference between the groups: the statistic equals its mean and
+    its variance is 0 (with tie correction), so the p-value is 1, as in limma's rankSumTestWithCorrelation (and
+    `wilcoxon_rank_sum_test_with_correlation`); scipy.stats.mannwhitneyu gives NaN there
+
     please make sure the optional "genes" argument does not contain duplicates
     """
     if type(ann) is not AnnData:
         raise TypeError(f"ann should have type AnnData, was {type(ann)}")
-    if type(groupby) is not str:
+    if not isinstance(groupby, str):
         raise TypeError(f"groupby should have type str, was {type(groupby)}")
     if type(as_dataframe) is not bool:
         raise TypeError(f"as_dataframe should have type bool, was {type(as_dataframe)}")
     if type(tie_correction) is not bool:
         raise TypeError(f"tie_correction should have type bool, was {type(tie_correction)}")
     if layer is not None:
-        if type(layer) is not str:
+        if not isinstance(layer, str):
             raise TypeError(f"layer should have type str, was {type(layer)}")
         if layer not in ann.layers:
             raise ValueError(f"There is no layer '{layer}' in the AnnData object")
@@ -203,13 +206,17 @@ def wilcoxon_rank_sum_test(
         cell_groups = cell_groups[~missing]
     group_sizes = dict(cell_groups.value_counts())
     n_total = len(cell_groups)
+    # the p-values per group, as a dataframe when as_dataframe
+    pvals: dict[str, list[float]] | pd.DataFrame
     pvals = {}
     if layer is None:
-        validate_matrix_type(ann.X, f"ann.X should be of type nichenet_matrix, was {type(ann.X)}")
+        validate_matrix_type(ann.X, f"ann.X should be of type nichenet_matrix, was {type(ann.X)}", "ann.X")
         mat = ann.X
     else:
         mat = ann.layers[layer]
-        validate_matrix_type(mat, f"the selected layer should be of type nichenet_matrix, was {type(mat)}")
+        validate_matrix_type(
+            mat, f"the selected layer should be of type nichenet_matrix, was {type(mat)}", "the selected layer"
+        )
     if genes is None:
         genes = ann.var_names
     else:
@@ -218,10 +225,10 @@ def wilcoxon_rank_sum_test(
             raise TypeError(f"genes should be a Sequence, numpy.ndarray or pandas.Index of gene_t, was {type(genes)}")
         genes = genes.tolist() if isinstance(genes, (np.ndarray, pd.Index)) else list(genes)
         gene2index = dict(zip(ann.var_names, range(len(ann.var_names)), strict=True))
-        mat = subset_matrix(mat, cols=[gene2index[gene] for gene in genes])  # type: ignore # mat is type checked
+        mat = subset_matrix(mat, cols=[gene2index[gene] for gene in genes])  # type: ignore[arg-type] # mat is type checked
     if missing.any():
-        mat = subset_matrix(mat, rows=np.flatnonzero(~missing))  # type: ignore # mat is type checked
-    ranks, sorted_groups, tie_stats = _rank_cells(mat, cell_groups, tie_correction=tie_correction)  # type: ignore # mat is type checked
+        mat = subset_matrix(mat, rows=np.flatnonzero(~missing))  # type: ignore[arg-type] # mat is type checked
+    ranks, sorted_groups, tie_stats = _rank_cells(mat, cell_groups, tie_correction=tie_correction)  # type: ignore[arg-type] # mat is type checked
     rank_sums = {}
     # for each gene
     for ranking, groups, tie_stat in zip(ranks, sorted_groups, tie_stats, strict=True):
@@ -242,8 +249,9 @@ def wilcoxon_rank_sum_test(
             u_mean = n_group * n_other / 2
             u_std = sqrt(u_mean / 6 * (n_total + 1 - tie_stat / (n_total * (n_total - 1))))
             continuity_correction = 0.5 if u > u_mean else 0
+            # variance 0: every cell has the same value, or the group contains every cell (there are no other cells)
             if u_std == 0:
-                pval = 1
+                pval = 1.0
             else:
                 z_score = (u - continuity_correction - u_mean) / u_std
                 pval = erfc(z_score / sqrt(2))
@@ -253,8 +261,8 @@ def wilcoxon_rank_sum_test(
                 pvals[group] = [pval]
     if as_dataframe:
         pvals = pd.DataFrame(pvals, index=genes)  # pyright: ignore[reportArgumentType] # this behaves as expected
-        pvals.index.name = "gene"  # type: ignore
-    return pvals  # type: ignore
+        pvals.index.name = "gene"
+    return pvals
 
 
 def wilcoxon_rank_sum_test_with_correlation(
@@ -298,9 +306,9 @@ def wilcoxon_rank_sum_test_with_correlation(
         raise TypeError(f"index should have type Iterable[int] or Iterable[bool], was {type(index)}")
     if not isinstance(statistics, Iterable):
         raise TypeError(f"statistics should have type Iterable[float], was {type(statistics)}")
-    if not isinstance(correlation, Number):
+    if not _is_float(correlation):
         raise TypeError(f"correlation should have type float, was {type(correlation)}")
-    if not isinstance(df, Number):
+    if not _is_float(df):
         raise TypeError(f"df should have type float, was {type(df)}")
     # a numpy array is used as it is (no copy per call), anything else (a list, tuple or generator) is converted once;
     # the dtype tells a mask (bool) from positions (int)

@@ -6,10 +6,13 @@ Here we test some parts of the optimization process.
 
 import json
 import os
+import warnings
 from collections import OrderedDict
 from itertools import chain
 
+import numpy as np
 import pandas as pd
+import pytest
 from common import (
     equals_dict,
     get_model_pickle,
@@ -20,7 +23,13 @@ from common import (
 )
 
 from nichenetpy.evaluation import EvaluationData
-from nichenetpy.parameter_optimization import compute_evaluation_scores, construct_and_evaluate, evaluate_model
+from nichenetpy.parameter_optimization import (
+    compute_evaluation_scores,
+    construct_and_evaluate,
+    evaluate_model,
+    objective_fs_dct,
+)
+from nichenetpy.prediction import LigandActivityPredictor
 from nichenetpy.typing import gene_t
 from nichenetpy.utils import read_csv_rows, read_network_file
 
@@ -228,3 +237,100 @@ def test_compute_evaluation_scores_dict_subclass():
     eval_res = {"performances_target_prediction": target, "performances_ligand_prediction": ligand}
     expected = compute_evaluation_scores(eval_res, ["L1", "L2"])
     assert compute_evaluation_scores(OrderedDict(eval_res), ["L1", "L2"]) == expected
+
+
+@pytest.mark.parametrize(
+    "source_weights",
+    [
+        pytest.param({"lr_src": 0, "sig_src": 0, "gr_src": 0}, id="all_zero"),
+        pytest.param({"lr_src": 0, "sig_src": 0, "gr_src": 1}, id="ligand_signaling_zero"),
+        pytest.param({"gr_src": 1}, id="ligand_signaling_not_given"),
+        pytest.param({"lr_src": 1, "sig_src": 1, "gr_src": 0}, id="gene_regulatory_zero"),
+    ],
+)
+@pytest.mark.parametrize("objective_fs", [None, "map&ndcg"])
+def test_construct_and_evaluate_empty_model(source_weights, objective_fs):
+    # all source weights 0, or all ligand-receptor and signaling sources weighted 0 (or not given): no model is
+    # constructed; all gene regulatory sources weighted 0: the ligand-target matrix is all 0 and isn't evaluated; in
+    # both cases all values of the model are None and all prediction scores (with the keys of the objective
+    # functions) are 0
+    lr = pd.DataFrame({"from": ["L1"], "to": ["R1"], "source": ["lr_src"]})
+    sig = pd.DataFrame({"from": ["R1"], "to": ["T1"], "source": ["sig_src"]})
+    gr = pd.DataFrame({"from": ["T1", "T1"], "to": ["g0", "g1"], "source": ["gr_src", "gr_src"]})
+    evaluation_data = EvaluationData([{"name": "s1", "from": "L1", "response": {"g0": 1, "g1": 0}}])
+    objectives = objective_fs_dct["NNv2" if objective_fs is None else objective_fs]
+    model, scores = construct_and_evaluate(
+        source_weights,
+        0,
+        0,
+        0,
+        0.5,
+        lr,
+        gr,
+        sig,
+        evaluation_data,
+        objective_fs=None if objective_fs is None else objectives,
+    )
+    assert model == {"weighted networks": None, "grn matrix": None, "ltf matrix": None, "ligand-target matrix": None}
+    assert scores == {
+        "target_prediction": dict.fromkeys(objectives["target_prediction"], 0),
+        "ligand_prediction": dict.fromkeys(objectives["ligand_prediction"], 0),
+    }
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        pytest.param([], id="no_settings"),
+        pytest.param([{"name": "s1", "from": "LX", "response": {"g0": 1}}], id="ligand_not_in_model"),
+        pytest.param([{"name": "s1", "from": "L1", "response": {"g0": 0, "gX": 1}}], id="no_true_gene_in_model"),
+    ],
+)
+def test_evaluate_model_without_applicable_evaluation_data(settings):
+    # without applicable evaluation data the target prediction has no rows and the ligand prediction is None
+    predictor = LigandActivityPredictor(
+        np.asfortranarray([[0.1, 0.5], [0.4, 0.2], [0.3, 0.9]]), ["g0", "g1", "g2"], ["L1", "L2"]
+    )
+    result = evaluate_model(predictor, EvaluationData(settings), target_evaluation_metrics=["aupr", "auroc"])
+    assert result["performances_ligand_prediction"] is None
+    assert len(result["performances_target_prediction"]) == 0
+    assert result["performances_target_prediction"].columns.tolist() == ["setting", "ligand", "aupr", "auroc"]
+
+
+def test_compute_evaluation_scores_without_ligand_prediction():
+    # performances_ligand_prediction None: the target prediction scores (NNv2: the mean over the ligands of the
+    # median per ligand) and ligand prediction scores of 0
+    # aupr_corrected: medians L1 0.3 and L2 0.2, mean 0.25; auroc: medians L1 0.65 and L2 0.6, mean 0.625
+    target = pd.DataFrame(
+        {
+            "aupr_corrected": [0.2, 0.4, 0.1, 0.3],
+            "auroc": [0.6, 0.7, 0.55, 0.65],
+            "setting": ["s1", "s2", "s1", "s2"],
+            "ligand": ["L1", "L1", "L2", "L2"],
+        }
+    )
+    eval_res = {"performances_target_prediction": target, "performances_ligand_prediction": None}
+    scores = compute_evaluation_scores(eval_res, ["L1", "L2"])
+    assert scores["target_prediction"] == pytest.approx({"aupr_corrected": 0.25, "auroc": 0.625})
+    assert scores["ligand_prediction"] == {"aupr_corrected": 0, "auroc": 0}
+
+
+@pytest.mark.parametrize("objective_fs", [None, "map&ndcg"])
+def test_compute_evaluation_scores_without_applicable_evaluation_data(objective_fs):
+    # no setting could be evaluated: all scores are 0 (with the keys of the objective functions), without warnings
+    predictor = LigandActivityPredictor(
+        np.asfortranarray([[0.1, 0.5], [0.4, 0.2], [0.3, 0.9]]), ["g0", "g1", "g2"], ["L1", "L2"]
+    )
+    evaluation_data = EvaluationData([{"name": "s1", "from": "LX", "response": {"g0": 1}}])
+    objectives = objective_fs_dct["NNv2" if objective_fs is None else objective_fs]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        scores = compute_evaluation_scores(
+            evaluate_model(predictor, evaluation_data),
+            ["L1", "L2"],
+            objective_fs=None if objective_fs is None else objectives,
+        )
+    assert scores == {
+        "target_prediction": dict.fromkeys(objectives["target_prediction"], 0),
+        "ligand_prediction": dict.fromkeys(objectives["ligand_prediction"], 0),
+    }

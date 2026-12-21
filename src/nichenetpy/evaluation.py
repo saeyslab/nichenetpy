@@ -88,7 +88,7 @@ class EvaluationData(Generic[GeneSymbol]):
                     self[key] = val
             elif isinstance(obj, Iterable):
                 for item in obj:
-                    self.add(item)  # type: ignore # obj has type Iterable[dict[str, dict]] due to above conditions
+                    self.add(item)  # type: ignore[arg-type] # obj has type Iterable[dict[str, dict]] due to above conditions
             else:
                 raise TypeError(f"obj should have type dict, pandas.DataFrame, ItemsView or Iterable, was {type(obj)}")
 
@@ -111,10 +111,27 @@ class EvaluationData(Generic[GeneSymbol]):
         return self._data[key]
 
     def __setitem__(self, key: str, val: dict[str, Any]) -> None:
-        if type(key) is not str:
-            raise TypeError(f"key should have type str, was {type(key)}")
+        """
+        Set the data element with the specified key; the key replaces the key_name value of the element.
+
+        Parameters
+        ----------
+        key : str
+            the name of the data element
+        val : dict
+            the data element, with the ligand_name and de_genes_name keys
+
+        Raises
+        ------
+        TypeError
+            if the arguments have the wrong type
+        ValueError
+            if the data element is invalid
+        """
+        if not isinstance(key, str):
+            raise TypeError(f"the key of a data element should have type str, was {type(key)}")
         if not isinstance(val, dict):
-            raise TypeError(f"val should have type dict, was {type(val)}")
+            raise TypeError(f"a data element should have type dict, was {type(val)}")
         self._data[key] = self._validated(val, key)
 
     def _validated(self, item: dict[str, Any], key: str) -> dict[str, Any]:
@@ -157,7 +174,7 @@ class EvaluationData(Generic[GeneSymbol]):
             raise TypeError(f"item should have type dict, was {type(item)}")
         if self._key_name not in item:
             raise ValueError(f"item should have a '{self._key_name}' key")
-        if type(item[self._key_name]) is not str:
+        if not isinstance(item[self._key_name], str):
             raise ValueError(f"'{self._key_name}' does not map to a string")
         self._data[item[self._key_name]] = self._validated(item, item[self._key_name])
 
@@ -286,7 +303,7 @@ class EvaluationData(Generic[GeneSymbol]):
             return pd.DataFrame(columns=[self.key_name, self.ligand_name, self.de_genes_name])
         # the columns in the order of the fields of the first entry (the order of a set changes between Python processes)
         keys = list(next(iter(self._data.values())).keys())
-        columns_dct = {k: [] for k in keys}
+        columns_dct: dict[str, list[Any]] = {k: [] for k in keys}
         for v in self._data.values():
             for k in keys:
                 columns_dct[k].append(v[k])
@@ -312,6 +329,11 @@ class EvaluationData(Generic[GeneSymbol]):
             the key of the dataset
         dict
             the applicable dataset
+
+        Raises
+        ------
+        TypeError
+            if predictor doesn't have type LigandActivityPredictor (when the iteration starts)
         """
         if not isinstance(predictor, LigandActivityPredictor):
             raise TypeError(f"predictor should have type LigandActivityPredictor, was {type(predictor)}")
@@ -462,7 +484,7 @@ def evaluate_single_importances_ligand_prediction(
     target_evaluation_metrics = _as_metrics(target_evaluation_metrics, "target_evaluation_metrics")
     if type(importances) is not pd.DataFrame:
         raise TypeError(f"importances should have type pandas.DataFrame, was {type(importances)}")
-    if type(group) is not str:
+    if not isinstance(group, str):
         raise TypeError(f"group should have type str, was {type(group)}")
     importances = importances[importances["setting"] == group]
     added = is_ligand_active(importances)
@@ -508,5 +530,5 @@ def evaluate_single_importances_ligand_prediction(
     )
     output["group"] = group
     output["ligand"] = [importances["true_ligand"].iloc[0]] * len(output)
-    output["metric"] = target_evaluation_metrics  # type: ignore # behaves as expected
+    output["metric"] = target_evaluation_metrics  # type: ignore[call-overload] # behaves as expected
     return output.reindex(list(chain(["metric", "group", "ligand"], ligand_evaluation_metrics)), axis=1)

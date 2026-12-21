@@ -3,7 +3,6 @@ from __future__ import annotations  # Index[T] typehint can throw an Error at ru
 import warnings
 from collections.abc import Collection, Iterable, Sequence
 from itertools import chain, repeat
-from numbers import Number
 from typing import Any, Generic, Literal, overload
 
 import numpy as np
@@ -21,6 +20,8 @@ from nichenetpy.typing import (
     _as_ligand,
     _as_metrics,
     _check_iterable,
+    _is_float,
+    _is_int,
     nichenet_matrix,
     target_eval_metric_t,
 )
@@ -134,8 +135,10 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         self._col_names: list[GeneSymbol | GeneCombination[GeneSymbol]] = list(
             col_names.tolist() if isinstance(col_names, (np.ndarray, pd.Index)) else col_names
         )
-        self._ligand2index = dict(zip(self._col_names, range(len(self._col_names)), strict=True))
-        self._gene2index = dict(zip(self._row_names, range(len(self._row_names)), strict=True))
+        self._ligand2index: dict[GeneSymbol | GeneCombination[GeneSymbol], int] = dict(
+            zip(self._col_names, range(len(self._col_names)), strict=True)
+        )
+        self._gene2index: dict[GeneSymbol, int] = dict(zip(self._row_names, range(len(self._row_names)), strict=True))
         # a duplicate name would make all but its last row/column unreachable
         if len(self._gene2index) != len(self._row_names):
             raise ValueError("row_names contains duplicates")
@@ -308,23 +311,24 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             is_index = False
         if not is_index:
             # raises a NotInModelError for an unknown gene symbol
-            index = self.ligand2index(index)  # type: ignore # if is_index == False then index has type GeneSymbol
-        elif type(index) is not int:
+            index = self.ligand2index(index)  # type: ignore[arg-type] # if is_index == False then index has type GeneSymbol
+        elif not _is_int(index):
             raise TypeError(f"index should have type int if is_index, was {type(index)}")
+        index = int(index)  # type: ignore[arg-type] # index is an int or a numpy integer at this point
         n_cols = self.ligand_target_matrix.shape[1]
-        if not -n_cols <= index < n_cols:  # type: ignore # index is int at this point
+        if not -n_cols <= index < n_cols:
             raise IndexError(
                 f"column index out of bounds, {index} for ligand-target matrix of shape {self.ligand_target_matrix.shape}"
             )
         # a negative index counts from the last column, as for a list (the sparse indexing below needs index >= 0)
-        if index < 0:  # type: ignore # index is int at this point
-            index += n_cols  # type: ignore # index is int at this point
+        if index < 0:
+            index += n_cols
         if isinstance(self.ligand_target_matrix, np.ndarray):
-            return self.ligand_target_matrix[:, index]  # type: ignore
+            return self.ligand_target_matrix[:, index]  # pyright: ignore[reportArgumentType, reportCallIssue] # index is an int at this point
         else:  # csc_matrix or csc_array
             # the stored values of the column are data[start:end], in the rows indices[start:end]
-            start = self.ligand_target_matrix.indptr[index]  # type: ignore
-            end = self.ligand_target_matrix.indptr[index + 1]  # type: ignore
+            start = self.ligand_target_matrix.indptr[index]  # pyright: ignore[reportArgumentType, reportCallIssue] # index is an int at this point
+            end = self.ligand_target_matrix.indptr[index + 1]  # pyright: ignore[reportOperatorIssue] # index is an int at this point
             col = np.zeros(shape=(self.ligand_target_matrix.shape[0],))
             col[self.ligand_target_matrix.indices[start:end]] = self.ligand_target_matrix.data[start:end]
             return col
@@ -390,7 +394,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
     def _shared_genes(self, genes: Iterable[GeneSymbol]) -> tuple[list[GeneSymbol], list[int]]:
         # the genes that are both in genes and in the ligand-target matrix, sorted (predictions and responses are matched
         # in this order), and their rows in the ligand-target matrix
-        shared = sorted(self._gene2index.keys() & genes)  # type: ignore # genes of one type (str or int) are comparable
+        shared = sorted(self._gene2index.keys() & genes)
         return shared, [self._gene2index[gene] for gene in shared]
 
     def predict_ligand_activities(
@@ -538,7 +542,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             )
         if not isinstance(potential_ligands, Collection):
             raise TypeError(f"potential_ligands should have type Collection[gene_t], was {type(potential_ligands)}")
-        if not isinstance(quantile_cutoff, Number):
+        if not _is_float(quantile_cutoff):
             raise TypeError(f"quantile_cutoff should have type float, was {type(quantile_cutoff)}")
         if type(calc_aupr) is not bool:
             raise TypeError(f"calc_aupr should have type bool, was {type(calc_aupr)}")
@@ -586,7 +590,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
                     auroc.append(calculate_auroc(resp, pred))
                 if calc_pearson:
                     pearson.append(pearsonr(resp, pred).statistic)
-        output = {
+        output: dict[str, Iterable[Any]] = {
             "cell": chain(*(repeat(cell, len(potential_ligands)) for cell in cells)),
             "ligand": chain(*repeat(potential_ligands, len(cells))),
         }
@@ -631,8 +635,9 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         """
         ligand = _as_ligand(ligand, "ligand")
         _check_iterable(geneset, "geneset", "gene symbols")
-        if type(n) is not int:
+        if not _is_int(n):
             raise TypeError(f"n should have type int, was {type(n)}")
+        n = int(n)
         if n < 0:
             raise ValueError(f"n should be at least 0, was {n}")
         slc = self.ligand_target_matrix[:, self.ligand2index(ligand)]
@@ -644,12 +649,10 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             k = self.ligand_target_matrix.shape[0] - n
             top_n_score = np.partition(slc, k)[k]
             targets = sorted(
-                {e[0] for e in zip(self._row_names, slc, strict=True) if e[1] >= top_n_score}.intersection(geneset)  # type: ignore # sorted false positive type complaint
+                {e[0] for e in zip(self._row_names, slc, strict=True) if e[1] >= top_n_score}.intersection(geneset)
             )
         else:
-            targets = sorted(
-                {e[0] for e in zip(self._row_names, slc, strict=True)}.intersection(geneset)  # type: ignore # sorted false positive type complaint
-            )
+            targets = sorted({e[0] for e in zip(self._row_names, slc, strict=True)}.intersection(geneset))
         if len(targets) == 0:
             return {"ligand": ligand, "target": None, "weight": None}
         else:
@@ -710,7 +713,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
                 )
             mat = self.ligand_target_matrix.tocsc()
             # smallest positive score: explicitly stored zeros must not lower the noise range to 0
-            m = mat.data[mat.data > 0].min()  # type: ignore # mat is sparse here
+            m = mat.data[mat.data > 0].min()
             # all-zero columns have no (non-zero) stored values, so they have to be added as new entries
             zero_cols = np.flatnonzero(_count_nonzero(mat, axis=0) == 0)
             if zero_cols.size > 0:
@@ -724,7 +727,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
                 cols = np.tile(zero_cols, n_rows)
                 noise = uniform(0, m, size=rows.size)
                 # the noise matrix only has entries in the zero columns, so the other columns are left unchanged
-                mat = mat + type(mat)((noise, (rows, cols)), shape=mat.shape)  # type: ignore # mat is sparse here
+                mat = mat + type(mat)((noise, (rows, cols)), shape=mat.shape)
             self.ligand_target_matrix = mat
 
     def gene_presence(self, genes: Collection[GeneSymbol]) -> float:
@@ -833,8 +836,9 @@ def assess_rf_class_probabilities(
     nichenetpy.exception.NotInModelError
         if a ligand is not in the ligand-target matrix
     """
-    if type(folds) is not int:
+    if not _is_int(folds):
         raise TypeError(f"folds should have type int, was {type(folds)}")
+    folds = int(folds)
     if not isinstance(geneset, Collection):
         raise TypeError(f"geneset should have type Collection[gene_t], was {type(geneset)}")
     if not isinstance(background_expressed_genes, Collection):
@@ -844,10 +848,13 @@ def assess_rf_class_probabilities(
     _check_iterable(ligands_oi, "ligands_oi", "ligands")
     if not isinstance(predictor, LigandActivityPredictor):
         raise TypeError(f"predictor should have type LigandActivityPredictor, was {type(predictor)}")
-    if type(ntrees) is not int:
+    if not _is_int(ntrees):
         raise TypeError(f"ntrees should have type int, was {type(ntrees)}")
-    if random_state is not None and type(random_state) is not int:
+    ntrees = int(ntrees)
+    if random_state is not None and not _is_int(random_state):
         raise TypeError(f"random_state should have type int or None, was {type(random_state)}")
+    if random_state is not None:
+        random_state = int(random_state)
     # new sets, so the caller's sets aren't modified
     known_genes = predictor.get_genes()
     geneset_known = set(geneset) & known_genes
@@ -882,7 +889,7 @@ def assess_rf_class_probabilities(
         # random forest trained on some genes
         # predicts if the gene is differentially expressed based on the regulatory potential scores of the ligands of interest
         rf = RandomForestClassifier(n_estimators=ntrees, random_state=random_state)
-        rf.fit(X=pred_mat, y=res)  # type: ignore # TODO: test this
+        rf.fit(X=pred_mat, y=res)  # TODO: test this
         row_names, res = zip(
             *chain(
                 ((geneset[id][0], 1) for id in geneset_test),
@@ -896,7 +903,7 @@ def assess_rf_class_probabilities(
             cols=ligand_ids,
         )
         # prediction for the remaining genes
-        pred = rf.apply(pred_mat)  # type: ignore # TODO: test this
+        pred = rf.apply(pred_mat)  # TODO: test this
         # the amount of trees that predict that the gene is differentially expressed (for each gene)
         score = [
             sum(

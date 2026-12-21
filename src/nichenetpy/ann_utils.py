@@ -15,7 +15,7 @@ def _as_gene_sequence(genes: Iterable[GeneSymbol]) -> Sequence[GeneSymbol]:
     if isinstance(genes, (set, frozenset)):
         return sorted(genes)
     if isinstance(genes, (Sequence, np.ndarray, pd.Index)):
-        return genes  # type: ignore # a numpy array or pandas Index of genes behaves as a Sequence
+        return genes  # type: ignore[return-value] # a numpy array or pandas Index of genes behaves as a Sequence
     return list(genes)
 
 
@@ -23,12 +23,14 @@ def _subset_layer(
     ann: AnnData, layer: str, features: Iterable[GeneSymbol], gene2index: dict[GeneSymbol, int] | None = None
 ) -> tuple[nichenet_matrix, Sequence[GeneSymbol]]:
     sel_layer = ann.layers[layer]
-    validate_matrix_type(sel_layer, f"the selected layer should be of type nichenet_matrix, was {type(sel_layer)}")
+    validate_matrix_type(
+        sel_layer, f"the selected layer should be of type nichenet_matrix, was {type(sel_layer)}", "the selected layer"
+    )
     if gene2index is None:
         gene2index = dict(zip(ann.var_names, range(len(ann.var_names)), strict=True))
     features = _as_gene_sequence(features)
     ids = [gene2index[gene] for gene in features]
-    return (subset_matrix(sel_layer, cols=ids), features)  # type: ignore # sel_layer is type checked
+    return (subset_matrix(sel_layer, cols=ids), features)  # type: ignore[arg-type] # sel_layer is type checked
 
 
 @overload
@@ -109,7 +111,7 @@ def subset_ann(
         raise TypeError(f"ann should be of type AnnData, was {type(ann)}")
     if not isinstance(ann.obs, pd.DataFrame):
         raise TypeError(f"ann.obs should be of type pandas.DataFrame, was {type(ann.obs)}")
-    if val_col is not None and type(val_col) is not str:
+    if val_col is not None and not isinstance(val_col, str):
         raise TypeError(f"val_col should be of type str, was {type(val_col)}")
     if genes is not None:
         _check_iterable(genes, "genes", "gene symbols")
@@ -149,11 +151,18 @@ def subset_ann(
             raise ValueError(f"The gene '{error.args[0]}' is not present in the AnnData object") from error
     if row_ids is None and col_ids is None:
         return None
-    new_layers = {layer: subset_matrix(ann.layers[layer], rows=row_ids, cols=col_ids) for layer in layers}  # type: ignore # let subset_matrix return TypeError
+    new_layers = {}
+    for layer in layers:
+        mat = ann.layers[layer]
+        validate_matrix_type(
+            mat, f"the layer '{layer}' should be of type nichenet_matrix, was {type(mat)}", f"the layer '{layer}'"
+        )
+        new_layers[layer] = subset_matrix(mat, rows=row_ids, cols=col_ids)  # type: ignore[arg-type] # mat is type checked
     # X is only kept if it's subsetted (the original X doesn't fit the subsetted shape)
     new_X = None
     if ann.X is not None and subset_X:
-        new_X = subset_matrix(ann.X, rows=row_ids, cols=col_ids)  # type: ignore # let subset_matrix return TypeError
+        validate_matrix_type(ann.X, f"ann.X should be of type nichenet_matrix, was {type(ann.X)}", "ann.X")
+        new_X = subset_matrix(ann.X, rows=row_ids, cols=col_ids)  # type: ignore[arg-type] # ann.X is type checked
     # subset categories if the column is categorical
     if cells_oi is not None and cells_oi[val_col].dtype.name == "category":
         # keep the selected categories in their original order (val is a set, which has no fixed order)
@@ -166,11 +175,11 @@ def subset_ann(
         new_shape = new_X.shape
     else:
         raise ValueError("if layers=[] then X must be defined and subset_X must be True")
-    output = AnnData(obs=ann.obs if cells_oi is None else cells_oi, layers=new_layers, shape=new_shape)  # type: ignore # despite the type warning this behaves as expected
+    output = AnnData(obs=ann.obs if cells_oi is None else cells_oi, layers=new_layers, shape=new_shape)
     if genes is None:
-        output.var_names = ann.var_names  # pyright: ignore[reportAttributeAccessIssue] # despite the type warning this behaves as expected
+        output.var_names = ann.var_names
     else:
-        output.var_names = ann.var_names.reindex(genes)[0]  # pyright: ignore[reportAttributeAccessIssue] # despite the type warning this behaves as expected
+        output.var_names = ann.var_names.reindex(genes)[0]
     output.var_names.name = "gene"
     if new_X is not None:
         output.X = new_X
@@ -179,27 +188,20 @@ def subset_ann(
 
 def prepare_ann(ann: AnnData) -> None:
     """
-    Makes sure the AnnData object is suitable for a nichenet analysis.
+    Makes sure the AnnData object is suitable for a nichenet analysis: the gene names (var_names) are copied to a
+    "gene" column of var if there is none.
 
     Parameters
     ----------
     ann : AnnData
-        the AnnData object to subset
+        the AnnData object to prepare
 
     Raises
     ------
     TypeError
         if the AnnData object has the wrong type
-    AnnError
-        if the AnnData object is not suitable for a nichenet analysis and it is not possible to fix the issues
     """
     if type(ann) is not AnnData:
         raise TypeError(f"ann should have type anndata.AnnData, was {type(ann)}")
-    if ann.var_names is None:
-        # nichenetpy expects the gene names to be stored here
-        if "gene" in ann.var:
-            ann.var_names = ann.var["gene"]  # pyright: ignore[reportAttributeAccessIssue] # despite the type warning this behaves as expected
-        else:
-            raise ValueError("var_names and var['gene'] are both missing from the AnnData object")
-    elif "gene" not in ann.var:
+    if "gene" not in ann.var:
         ann.var["gene"] = ann.var_names

@@ -1,4 +1,5 @@
 from collections.abc import Callable, Collection, Iterable, Sequence
+from numbers import Real
 from typing import Any, Literal, Protocol, TypeVar, overload
 
 from numpy import bool_, dtype, floating, integer, ndarray
@@ -11,7 +12,7 @@ type nichenet_matrix = (
     | csc_array[floating]
     | ndarray[Any, dtype[floating]]
 )
-"""Matrix types that are supported in NicheNetPy."""
+"""Matrix types that are supported in NicheNetPy (with bool, int or float elements)."""
 
 type gene_t = str | int
 """Gene symbol types that are supported in NicheNetPy (numpy integers are accepted as single genes and converted to
@@ -73,7 +74,7 @@ def _combination_name(members: Iterable[GeneSymbol]) -> GeneSymbol | GeneCombina
     """
     members = tuple(members)
     if all(isinstance(member, str) for member in members):
-        return "-".join(members)  # type: ignore # GeneSymbol is str here
+        return "-".join(members)  # type: ignore[arg-type, return-value] # GeneSymbol is str here
     return members
 
 
@@ -155,6 +156,46 @@ def _as_ligand(
     return _as_gene(obj, name)
 
 
+def _is_float(x: object) -> bool:
+    """
+    Whether x is accepted where a float is documented.
+
+    Parameters
+    ----------
+    x : object
+        the value to check
+
+    Returns
+    -------
+    bool
+        True for a real number (int, float, a numpy integer or float, Fraction), False for a bool (an int subclass), a
+        complex number, a Decimal or anything else
+    """
+    return isinstance(x, Real) and not isinstance(x, bool)
+
+
+def _is_int(x: object) -> bool:
+    """
+    Whether x is accepted where an int is documented.
+
+    Parameters
+    ----------
+    x : object
+        the value to check
+
+    Returns
+    -------
+    bool
+        True for an int or a numpy integer, False for a bool (an int subclass) or anything else
+
+    Notes
+    -----
+    A numpy integer should be converted with int() after the check, so the rest of the code (and the libraries it is
+    passed to, e.g. random.Random only takes a Python int as seed) gets a Python int.
+    """
+    return isinstance(x, (int, integer)) and not isinstance(x, bool)
+
+
 def _check_iterable(values: object, name: str, elements: str) -> None:
     """
     Check that an argument is an Iterable and not a single str (a str is an Iterable of its characters).
@@ -213,21 +254,28 @@ def _as_metrics(metrics: Iterable[EvalMetric], name: str) -> Iterable[EvalMetric
     return _reiterable(metrics)
 
 
-def validate_matrix_type(obj: object, err_msg: str) -> None:
+def validate_matrix_type(obj: object, err_msg: str, name: str = "the matrix") -> None:
     """
-    Check if the object is an ungeneric nichenet_matrix and raise a TypeError if it isn't.
+    Check if the object is an ungeneric nichenet_matrix with bool, int or float elements and raise a TypeError if it
+    isn't.
 
     Parameters
     ----------
     obj : object
         the object to validate
     err_msg : str
-        the error message
+        the error message if the object has the wrong type
+    name : str
+        the name of the object in the error message if its elements have the wrong type
 
     Raises
     ------
     TypeError
-        if the object is not an (ungeneric) nichenet_matrix
+        if the object is not an (ungeneric) nichenet_matrix or its elements aren't bool, int or float (e.g. str,
+        object or complex)
     """
     if not isinstance(obj, (csr_matrix, csc_matrix, csr_array, csc_array, ndarray)):
         raise TypeError(err_msg)
+    # numpy kinds: b bool, i int, u unsigned int, f float
+    if obj.dtype.kind not in "biuf":
+        raise TypeError(f"{name} should have bool, int or float elements, had dtype {obj.dtype}")

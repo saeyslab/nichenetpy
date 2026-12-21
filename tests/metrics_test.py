@@ -12,6 +12,7 @@ import pytest
 from anndata import AnnData
 from common import equals
 from scipy.sparse import csc_array, csc_matrix, csr_array, csr_matrix
+from sklearn.exceptions import UndefinedMetricWarning
 from sklearn.metrics import precision_recall_curve, roc_curve
 
 from nichenetpy.metrics import (
@@ -105,6 +106,8 @@ def test_aupr_auroc_equal_sklearn(n, ties, seed):
         ([1, 0, 1], [0.1, np.nan, 0.3]),  # NaN prediction
         ([1, 0, 1], [0.1, np.inf, 0.3]),  # infinite prediction
         ([1, 0, 1], [0.1, 0.2]),  # different lengths
+        ([1, np.nan, 1], [0.1, 0.2, 0.3]),  # NaN response
+        (np.array([[1, 0], [0, 1]]), np.array([[0.1, 0.2], [0.3, 0.4]])),  # 2-dimensional
     ],
 )
 def test_aupr_auroc_invalid_as_sklearn(response, prediction):
@@ -115,6 +118,15 @@ def test_aupr_auroc_invalid_as_sklearn(response, prediction):
     # with allow_nan, such a metric is NaN
     metrics = calculate_evaluation_metrics(prediction, response, ("aupr", "auroc"), allow_nan=True)
     assert np.isnan(metrics["aupr"]) and np.isnan(metrics["auroc"])
+    # without allow_nan, the error isn't caught
+    with pytest.raises(ValueError):
+        calculate_evaluation_metrics(prediction, response, ("aupr", "auroc"))
+
+
+def test_auroc_without_positives_nan():
+    # without positives the AUROC is undefined: NaN with an UndefinedMetricWarning
+    with pytest.warns(UndefinedMetricWarning, match="No positive samples in y_true"):
+        assert np.isnan(calculate_auroc([0, 0, 0], [0.1, 0.2, 0.3]))
 
 
 def test_auroc_without_negatives_nan():
@@ -123,6 +135,15 @@ def test_auroc_without_negatives_nan():
         warnings.simplefilter("ignore")
         assert np.isnan(calculate_auroc([1, 1, 1], [0.1, 0.2, 0.3]))
         assert np.isnan(_sklearn_auroc([1, 1, 1], [0.1, 0.2, 0.3]))
+
+
+@pytest.mark.parametrize("empty", [[], np.array([])], ids=["list", "ndarray"])
+def test_auroc_empty_nan(empty):
+    # an empty response has no positives and no negatives, so the AUROC is undefined, as the AUPR is
+    with pytest.warns(UndefinedMetricWarning, match="response is empty, AUROC is undefined"):
+        assert np.isnan(calculate_auroc(empty, empty))
+    with pytest.warns(UserWarning, match="There are no true samples in response, AUPR is undefined"):
+        assert np.isnan(calculate_aupr(empty, empty))
 
 
 def _group_metrics(mat, groups, **kwargs):

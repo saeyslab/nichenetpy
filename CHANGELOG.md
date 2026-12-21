@@ -407,6 +407,71 @@ and this project adheres to [Semantic Versioning][].
 
 - The wheels of 2.0.0, 2.0.1 and 2.0.2 on PyPI contain no code: `pip install nichenetpy` succeeds, but `import nichenetpy` raises `ModuleNotFoundError`. The sdist moved the package from `src/nichenetpy` to `nichenetpy`, and the wheel, which is built from the sdist, only looked for `src/nichenetpy`. The sdist keeps the `src` layout now. The build check in CI installs the wheel in a fresh environment and imports every module.
 
+## [2.1.0] - 2026-12-21
+
+### Added
+
+- File names can be given as an `os.PathLike` (e.g. a `pathlib.Path`) as well as a str: the `filename` of the read and write functions of `io` (`read_ligand_target_matrix`, `write_ligand_target_matrix`, `read_csc_matrix`, `read_csr_matrix`, `write_sparse_matrix`, `read_network`, `write_network`, `read_weighted_network`, `write_weighted_network`), of `utils` (`read_list_from_csv`, `read_matrix_from_csv`, `read_csv_rows`, `read_csv_cols`, `read_network_file`) and of `network.Network`, `network.LigandReceptorNetwork` and `network.WeightedNetwork`, and the file name `arg` of `gene_symbol.GeneAliasInfo` and `gene_symbol.GeneInfo`. `utils.read_network_file` checks the type of `filename` (it failed inside `os.path`).
+
+- `typing.validate_matrix_type` has an optional argument `name`: the name of the matrix in the message when its elements aren't bool, int or float.
+
+- `visualization.prepare_ligand_receptor_visualization` and `wrappers.create_prior_interaction_potential_heatmap` have an optional argument `clustering`: `"binary"` orders the ligands and receptors as NicheNetR's `prepare_ligand_receptor_visualization`, by Ward clustering on the binary distance (whether there is a link); where the clustering has ties, R and scipy can order some rows or columns differently (see the Notes of `prepare_ligand_receptor_visualization`). The default, `"correlation"`, keeps the order of earlier versions (Ward clustering on the correlation of the weights). They also have the optional arguments `order_hclust` and `ligand_ranking`, like NicheNetR's `order_hclust` and `best_upstream_ligands`: `order_hclust` (`"both"`, the default, `"ligands"`, `"receptors"` or `"none"`) says which axes are clustered. The receptors that aren't clustered are sorted. The ligands that aren't clustered are in the reverse order of `ligand_ranking`, so the best ligand is at the top of the heatmap, or sorted without a ranking.
+
+### Changed
+
+- The minimum version of scikit-learn is 1.6 (it was 1.5.2): the newest versions of umap-learn and pynndescent, which scanpy installs, need it, so 1.5.2 couldn't be tested.
+
+- Ligand-target matrix files written by `io.write_ligand_target_matrix` start with a header that stores whether the values are column-major or row-major, as sparse matrix files do since 2.0.0. `io.read_ligand_target_matrix` takes the layout from the file: its `column_major` defaults to None (from the file; column-major for a file without a header, as before), and a `column_major` that contradicts the file raises a `ValueError` (it silently returned a scrambled matrix). Files without a header (written before 2.1.0) can still be read, but versions before 2.1.0 can't read the new files. A sparse matrix file read with `read_ligand_target_matrix`, or a ligand-target matrix file read with `read_csc_matrix` or `read_csr_matrix`, raises a `ValueError` that names the right reader (the result was a wrong matrix or a numpy error). A matrix file with a header, version or format this version doesn't know raises a `ValueError` saying it was probably written by a newer version of NicheNetPy.
+
+- Faster `prioritization.generate_prioritization_table` (and so `wrappers.run_nichenet` with `get_prioritization_table=True`), about 5 times for 12 cell types and 6,000 ligand-receptor links: the cell type specificity of the ligands and receptors is scaled for all genes at once instead of gene by gene. The results are unchanged.
+
+- Two internal checks that can't fail are removed: the length checks of the trapezoid rule behind the AUPR (`metrics.calculate_aupr`, `metrics.calculate_evaluation_metrics`) and the `TypeError` around the conversion of the matrix to a sparse matrix in `wilcoxon.wilcoxon_rank_sum_test`.
+
+- `model_construction.construct_ligand_tf_matrix`: the second check of `algorithm` is removed, because the first one already rejects every other value.
+
+- `ann_utils.prepare_ann`: the docstring listed an `AnnError`, which the function doesn't raise, and the check for missing `var_names` is removed, because an AnnData object always has them. The docstring says what the function does.
+
+- Docstrings list the errors the functions raise: the `ValueError` of `metrics.calculate_aupr`, `metrics.calculate_auroc`, `network.WeightedNetwork` and `prioritization.process_table_to_ic`, the `TypeError` of `metrics.precision_at_k`, `metrics.average_precision_at_k`, `metrics.ndcg_at_k`, `normalization.log_normalize` and `evaluation.EvaluationData.get_applicable_evaluation_datasets`, and the `KeyError` of `network.Network.mapping_iter`. `network.Network.__getitem__`, `gene_symbol.GeneAliasInfo.__getitem__` and `evaluation.EvaluationData.__setitem__` have a docstring.
+
+- Internal code that never ran is removed: the `direction` argument of the private function behind `metrics.gene_expression_pct`, and the handling of a `NoTrueSamplesError` in `parameter_optimization.evaluate_model` (every setting has an active ligand among the tested ligands, so the error can't occur).
+
+- The docstrings document existing behaviour: `parameter_optimization.evaluate_model` returns a `performances_target_prediction` without rows and a `performances_ligand_prediction` of None when none of the evaluation data is applicable, and `parameter_optimization.construct_and_evaluate` returns the empty model (all values None) and scores of 0 also when the constructed ligand-target matrix is all 0 (e.g. all gene regulatory sources have weight 0).
+
+### Fixed
+
+- The minimum version of scipy is 1.16 (it was 1.14.1): with an older scipy, `nichenetpy.io`, `model_construction`, `utils` and `visualization` couldn't be imported on Python 3.12 and 3.13 (a `TypeError`: the type hints of their functions use `csr_matrix[...]` and the other sparse types, which scipy supports from 1.16).
+
+- `parameter_optimization.compute_evaluation_scores` returns scores of 0 when `performances_target_prediction` has no rows (no setting could be evaluated, e.g. none of the evaluation data is applicable), as for a model that can't predict anything. It raised a `KeyError` for the first metric (selecting the settings of a ligand in an empty data frame selected columns instead of rows). The docstring documents that the ligand prediction scores are 0 when `performances_ligand_prediction` is None.
+
+- Some `TypeError` messages named the wrong argument or didn't say what was expected: `visualization.visualize_ligand_signaling_graph` named `font_size` instead of `label_size`, `parameter_optimization.evaluate_model` named `settings` instead of `evaluation_data`, and `evaluation.EvaluationData` named `key` and `val` for a dict `obj` whose keys aren't str or whose values aren't dicts (it names the key and the data element now). `visualization.create_radar_plot` accepts a tuple or a list for `figsize`, its message and docstring said only a tuple. `utils.ncycle` showed the value of `it` instead of its type.
+
+- The `TypeError` messages of `io.write_ligand_target_matrix`, `io.write_sparse_matrix`, `io.write_network`, `io.write_weighted_network` and `utils.subset_matrix` follow the "<argument> should have type ..., was ..." form of the other messages; a name that isn't a gene symbol (str) is reported with the argument it comes from (`row_names`, `col_names`, `predictor.row_names`, `predictor.col_names` or `mapping`).
+
+- Arguments documented as `str` accept a numpy str as well (e.g. an element of a numpy array of cell types): the checks used `type(x) is str`, which a numpy str (a subclass of str) fails. As a result `wrappers.run_nichenet` and `wrappers.run_nichenet_cluster_de` failed with a numpy array of `sender_celltypes` (documented as an Iterable of str), and with a numpy str for `receiver`, `condition_col`, `condition_oi` or `condition_ref`.
+
+- Arguments documented as `int` accept a numpy integer (e.g. an element of a numpy array or a DataFrame column) with the same result as the Python int, and still reject a bool and a numpy bool: the checks used `type(x) is int`, which a numpy integer fails. This concerns `k` of `metrics.precision_at_k`, `metrics.average_precision_at_k`, `metrics.dcg_at_k` and `metrics.ndcg_at_k`, `n_output_networks` of `model_construction.construct_weighted_networks`, `index` of `LigandActivityPredictor.get_col`, `n` of `LigandActivityPredictor.get_weighted_ligand_target_links` and `utils.ncycle`, `folds`, `ntrees` and `random_state` of `prediction.assess_rf_class_probabilities`, `top_n_regulators` of `visualization.get_ligand_signaling_path`, `node_size`, `arrow_size`, `label_size` and `seed` of `visualization.visualize_ligand_signaling_graph`, `max_ligands` of `visualization.create_barcode_plot`, `top_n` and `max_rows` of `visualization.create_mushroom_plot`, `num_ticks_x` and `num_ticks_y` of `visualization.marker_plot`, `top_n` of `wrappers.create_ligand_activity_hist`, and `ligands_top_n` and `targets_top_n` of `wrappers.run_nichenet` and `wrappers.run_nichenet_cluster_de`.
+
+- `wrappers.run_nichenet` and `wrappers.run_nichenet_cluster_de` check all their arguments before the analysis starts. Several arguments were only checked by the functions they're passed to, so a wrong value gave a message with another name (e.g. `celltype` for `receiver`, `pct` for `expression_pct`, `groupby` for `condition_col`), an `AttributeError` (`predictor`, `lr_network`) or a bare `KeyError` (`condition_col`, `target_evaluation_metric`), or was accepted (e.g. `get_ltl=7`). An `expression_pct` outside [0, 1], an unknown `target_evaluation_metric` and a negative `ligands_top_n` or `targets_top_n` raise a `ValueError` (a negative `ligands_top_n` dropped ligands from the end of the ranking without an error, e.g. -1 kept all but the last ligand; a negative `targets_top_n` was rejected as `n` after the analysis had run). `extraction.get_lfc_celltype` checks the type of `condition_ref` as well.
+
+- `utils.subset_matrix` checks the type of `mat` first. Without `rows` and `cols` it returned any object unchecked, and an object without a shape (e.g. a list) raised an `AttributeError` instead of the documented `TypeError`.
+
+- `io.write_ligand_target_matrix` checks the type of `filename`, as the other io functions do. `open()` takes an int as the descriptor of an open file, so an int filename wrote the matrix into that file and closed it.
+
+- `metrics.calculate_evaluation_metrics` raises a `ValueError` for a metric name that isn't one of the supported metrics, also with `allow_nan`. It raised a bare `KeyError` during the computation.
+
+- `metrics.dcg_at_k` checks the type of `k`, as the other metrics at k do (`k=1.0` failed with a slicing error, `k=True` was taken as 1). `metrics.precision_at_k`, `metrics.average_precision_at_k`, `metrics.dcg_at_k` and `metrics.ndcg_at_k` raise a `ValueError` for a negative `k` (the index of the last position in the top, 0 is the top 1): it sliced from the end of the ranking, which gave wrong values without an error (e.g. a negative precision, or for 4 genes `k=-3` the result of `k=1`), NaN or a `ZeroDivisionError`. The docstring of `metrics.precision_at_k` says that positions after the end of the ranking count as false, and `metrics.average_precision_at_k` returns the average precision (its docstring said the precision). `normalization.scaling_modified_zscore` rejects a str with a `TypeError`, as `scaling_zscore` does; it failed inside numpy.
+
+- `network.Network`, `network.LigandReceptorNetwork` and `network.WeightedNetwork` check the links of `mapping`. A dataframe without the required columns raised a bare `KeyError`, and links that weren't tuples of the right length or weights that weren't numbers were accepted and failed later, e.g. when writing or plotting the network (`ValueError`, or `TypeError` for a link that isn't a tuple or a weight that isn't a float, bools included; in a dataframe also a complex weight column or a missing weight (`pd.NA`) in a nullable column).
+
+- Matrices (`ann.X`, layers and matrix arguments) with elements that aren't bool, int or float, e.g. str, object or complex, raise a `TypeError` that names the matrix. They passed the type check: a str layer gave wrong results in `extraction.get_expressed_genes` (every value counted as expressed), other functions failed with numpy or scipy errors, e.g. `wilcoxon.wilcoxon_rank_sum_test`, `extraction.average_expression` and `normalization.log_normalize`. `ann_utils.subset_ann` (and so `extraction.get_lfc_celltype`) names the layer or `ann.X` in its `TypeError` instead of `mat`.
+
+- `metrics.calculate_auroc` returns NaN with an `UndefinedMetricWarning` for an empty response and prediction, as it does when there are no positives or no negatives, and as `metrics.calculate_aupr` does. It raised an `IndexError`.
+
+- Arguments documented as `float` reject a `bool` and a complex number with a `TypeError`. The checks accepted any number, so e.g. `pct=True` was taken as 1 and a complex number failed later with an unclear error.
+
+- `wilcoxon.wilcoxon_rank_sum_test` returns a float p-value of 1 for a gene with the same value in every cell (e.g. 0 everywhere) and for a group that contains every cell. It returned the int 1, so the lists of p-values mixed ints and floats, and with a single group the dataframe had an int column. The docstring documents this p-value of 1 (as limma's `rankSumTestWithCorrelation`; `scipy.stats.mannwhitneyu` gives NaN there).
+
+[2.1.0]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/saeyslab/nichenetpy/compare/v2.0.0...v2.0.1

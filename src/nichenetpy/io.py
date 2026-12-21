@@ -5,7 +5,9 @@ Each file stores the data together with its row and column names (or gene names)
 names that belong to it. Unlike pickle files, these files only contain names and numbers and don't execute code when
 they are read, so files from other sources are safe to read.
 
-File layout: a sequence of chunks, each preceded by its length in bytes (8-byte big-endian integer).
+File layout: a sequence of chunks, each preceded by its length in bytes (8-byte big-endian integer). Matrix files start
+with a header: a marker, a version byte and the layout of the values (column- or row-major for a ligand-target matrix,
+CSC or CSR for a sparse matrix), so each reader recognizes its own files.
 Names are stored as one UTF-8 chunk, separated by newlines (names can't contain a newline). Matrix values are float64,
 sparse indices int32 and network weights float64, in the machine's native byte order (little-endian on common
 hardware). A network file starts with the size of its gene ids in bytes (8-byte big-endian integer), and stores each
@@ -21,6 +23,7 @@ Size and speed compared with pickle (random data):
 Files written by older versions of NicheNetPy can still be read.
 """
 
+import os
 import struct
 from collections.abc import Iterable, Sequence
 from io import BufferedReader
@@ -40,10 +43,20 @@ _DOUBLE_SIZE = 8
 # 0xFF (that would be a length of more than 2^63 bytes), so both can be read.
 _SPARSE_MARKER = b"\xffNNPYSPM"
 _SPARSE_VERSION = 1
+# ligand-target matrix (dense) files start the same way: a marker, a version byte and the layout of the values (b"F"
+# column-major or b"C" row-major, as numpy's order)
+_DENSE_MARKER = b"\xffNNPYLTM"
+_DENSE_VERSION = 1
+# every marker starts with this byte: a file that starts with it but has an unknown marker, version or format was
+# written by a newer version of NicheNetPy
+_MARKER_START = b"\xff"
+_NEWER_VERSION_HINT = "; it was probably written by a newer version of NicheNetPy, upgrade NicheNetPy to read it"
 
 
 def _write_chunks(
-    filename: str, *chunks: bytes | bytearray | np.ndarray[Any, np.dtype[np.floating | np.integer]], header: bytes = b""
+    filename: str | os.PathLike[str],
+    *chunks: bytes | bytearray | np.ndarray[Any, np.dtype[np.floating | np.integer]],
+    header: bytes = b"",
 ) -> None:
     # write the header and then each chunk preceded by its length in bytes; numpy arrays (1-D and contiguous) are written
     # directly from their memory, without first copying them into a bytes object
@@ -55,12 +68,12 @@ def _write_chunks(
             file.write(chunk)
 
 
-def _encode_names(names: Sequence[str]) -> bytes:
+def _encode_names(names: Sequence[str], arg_name: str) -> bytes:
     # the file formats store gene symbols, a model or network with int gene ids (or combinations of them) can't be written
     for name in names:
         if not isinstance(name, str):
             raise TypeError(
-                f"only gene symbols (str) can be written, got a name of type {type(name).__name__}: {name!r}"
+                f"{arg_name} should contain only gene symbols (str), contained {name!r} of type {type(name).__name__}"
             )
     # the names are separated by newlines, so a name can't contain one
     if any("\n" in name for name in names):
@@ -87,7 +100,7 @@ def _check_names_shape(row_names: list[str], col_names: list[str], shape: tuple[
 
 
 def _read_array(
-    file: BufferedReader, filename: str, dtype: type[np.floating | np.integer] = np.float64
+    file: BufferedReader, filename: str | os.PathLike[str], dtype: type[np.floating | np.integer] = np.float64
 ) -> np.ndarray[Any, np.dtype[np.floating | np.integer]]:
     # read the next chunk into a bytearray: an array on mutable memory is writeable (np.frombuffer on bytes gives a
     # read-only array), without copying the data
@@ -105,7 +118,7 @@ def _decode_names(names: bytes) -> list[str]:
 
 @overload
 def write_ligand_target_matrix(
-    filename: str,
+    filename: str | os.PathLike[str],
     predictor: LigandActivityPredictor[str],
     mat: None = None,
     row_names: None = None,
@@ -116,7 +129,7 @@ def write_ligand_target_matrix(
 
 @overload
 def write_ligand_target_matrix(
-    filename: str,
+    filename: str | os.PathLike[str],
     predictor: None,
     mat: nichenet_matrix,
     row_names: Sequence[str],
@@ -127,7 +140,7 @@ def write_ligand_target_matrix(
 
 @overload
 def write_ligand_target_matrix(
-    filename: str,
+    filename: str | os.PathLike[str],
     predictor: None = None,
     *,
     mat: nichenet_matrix,
@@ -138,7 +151,7 @@ def write_ligand_target_matrix(
 
 
 def write_ligand_target_matrix(
-    filename: str,
+    filename: str | os.PathLike[str],
     predictor: LigandActivityPredictor[str] | None = None,
     mat: nichenet_matrix | None = None,
     row_names: Sequence[str] | None = None,
@@ -150,7 +163,7 @@ def write_ligand_target_matrix(
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         the name of the file to write to
     predictor : LigandActvivityPredictor or None
         the predictor which contains the matrix
@@ -161,7 +174,8 @@ def write_ligand_target_matrix(
     col_names : Sequence of str or None
         the names of the columns
     column_major : bool
-        whether to use column_major or row_major data format
+        whether to store the values column-major or row-major (the file stores which one, `read_ligand_target_matrix`
+        returns a matrix in that layout)
 
     Raises
     ------
@@ -173,43 +187,52 @@ def write_ligand_target_matrix(
         if a name contains a newline character
         if the only name is an empty string (it would be read back as no names)
     """
+    if not isinstance(filename, (str, os.PathLike)):
+        raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     if type(column_major) is not bool:
         raise TypeError(f"column_major should have type bool, was {type(column_major)}")
     if predictor is None:
-        validate_matrix_type(mat, f"expected a nichenet_matrix for mat, got {type(mat)}")
+        validate_matrix_type(mat, f"mat should have type nichenet_matrix, was {type(mat)}", "mat")
+        names_source = ""
     else:
         if not isinstance(predictor, LigandActivityPredictor):
-            raise TypeError(f"expected a LigandActivityPredictor for predictor, got {type(predictor)}")
+            raise TypeError(f"predictor should have type LigandActivityPredictor, was {type(predictor)}")
         mat = predictor.ligand_target_matrix
         row_names = predictor.row_names
-        col_names = predictor.col_names
+        col_names = predictor.col_names  # pyright: ignore[reportAssignmentType] # correct, the argument is replaced by its converted value (pyright keeps the declared type of a parameter)
+        names_source = "predictor."
     row_names = _name_list(row_names, "row_names")
     col_names = _name_list(col_names, "col_names")
-    _check_names_shape(row_names, col_names, mat.shape)  # type: ignore # mat can't be None at this point
+    _check_names_shape(row_names, col_names, mat.shape)  # type: ignore[union-attr] # mat can't be None at this point
     if not isinstance(mat, np.ndarray):
-        mat = mat.toarray(order="F" if column_major else "C")  # type: ignore # mat can't be None at this point
+        mat = mat.toarray(order="F" if column_major else "C")  # type: ignore[union-attr] # mat can't be None at this point
     _write_chunks(
         filename,
-        _encode_names(row_names),
-        _encode_names(col_names),
+        _encode_names(row_names, f"{names_source}row_names"),
+        _encode_names(col_names, f"{names_source}col_names"),
         # the reader assumes float64 data (np.frombuffer default), so other float types are converted
         # ravel returns a view (no copy) if the matrix is already in the requested order
         mat.astype(np.float64, copy=False).ravel(order=("F" if column_major else "C")),
+        header=_DENSE_MARKER + _DENSE_VERSION.to_bytes(1) + (b"F" if column_major else b"C"),
     )
 
 
 def read_ligand_target_matrix(
-    filename: str, column_major: bool = True
+    filename: str | os.PathLike[str], column_major: bool | None = None
 ) -> tuple[np.ndarray[Any, np.dtype[np.floating]], list[str], list[str]]:
     """
     Reads a ligand-target matrix from a file.
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         the name of the file to read from
-    column_major : bool
-        whether to use column_major or row_major data format
+    column_major : bool or None
+        whether the values in the file are column-major or row-major (the layout of the returned matrix too); None
+        takes it from the file. Files written by NicheNetPy 2.1.0 and later store it, so it only needs to be given for
+        an older file written row-major (an older file is read column-major by default, the default of
+        `write_ligand_target_matrix`)
+        Default: None
 
     Returns
     -------
@@ -225,24 +248,59 @@ def read_ligand_target_matrix(
     TypeError
         if the arguments have the wrong type
     ValueError
+        if column_major doesn't match the layout stored in the file
+        if the file contains a sparse matrix (read it with `read_csc_matrix` or `read_csr_matrix`) or has an unknown
+        header, version or layout (a file written by a newer version of NicheNetPy)
         if the file is truncated
+
+    Notes
+    -----
+    NicheNetPy versions before 2.1.0 can't read the files written by 2.1.0 and later (they don't know the header).
     """
-    if type(filename) is not str:
-        raise TypeError(f"filename should have type str, was {type(filename)}")
-    if type(column_major) is not bool:
-        raise TypeError(f"column_major should have type bool, was {type(column_major)}")
+    if not isinstance(filename, (str, os.PathLike)):
+        raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
+    if column_major is not None and type(column_major) is not bool:
+        raise TypeError(f"column_major should have type bool or None, was {type(column_major)}")
     with open(filename, "rb") as file:
-        row_names = file.read(int.from_bytes(file.read(_INT_SIZE)))
+        first = file.read(_INT_SIZE)
+        if first == _SPARSE_MARKER:
+            raise ValueError(f"{filename} contains a sparse matrix, read it with read_csc_matrix or read_csr_matrix")
+        if first == _DENSE_MARKER:
+            version = int.from_bytes(file.read(1))
+            if version != _DENSE_VERSION:
+                raise ValueError(
+                    f"{filename} has ligand-target matrix file version {version}, only {_DENSE_VERSION} can be read"
+                    f"{_NEWER_VERSION_HINT}"
+                )
+            layout = file.read(1)
+            if layout not in (b"F", b"C"):
+                raise ValueError(f"{filename} has an unknown layout {layout!r}{_NEWER_VERSION_HINT}")
+            stored_column_major = layout == b"F"
+            if column_major is not None and column_major != stored_column_major:
+                stored = "column-major" if stored_column_major else "row-major"
+                raise ValueError(
+                    f"{filename} stores the values {stored}, column_major should be {stored_column_major} (or None)"
+                )
+            column_major = stored_column_major
+            first = file.read(_INT_SIZE)
+        elif first[:1] == _MARKER_START:
+            raise ValueError(f"{filename} has an unknown header {first!r}{_NEWER_VERSION_HINT}")
+        elif column_major is None:
+            # a file without a header (written before nichenetpy 2.1.0) doesn't store its layout: column-major, the
+            # default of write_ligand_target_matrix
+            column_major = True
+        # the first 8 bytes after the header (the first 8 of a file without one) are the length of the row names
+        row_names = file.read(int.from_bytes(first))
         col_names = file.read(int.from_bytes(file.read(_INT_SIZE)))
         mat = _read_array(file, filename)
     row_names = _decode_names(row_names)
     col_names = _decode_names(col_names)
     mat = mat.reshape((len(row_names), len(col_names)), order=("F" if column_major else "C"))
-    return (mat, row_names, col_names)  # type: ignore
+    return (mat, row_names, col_names)  # type: ignore[return-value]
 
 
 def write_sparse_matrix(
-    filename: str,
+    filename: str | os.PathLike[str],
     mat: csc_matrix[np.floating] | csr_matrix[np.floating] | csc_array[np.floating] | csr_array[np.floating],
     row_names: Sequence[str],
     col_names: Sequence[str],
@@ -252,7 +310,7 @@ def write_sparse_matrix(
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         the name of the file to write to
     mat : csc_matrix or csr_matrix or csc_array or csr_array
         the sparse matrix (read it back with `read_csc_matrix` for a csc matrix or array, `read_csr_matrix` for a csr
@@ -274,8 +332,8 @@ def write_sparse_matrix(
         if a name contains a newline character
         if the only name is an empty string (it would be read back as no names)
     """
-    if type(filename) is not str:
-        raise TypeError(f"filename should have type str, was {type(filename)}")
+    if not isinstance(filename, (str, os.PathLike)):
+        raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     if not isinstance(mat, (csc_matrix, csr_matrix, csc_array, csr_array)):
         raise TypeError(f"mat should have type csc_matrix, csr_matrix, csc_array or csr_array, was {type(mat)}")
     row_names = _name_list(row_names, "row_names")
@@ -290,8 +348,8 @@ def write_sparse_matrix(
     sparse_format = b"CSC" if isinstance(mat, (csc_matrix, csc_array)) else b"CSR"
     _write_chunks(
         filename,
-        _encode_names(row_names),
-        _encode_names(col_names),
+        _encode_names(row_names, "row_names"),
+        _encode_names(col_names, "col_names"),
         # the reader assumes float64 data (np.frombuffer default), so other float types are converted
         mat.data.astype(np.float64, copy=False),
         mat.indices.astype(np.int32, copy=False),
@@ -301,7 +359,7 @@ def write_sparse_matrix(
 
 
 def _read_sparse_matrix(
-    filename: str, sparse_format: bytes
+    filename: str | os.PathLike[str], sparse_format: bytes
 ) -> tuple[
     np.ndarray[Any, np.dtype[np.float64]],
     np.ndarray[Any, np.dtype[np.integer]],
@@ -311,19 +369,26 @@ def _read_sparse_matrix(
 ]:
     with open(filename, "rb") as file:
         first = file.read(_INT_SIZE)
+        if first == _DENSE_MARKER:
+            raise ValueError(f"{filename} contains a ligand-target matrix, read it with read_ligand_target_matrix")
         if first == _SPARSE_MARKER:
             version = int.from_bytes(file.read(1))
             if version != _SPARSE_VERSION:
                 raise ValueError(
                     f"{filename} has sparse matrix file version {version}, only {_SPARSE_VERSION} can be read"
+                    f"{_NEWER_VERSION_HINT}"
                 )
             stored_format = file.read(3)
             if stored_format not in (b"CSC", b"CSR"):
-                raise ValueError(f"{filename} has an unknown sparse matrix format {stored_format!r}")
+                raise ValueError(
+                    f"{filename} has an unknown sparse matrix format {stored_format!r}{_NEWER_VERSION_HINT}"
+                )
             if stored_format != sparse_format:
                 reader = "read_csr_matrix" if stored_format == b"CSR" else "read_csc_matrix"
                 raise ValueError(f"{filename} contains a {stored_format.decode()} matrix, read it with {reader}")
             first = file.read(_INT_SIZE)
+        elif first[:1] == _MARKER_START:
+            raise ValueError(f"{filename} has an unknown header {first!r}{_NEWER_VERSION_HINT}")
         # a file without a header (as written by nichenetpy 1.x): the format isn't known, the first 8 bytes are the
         # length of the row names
         row_names = file.read(int.from_bytes(first))
@@ -333,36 +398,36 @@ def _read_sparse_matrix(
         indptr = _read_array(file, filename, np.int32)
     row_names = _decode_names(row_names)
     col_names = _decode_names(col_names)
-    return (data, indices, indptr, row_names, col_names)  # type: ignore # the names were decoded to lists of str
+    return (data, indices, indptr, row_names, col_names)  # type: ignore[return-value] # the names were decoded to lists of str
 
 
 @overload
 def read_csc_matrix(
-    filename: str, sparse_array: Literal[True] = True
+    filename: str | os.PathLike[str], sparse_array: Literal[True] = True
 ) -> tuple[csc_array[np.float64], list[str], list[str]]: ...
 
 
 @overload
 def read_csc_matrix(
-    filename: str, sparse_array: Literal[False]
+    filename: str | os.PathLike[str], sparse_array: Literal[False]
 ) -> tuple[csc_matrix[np.float64], list[str], list[str]]: ...
 
 
 @overload
 def read_csc_matrix(
-    filename: str, sparse_array: bool = True
+    filename: str | os.PathLike[str], sparse_array: bool = True
 ) -> tuple[csc_array[np.float64] | csc_matrix[np.float64], list[str], list[str]]: ...
 
 
 def read_csc_matrix(
-    filename: str, sparse_array: bool = True
+    filename: str | os.PathLike[str], sparse_array: bool = True
 ) -> tuple[csc_array[np.float64] | csc_matrix[np.float64], list[str], list[str]]:
     """
     Reads a sparse matrix in compressed sparse column format from a file.
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         the name of the file to read from
     sparse_array : bool
         if True, return a scipy.sparse.csc_array, otherwise a scipy.sparse.csc_matrix (scipy expects to deprecate
@@ -382,11 +447,13 @@ def read_csc_matrix(
     TypeError
         if the arguments have the wrong type
     ValueError
-        if the file contains a matrix in the other format (read it with `read_csr_matrix`) or has an unknown version
+        if the file contains a matrix in the other format (read it with `read_csr_matrix`)
+        if the file has an unknown header, version or format (a file written by a newer version of NicheNetPy)
+        if the file contains a ligand-target matrix (read it with `read_ligand_target_matrix`)
         if the file is truncated
     """
-    if type(filename) is not str:
-        raise TypeError(f"filename should have type str, was {type(filename)}")
+    if not isinstance(filename, (str, os.PathLike)):
+        raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     if type(sparse_array) is not bool:
         raise TypeError(f"sparse_array should have type bool, was {type(sparse_array)}")
     data, indices, indptr, row_names, col_names = _read_sparse_matrix(filename, b"CSC")
@@ -397,31 +464,31 @@ def read_csc_matrix(
 
 @overload
 def read_csr_matrix(
-    filename: str, sparse_array: Literal[True] = True
+    filename: str | os.PathLike[str], sparse_array: Literal[True] = True
 ) -> tuple[csr_array[np.float64], list[str], list[str]]: ...
 
 
 @overload
 def read_csr_matrix(
-    filename: str, sparse_array: Literal[False]
+    filename: str | os.PathLike[str], sparse_array: Literal[False]
 ) -> tuple[csr_matrix[np.float64], list[str], list[str]]: ...
 
 
 @overload
 def read_csr_matrix(
-    filename: str, sparse_array: bool = True
+    filename: str | os.PathLike[str], sparse_array: bool = True
 ) -> tuple[csr_array[np.float64] | csr_matrix[np.float64], list[str], list[str]]: ...
 
 
 def read_csr_matrix(
-    filename: str, sparse_array: bool = True
+    filename: str | os.PathLike[str], sparse_array: bool = True
 ) -> tuple[csr_array[np.float64] | csr_matrix[np.float64], list[str], list[str]]:
     """
     Reads a sparse matrix in compressed sparse row format from a file.
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         the name of the file to read from
     sparse_array : bool
         if True, return a scipy.sparse.csr_array, otherwise a scipy.sparse.csr_matrix (scipy expects to deprecate
@@ -441,11 +508,13 @@ def read_csr_matrix(
     TypeError
         if the arguments have the wrong type
     ValueError
-        if the file contains a matrix in the other format (read it with `read_csc_matrix`) or has an unknown version
+        if the file contains a matrix in the other format (read it with `read_csc_matrix`)
+        if the file has an unknown header, version or format (a file written by a newer version of NicheNetPy)
+        if the file contains a ligand-target matrix (read it with `read_ligand_target_matrix`)
         if the file is truncated
     """
-    if type(filename) is not str:
-        raise TypeError(f"filename should have type str, was {type(filename)}")
+    if not isinstance(filename, (str, os.PathLike)):
+        raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     if type(sparse_array) is not bool:
         raise TypeError(f"sparse_array should have type bool, was {type(sparse_array)}")
     data, indices, indptr, row_names, col_names = _read_sparse_matrix(filename, b"CSR")
@@ -459,13 +528,13 @@ def _id_size(n_names: int) -> int:
     return max(1, ((n_names - 1).bit_length() + 7) // 8)
 
 
-def write_network(filename: str, mapping: Iterable[tuple[str, str]]) -> None:
+def write_network(filename: str | os.PathLike[str], mapping: Iterable[tuple[str, str]]) -> None:
     """
     Writes a network to a file.
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         the name of the file to write to
     mapping : Iterable of tuple[str, str]
         the network connections (iterated once, so e.g. a generator or zip is fine)
@@ -489,12 +558,12 @@ def write_network(filename: str, mapping: Iterable[tuple[str, str]]) -> None:
     0.9 s, read 0.4 s vs write 0.9 s, read 0.6 s), as this function and `read_network` loop over the links in Python.
     Unlike pickle files, these files don't execute code when they are read, so files from other sources are safe to read.
     """
-    if type(filename) is not str:
-        raise TypeError(f"filename should have type str, was {type(filename)}")
+    if not isinstance(filename, (str, os.PathLike)):
+        raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     if isinstance(mapping, str) or not isinstance(mapping, Iterable):
         raise TypeError(f"mapping should be an Iterable of tuple[str, str], was {type(mapping)}")
-    grouped_mapping = {}
-    name2id = {}
+    grouped_mapping: dict[str, list[str]] = {}
+    name2id: dict[str, int] = {}
     for fr, to in mapping:
         if fr in grouped_mapping:
             grouped_mapping[fr].append(to)
@@ -511,16 +580,16 @@ def write_network(filename: str, mapping: Iterable[tuple[str, str]]) -> None:
         data.extend(len(tos).to_bytes(length=_INT_SIZE))
         for to in tos:
             data.extend(name2id[to].to_bytes(length=id_size))
-    _write_chunks(filename, _encode_names(list(name2id)), data, header=id_size.to_bytes(_INT_SIZE))
+    _write_chunks(filename, _encode_names(list(name2id), "mapping"), data, header=id_size.to_bytes(_INT_SIZE))
 
 
-def write_weighted_network(filename: str, mapping: Iterable[tuple[str, str, float]]) -> None:
+def write_weighted_network(filename: str | os.PathLike[str], mapping: Iterable[tuple[str, str, float]]) -> None:
     """
     Writes a weighted network to a file.
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         the name of the file to write to
     mapping : Iterable of tuple[str, str, float]
         the weighted connections of the network (iterated once, so e.g. a generator or zip is fine)
@@ -546,12 +615,12 @@ def write_weighted_network(filename: str, mapping: Iterable[tuple[str, str, floa
     `read_weighted_network` loop over the links in Python. Unlike pickle files, these files don't execute code when they
     are read, so files from other sources are safe to read.
     """
-    if type(filename) is not str:
-        raise TypeError(f"filename should have type str, was {type(filename)}")
+    if not isinstance(filename, (str, os.PathLike)):
+        raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     if isinstance(mapping, str) or not isinstance(mapping, Iterable):
         raise TypeError(f"mapping should be an Iterable of tuple[str, str, float], was {type(mapping)}")
-    grouped_mapping = {}
-    name2id = {}
+    grouped_mapping: dict[str, list[tuple[str, float]]] = {}
+    name2id: dict[str, int] = {}
     for fr, to, w in mapping:
         if fr in grouped_mapping:
             grouped_mapping[fr].append((to, w))
@@ -569,16 +638,16 @@ def write_weighted_network(filename: str, mapping: Iterable[tuple[str, str, floa
         for to, w in group:
             data.extend(name2id[to].to_bytes(length=id_size))
             data.extend(struct.pack("d", w))
-    _write_chunks(filename, _encode_names(list(name2id)), data, header=id_size.to_bytes(_INT_SIZE))
+    _write_chunks(filename, _encode_names(list(name2id), "mapping"), data, header=id_size.to_bytes(_INT_SIZE))
 
 
-def read_network(filename: str) -> list[tuple[str, str]]:
+def read_network(filename: str | os.PathLike[str]) -> list[tuple[str, str]]:
     """
     Reads a network from a file.
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         the name of the file to read from
 
     Returns
@@ -591,8 +660,8 @@ def read_network(filename: str) -> list[tuple[str, str]]:
     TypeError
         if the arguments have the wrong type
     """
-    if type(filename) is not str:
-        raise TypeError(f"filename should have type str, was {type(filename)}")
+    if not isinstance(filename, (str, os.PathLike)):
+        raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     with open(filename, "rb") as file:
         id_size = int.from_bytes(file.read(_INT_SIZE))
         names = file.read(int.from_bytes(file.read(_INT_SIZE)))
@@ -609,16 +678,16 @@ def read_network(filename: str) -> list[tuple[str, str]]:
         for _ in range(k):
             output.append((fr, id2name[int.from_bytes(mapping[i : i + id_size])]))
             i += id_size
-    return output  # type: ignore
+    return output
 
 
-def read_weighted_network(filename: str) -> list[tuple[str, str, float]]:
+def read_weighted_network(filename: str | os.PathLike[str]) -> list[tuple[str, str, float]]:
     """
     Reads a weighted network from a file.
 
     Parameters
     ----------
-    filename : str
+    filename : str or os.PathLike
         the name of the file to read from
 
     Returns
@@ -631,8 +700,8 @@ def read_weighted_network(filename: str) -> list[tuple[str, str, float]]:
     TypeError
         if the arguments have the wrong type
     """
-    if type(filename) is not str:
-        raise TypeError(f"filename should have type str, was {type(filename)}")
+    if not isinstance(filename, (str, os.PathLike)):
+        raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     with open(filename, "rb") as file:
         id_size = int.from_bytes(file.read(_INT_SIZE))
         names = file.read(int.from_bytes(file.read(_INT_SIZE)))
@@ -655,4 +724,4 @@ def read_weighted_network(filename: str) -> list[tuple[str, str, float]]:
                 )
             )
             i += id_size + _DOUBLE_SIZE
-    return output  # type: ignore
+    return output

@@ -411,3 +411,15 @@ def test_ligand_sort_key():
     # ligands are sorted by their members: a combination right after its first member, int ids numerically
     assert sorted({"B", ("A", "B"), "A", ("A", "C")}, key=_ligand_sort_key) == ["A", ("A", "B"), ("A", "C"), "B"]
     assert sorted({10, 2, (2, 10), 1}, key=_ligand_sort_key) == [1, 2, (2, 10), 10]
+
+
+@pytest.mark.parametrize("to_type", [np.asarray, csr_matrix, csc_matrix], ids=["ndarray", "csr", "csc"])
+def test_subset_matrix_empty_and_none(to_type):
+    mat = to_type(np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]))
+    # no indices: an empty axis
+    assert subset_matrix(mat, rows=[]).shape == (0, 3)
+    assert subset_matrix(mat, cols=np.array([], dtype=int)).shape == (2, 0)
+    # neither rows nor cols: the whole matrix
+    res = subset_matrix(mat)
+    assert type(res) is type(mat)
+    np.testing.assert_array_equal(res.toarray() if hasattr(res, "toarray") else res, [[1, 2, 3], [4, 5, 6]])
