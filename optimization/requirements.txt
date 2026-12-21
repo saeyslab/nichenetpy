@@ -1,0 +1,21 @@
+# the packages of the venv for the optimization scripts on the cluster (install_venv.pbs): the newest versions that
+# install together on Python 3.12 (resolved on 2026-12-21), so every venv gets the same packages
+# the dependencies of nichenetpy (with the sknetwork extra)
+adjustText==1.4.0
+anndata==0.13.5
+matplotlib==3.11.2
+networkx==3.7
+numpy==2.5.5
+pandas==3.1.2
+pyCirclize==1.10.1
+scanpy==1.12.6
+scikit-learn==1.10.0
+scikit-network==0.33.5
+scipy==1.18.1
+# the dependencies of the optimization scripts
+joblib==1.6.0
+memory_profiler==0.61.0
+optuna==5.1.0
+optunahub==0.5.0
+requests==2.34.2
+torch==2.16.0
