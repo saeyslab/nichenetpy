@@ -58,9 +58,13 @@ def _ann(with_x=True):
     obs = pd.DataFrame(
         {"celltype": ["S", "S", "R", "R"], "group": ["A", "B", "A", "B"]}, index=["c0", "c1", "c2", "c3"]
     )
-    ann = AnnData(X=data.copy() if with_x else None, obs=obs, layers={"data": data.copy()})
-    ann.var_names = ["g0", "g1", "g2"]
-    return ann
+    # var gives the genes: without X, anndata < 0.12 doesn't take the number of genes from the layers
+    return AnnData(
+        X=data.copy() if with_x else None,
+        obs=obs,
+        var=pd.DataFrame(index=["g0", "g1", "g2"]),
+        layers={"data": data.copy()},
+    )
 
 
 def _predictor():
