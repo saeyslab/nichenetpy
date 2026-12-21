@@ -27,5 +27,5 @@ fi
 python3 -m venv $VENV_NAME
 source $VENV_NAME/bin/activate
 # the pinned versions of optimization/requirements.txt, so every venv gets the same packages
-pip install --no-cache-dir -r $VSC_DATA/nichenetpy/optimization/requirements.txt
+pip install --no-cache-dir -r $VSC_DATA/nichenetpy/requirements.txt
 pip install -e $VSC_DATA/nichenetpy

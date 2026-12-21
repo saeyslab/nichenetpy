@@ -44,6 +44,7 @@ optimization/output
 optimization/tutorial_files
 optimization/check_results
 optimization/run_optimization*.pbs
+optimization/run_optv3_synthetic.pbs
 src/nichenetpy.egg-info/
 .RData
 .Rhistory

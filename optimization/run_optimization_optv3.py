@@ -346,10 +346,11 @@ def run_split(args):
         print(f"warning: the folds are unbalanced, ligands per fold: {fold_ligands}", flush=True)
     out_dir = os.path.dirname(os.path.abspath(args.out))
     os.makedirs(out_dir, exist_ok=True)
-    with open(args.out + "_data.pkl", "wb") as file:
-        pickle.dump(data, file, protocol=pickle.HIGHEST_PROTOCOL)
-    with open(args.out + ".json", "w") as file:
-        json.dump(split, file, indent=1)
+    # the data first: the split (json) is written last, so its existence means both are complete
+    write_atomically(
+        args.out + "_data.pkl", lambda file: pickle.dump(data, file, protocol=pickle.HIGHEST_PROTOCOL), binary=True
+    )
+    write_json(split, args.out + ".json")
     if args.assignment is None:
         # the draft as an assignment file, for the review: one row per dataset, edit the part and pass it to
         # --assignment
@@ -949,6 +950,12 @@ def run_search(args):
             # trials that were running when an earlier run stopped are lost
             for t in study.get_trials(deepcopy=False, states=(TrialState.RUNNING,)):
                 study.tell(t.number, state=TrialState.FAIL)
+            # the baseline model again if it was lost that way: the stopping rule and select need it
+            if not any(
+                t.user_attrs.get("baseline", False)
+                for t in study.get_trials(deepcopy=False, states=(TrialState.COMPLETE, TrialState.WAITING))
+            ):
+                study.enqueue_trial(baseline_params, user_attrs={"baseline": True})
         print(f"{len(databases)} databases, {len(distributions)} parameters, {n_workers} workers, log {log_file}")
         running = {}
         stop = convergence(study, args)
@@ -971,6 +978,9 @@ def run_search(args):
                 except Exception as ex:  # a failed trial is logged as failed, the search goes on
                     print(f"trial {trial.number} failed: {ex!r}", flush=True)
                     study.tell(trial, state=TrialState.FAIL)
+                    if trial.user_attrs.get("baseline", False):
+                        # without the baseline model the search would never stop and select can't use the log
+                        raise RuntimeError(f"the baseline model failed: {ex!r}") from ex
                     continue
                 trial.set_user_attr("ligand_scores", res["ligand_scores"])
                 trial.set_user_attr("origin_values", res["origin_values"])
@@ -1340,10 +1350,19 @@ def run_select(args):
     write_json(out, args.out)
 
 
+def write_atomically(path, write, binary=False):
+    """Write a file through a temporary file and a rename, so that an interruption leaves the whole file or none,
+    never a part of it (an existing output file then means the step finished).
+    """
+    tmp = f"{path}.tmp"
+    with open(tmp, "wb" if binary else "w") as file:
+        write(file)
+    os.replace(tmp, path)
+
+
 def write_json(obj, path):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(path, "w") as file:
-        json.dump(obj, file, indent=1)
+    write_atomically(path, lambda file: json.dump(obj, file, indent=1))
 
 
 # ---------------------------------------------------------------------------------------------------------------------
