@@ -2,7 +2,10 @@
 The report of an optv3 run (run_optimization_optv3.py): the steps after the searches and a PowerPoint presentation
 with the slides of the check_log notebooks (check_log_optv2.ipynb of NicheNetPy-notebooks), from the output of the run
 alone. The single search of the notebook is the final run here (its seeds pooled), and its validation data are the
-held-out folds; two slides on the choice of the settings and the shipping decision follow.
+held-out folds. Added to the notebook's slides: the Pareto set of the final run with the solutions of select (after
+the chosen-solution slide), the held-out folds one by one (after the comparison with NNv2), the parameters of the
+chosen solution per held-out fold and of the final run (after the source weights), two slides on the choice of the
+settings and the shipping decision, and a summary of the searches.
 
 The input is the directory of a run, $VSC_SCRATCH_VO_USER/nichenetpy/optv3/runs/<name>, with the logs of its searches
 in log/ (run_optv3.pbs). Everything else is read from the logs: the scoring units, the seeds, the split, the networks,
@@ -35,6 +38,7 @@ import subprocess
 import sys
 from collections import defaultdict
 from glob import glob
+from itertools import combinations
 
 import matplotlib
 
@@ -109,6 +113,32 @@ def read_run(run_dir, allow_unfinished):
     return {sc: pooled[sc] for sc in order}
 
 
+def search_summary(run):
+    """Per search: its completed trials, whether it stopped, its trials scored 0 on all objectives (no model), its
+    other trials (failed, or running when its job ended), the time from its first start to its last end (with the
+    waits between resubmitted jobs) and the median time of a trial; per pooled search, its searches in order of seed."""
+    summary = {}
+    for scoring, searches in run.items():
+        rows = summary[label_of(scoring)] = []
+        for s in searches:
+            all_trials = s.study.get_trials(deepcopy=False)
+            starts = [t.datetime_start for t in all_trials if t.datetime_start is not None]
+            ends = [t.datetime_complete for t in all_trials if t.datetime_complete is not None]
+            seconds = [t.user_attrs["seconds"] for t in s.trials if "seconds" in t.user_attrs]
+            rows.append(
+                {
+                    "seed": s.seed,
+                    "trials": len(s.trials),
+                    "stopped": s.finished(),
+                    "zero": sum(all(v == 0 for v in t.values) for t in s.trials),
+                    "other": len(all_trials) - len(s.trials),
+                    "hours": (max(ends) - min(starts)).total_seconds() / 3600 if len(ends) > 0 else float("nan"),
+                    "trial_seconds": float(np.median(seconds)) if len(seconds) > 0 else float("nan"),
+                }
+            )
+    return summary
+
+
 def scoring_options(search):
     """The options of score that make it score as the search did (networks, split, datasets, scoring)."""
     config = search.study.user_attrs["scorer_config"]
@@ -135,6 +165,11 @@ def scoring_options(search):
 # ---------------------------------------------------------------------------------------------------------------------
 
 
+def read_json(path):
+    with open(path) as file:
+        return json.load(file)
+
+
 class Steps:
     def __init__(self, run, results_dir, n_process):
         self.run = run
@@ -149,8 +184,7 @@ class Steps:
     def call(self, out, *args):
         if not os.path.exists(out):
             subprocess.run([sys.executable, OPTV3, *args, "--out", out], check=True)
-        with open(out) as file:
-            return json.load(file)
+        return read_json(out)
 
     def select(self, out, scoring, *options):
         logs = [s.path for s in self.run[scoring]]
@@ -221,7 +255,9 @@ def run_procedure(steps, run, reference_weights, gain_fraction, power_target, ev
     gain = ["--gain_fraction", str(gain_fraction), "--power_target", str(power_target)]
     # the check of the margins (before the run in the procedure; here as a record)
     if reference_weights is not None:
-        steps.score(p("reference_training.json"), "training", "--source_weights", reference_weights)
+        out["reference_training"] = steps.score(
+            p("reference_training.json"), "training", "--source_weights", reference_weights
+        )
         steps.score(p("baseline_training.json"), "training")
         out["margin_check"] = steps.compare(
             p("margin_check.json"), [p("reference_training.json")], [p("baseline_training.json")], *gain
@@ -281,6 +317,18 @@ def run_procedure(steps, run, reference_weights, gain_fraction, power_target, ev
         [p(f"reference_{short_of(sc)}_scores.json") for sc in folds] if reference_weights is not None else None
     )
     out["baseline_held_out"] = baseline_files
+    # per held-out fold: the solution with the chosen settings (its training scores and parameters), its scores on the
+    # fold, and those of the baseline and reference models (all computed above)
+    out["per_fold"] = [
+        {
+            "scoring": sc,
+            "selection": read_json(p(f"{short_of(sc)}_{chosen_tag}.json")),
+            "held_out": read_json(p(f"{short_of(sc)}_{chosen_tag}_scores.json")),
+            "baseline": read_json(p(f"baseline_{short_of(sc)}_scores.json")),
+            "reference": read_json(p(f"reference_{short_of(sc)}_scores.json")) if reference_weights is not None else None,
+        }
+        for sc in folds
+    ]
     return out
 
 
@@ -402,6 +450,65 @@ def parameter_grid(title, n):
     return axs
 
 
+def pareto_set_figures(final_searches, procedure, objectives, image_dir):
+    """The Pareto set of the final run, per pair of objectives: all trials (seeds pooled), the Pareto front, and the
+    solutions of select (the near-optimal band, the compromises, the chosen solution) and the baseline and reference
+    models, each with its own symbol; left all trials, right zoomed in on the front."""
+    selection = procedure["final"]
+    _, values, front = pooled_front(final_searches, None)
+    front = np.asarray(front, dtype=np.intp)
+    weights = " / ".join(f"{w:g}" for w in selection["wsf_weights"])
+    # (label, values, style); drawn in this order, so the chosen solution is on top
+    special = [
+        ("baseline model", selection["baseline_model"], {"marker": "^", "color": "black", "markersize": 8}),
+        (
+            "near-optimal band",
+            [t["values"] for t in selection["near_optimal_trials"]],
+            {"marker": "o", "color": "tab:blue", "markersize": 11, "markerfacecolor": "none", "markeredgewidth": 1.5},
+        ),
+        (f"compromise (stress function {weights})", selection["compromise_solution"]["values"],
+         {"marker": "D", "color": "tab:green", "markersize": 8}),
+        ("compromise (equal weights)", selection["equal_weights_compromise"]["values"],
+         {"marker": "s", "color": "tab:purple", "markersize": 7}),
+        (f"chosen: {selection['final']['choice']}", selection["final"]["values"],
+         {"marker": "x", "color": "red", "markersize": 11, "markeredgewidth": 2.5}),
+    ]  # fmt: skip
+    if "reference_training" in procedure:
+        special.insert(1, ("reference model (NNv2, R version)", procedure["reference_training"]["values"],
+                           {"marker": "*", "color": "tab:orange", "markersize": 14}))  # fmt: skip
+    paths = []
+    for a, b in combinations(range(len(objectives)), 2):
+        fig, axs = plt.subplots(1, 2, figsize=(12, 5.5))
+        for ax in axs:
+            ax.plot(values[:, a], values[:, b], ".", color="lightgray", markersize=3, label="all trials (seeds pooled)")
+            order = front[np.argsort(values[front, a])]
+            ax.plot(values[order, a], values[order, b], "o-", color="black", markersize=3, linewidth=0.8,
+                    label="Pareto front")  # fmt: skip
+            for label, vals, style in special:
+                vals = np.array(vals, dtype=np.float64).reshape(-1, len(objectives))
+                ax.plot(vals[:, a], vals[:, b], linestyle="none", label=label, **style)
+            ax.set_xlabel(title_of(objectives[a]))
+            ax.set_ylabel(title_of(objectives[b]))
+        # zoom: the front and the solutions of select (the baseline and reference models can lie far outside)
+        zoomed = np.vstack([values[front]] + [
+            np.array(vals, dtype=np.float64).reshape(-1, len(objectives)) for label, vals, _ in special
+            if not label.startswith(("baseline", "reference"))
+        ])  # fmt: skip
+        for ax_dim, k in ((axs[1].set_xlim, a), (axs[1].set_ylim, b)):
+            low, high = zoomed[:, k].min(), zoomed[:, k].max()
+            pad = max(0.1 * (high - low), 0.002)
+            ax_dim(low - pad, high + pad)
+        axs[0].set_title("all trials")
+        axs[1].set_title("zoomed in on the Pareto front")
+        handles, labels = axs[0].get_legend_handles_labels()
+        fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=4)
+        fig.suptitle("Pareto set of the final run")
+        fig.tight_layout()
+        name = f"pareto_set_final_{file_part_of(objectives[a])}_{file_part_of(objectives[b])}.png"
+        paths.append(savefig(os.path.join(image_dir, name)))
+    return paths
+
+
 def make_figures(run, chosen, procedure, timesteps, objectives, parameter_names, groups, reference_params, image_dir):
     """The figures of the notebook. Its single search is the final run here (its seeds pooled), and its validation
     data are the held-out folds: the solutions of the held-out folds on their folds, pooled over the folds."""
@@ -428,8 +535,8 @@ def make_figures(run, chosen, procedure, timesteps, objectives, parameter_names,
     plt.legend(
         [Patch(color=obj_cm(i / len(objectives))) for i in range(len(objectives))],
         objectives,
-        bbox_to_anchor=(1.25, 1, 0, 0),
-        loc="upper right",
+        bbox_to_anchor=(1.02, 1),
+        loc="upper left",
         borderaxespad=0.0,
     )
     images["iterations"] = savefig(os.path.join(image_dir, "objectives_iterations.png"))
@@ -458,6 +565,9 @@ def make_figures(run, chosen, procedure, timesteps, objectives, parameter_names,
     plt.xticks(*xticks)
     plt.legend(objectives)
     images["chosen"] = savefig(os.path.join(image_dir, "objectives_chosen_solution.png"))
+
+    # the Pareto set of the final run (all its trials, seeds pooled), with the solutions of select
+    images["pareto_set"] = pareto_set_figures(final_searches, procedure, objectives, image_dir)
 
     # objective scores over time compared to NNv2 (R version), on the held-out folds
     def pooled_mean(results):
@@ -507,10 +617,28 @@ def make_figures(run, chosen, procedure, timesteps, objectives, parameter_names,
     axs = parameter_grid("source weights over time", len(parameter_names))
     for i, (name, hist) in enumerate(sws_hist.items()):
         ax = axs[i // 8, i % 8]
-        ax.boxplot(hist, flierprops={"marker": ".", "markersize": 2})
+        # a thick median, and room below 0 and above 1: a box of only 0s or 1s shows as a bar inside the frame
+        ax.boxplot(hist, flierprops={"marker": ".", "markersize": 2}, medianprops={"linewidth": 3})
         ax.set_title(name, fontdict={"fontsize": 9})
-        ax.set_ylim([0, 1])
+        ax.set_ylim([-0.05, 1.05])
     images["distribution"] = savefig(os.path.join(image_dir, "sw_dist_hist.png"))
+
+    # stability: the parameters of the solution of every held-out fold and of the final run (chosen settings)
+    per_fold = [f["selection"]["final"]["normalized_params"] for f in procedure["per_fold"]]
+    final_params = procedure["final"]["final"]["normalized_params"]
+    axs = parameter_grid(
+        f"parameters of the chosen solution: blue dots the held-out folds 0-{len(per_fold) - 1} (left to right), red x the "
+        "final run",
+        len(parameter_names),
+    )
+    for i, name in enumerate(parameter_names):
+        ax = axs[i // 8, i % 8]
+        ax.plot(range(len(per_fold)), [params[name] for params in per_fold], "o", color="tab:blue", markersize=6)
+        ax.plot([len(per_fold)], [final_params[name]], "x", color="red", markersize=9, markeredgewidth=2.5)
+        ax.set_title(name, fontdict={"fontsize": 9})
+        ax.set_xlim(-0.7, len(per_fold) + 0.7)
+        ax.set_ylim([-0.05, 1.05])
+    images["stability"] = savefig(os.path.join(image_dir, "parameters_per_fold.png"))
     return images
 
 
@@ -567,6 +695,94 @@ def text_slide(pres, title, lines, font_size=8):
         paragraph.font.size = Pt(font_size)
 
 
+def table_slide(pres, title, header, rows, widths, font_size=7, note=None):
+    """A slide with a table: the header and the rows (lists of strings), the columns as wide as the relative `widths`
+    (so the cells don't wrap), and an optional note at the bottom of the slide."""
+    slide = pres.slides.add_slide(pres.slide_layouts[6])
+    textbox = add_title(pres, slide, title, font_size=12)
+    width = pres.slide_width - Cm(1)
+    row_height = Pt(font_size * 1.3) + Cm(0.1)
+    shape = slide.shapes.add_table(
+        len(rows) + 1, len(header), Cm(0.5), textbox.height + Cm(0.2), width, row_height * (len(rows) + 1)
+    )
+    table = shape.table
+    for j, w in enumerate(widths):
+        table.columns[j].width = int(width * w / sum(widths))
+    for i, row in enumerate([header, *rows]):
+        table.rows[i].height = row_height
+        for j, text in enumerate(row):
+            cell = table.cell(i, j)
+            cell.text = text
+            cell.margin_top = cell.margin_bottom = Cm(0.03)
+            cell.margin_left = cell.margin_right = Cm(0.08)
+            for paragraph in cell.text_frame.paragraphs:
+                paragraph.font.size = Pt(font_size)
+    if note is not None:
+        box = slide.shapes.add_textbox(Cm(0.5), pres.slide_height - Cm(1.4), width, Cm(1.2))
+        box.vertical_anchor = MSO_ANCHOR.BOTTOM
+        box.text_frame.word_wrap = True
+        box.text_frame.paragraphs[0].text = note
+        box.text_frame.paragraphs[0].font.size = Pt(font_size)
+
+
+def pair(values):
+    return " / ".join(f"{v:.3f}" for v in values)
+
+
+def per_fold_slide(pres, procedure, objectives):
+    """The solution with the chosen settings per held-out fold: its scores on the training data of the fold and on the
+    fold, their difference (the optimism of the selection), the baseline and reference models on the fold, and the
+    sizes of the near-optimal band and the Pareto front; and the mean over the folds."""
+    with_reference = procedure["per_fold"][0]["reference"] is not None
+    header = ["held-out fold", "training", "held-out", "optimism", "baseline", *(["reference"] if with_reference else []),
+              "solution trial", "band / front"]  # fmt: skip
+    rows, numbers = [], []
+    for fold in procedure["per_fold"]:
+        sel = fold["selection"]
+        training = np.array(sel["final"]["values"], dtype=np.float64)
+        held_out = np.array(fold["held_out"]["values"], dtype=np.float64)
+        baseline = np.array(fold["baseline"]["values"], dtype=np.float64)
+        reference = np.array(fold["reference"]["values"], dtype=np.float64) if with_reference else None
+        numbers.append([training, held_out, training - held_out, baseline, *([reference] if with_reference else [])])
+        # the trial of the solution, e.g. "log 2 trial 84" of "medoid (log 2 trial 84)"
+        trial = sel["final"]["choice"].split("(")[-1].rstrip(")")
+        rows.append([fold["scoring"].split(":")[1], *(pair(v) for v in numbers[-1]), trial,
+                     f"{sel['band_size']} / {sel['front_size']}"])  # fmt: skip
+    rows.append(["mean", *(pair(np.mean(column, axis=0)) for column in zip(*numbers, strict=True)), "", ""])
+    widths = [1.4, 2, 2, 2.2, 2, *([2] if with_reference else []), 2, 1.4]
+    note = (
+        f"Scores: {' / '.join(title_of(o) for o in objectives)}. Training: the solution's scores on the training data "
+        "of its search; held-out: on the held-out fold; optimism: training minus held-out (how much the training "
+        "scores of the final run overestimate the scores on new data). The mean is over the folds (slide 'objective "
+        "scores over time' pools the ligands of the folds instead)."
+    )
+    table_slide(pres, "held-out folds: the solution with the chosen settings per fold", header, rows, widths, note=note)
+
+
+def search_slide(pres, summary):
+    """One row per pooled search, each cell with its seeds' values (seed 0 / 1 / ...)."""
+    header = ["search", "trials", "stopped", "scored 0", "not completed", "first start to last end (h)",
+              "median trial (s)"]  # fmt: skip
+    rows = []
+    for search, seeds in summary.items():
+        rows.append([
+            search,
+            " / ".join(str(r["trials"]) for r in seeds),
+            " / ".join("yes" if r["stopped"] else "no" for r in seeds),
+            " / ".join(str(r["zero"]) for r in seeds),
+            " / ".join(str(r["other"]) for r in seeds),
+            " / ".join(f"{r['hours']:.1f}" for r in seeds),
+            " / ".join(f"{r['trial_seconds']:.1f}" for r in seeds),
+        ])  # fmt: skip
+    seeds = " / ".join(str(r["seed"]) for r in next(iter(summary.values())))
+    note = (
+        f"Per cell the searches with seed {seeds}. Stopped: converged, or --max_trials reached. Scored 0: trials "
+        "without a model (0 on all objectives). Not completed: failed, or running when the job ended. The time includes "
+        "the waits between resubmitted jobs."
+    )
+    table_slide(pres, "the searches", header, rows, [1.8, 2.2, 2, 1.8, 1.6, 2.2, 2], note=note)
+
+
 def fmt(x):
     return "nan" if x is None or (isinstance(x, float) and np.isnan(x)) else f"{x:.4f}"
 
@@ -585,7 +801,7 @@ def compare_lines(name, res, objectives):
     return lines
 
 
-def make_presentation(path, images, procedure, objectives):
+def make_presentation(path, images, procedure, objectives, summary):
     pres = Presentation()
     pres.slide_width = Cm(16)
     pres.slide_height = Cm(9)
@@ -594,10 +810,17 @@ def make_presentation(path, images, procedure, objectives):
     rows = 2 if len(objectives) > 2 else 1
     picture_slide(pres, images["boxplots"], rows, "scores for solutions in pareto set per time step")
     picture_slide(pres, [images["chosen"]])
+    # optv3: the Pareto set of the final run, with the special solutions
+    for image in images["pareto_set"]:
+        picture_slide(pres, [image])
     picture_slide(pres, images["compared"], rows, "objective scores over time compared to NNv2 (R version)")
+    # optv3: the held-out folds one by one
+    per_fold_slide(pres, procedure, objectives)
     picture_slide(pres, [images["average"]])
     picture_slide(pres, [images["median"]])
     picture_slide(pres, [images["distribution"]])
+    # optv3: how stable the chosen parameters are across the held-out folds
+    picture_slide(pres, [images["stability"]])
     # optv3: the choice of the settings and the shipping decision
     lines = []
     if "margin_check" in procedure:
@@ -607,7 +830,11 @@ def make_presentation(path, images, procedure, objectives):
             f"{[round(x, 2) for x in pc['margin_in_standard_errors']]}, needed {round(pc['needed_standard_errors'], 2)} "
             f"for a power of {pc['power_target']:.0%}: large enough {pc['margin_large_enough']}"
         )
-    lines += compare_lines("Weights of the stress function: 0.5 / 0.5 vs 0.25 / 0.75", procedure["compare_wsf"], objectives)
+    lines += compare_lines(
+        f"Weights of the stress function: alternative {' / '.join(ALTERNATIVE_WSF)} vs default {' / '.join(DEFAULT_WSF)}",
+        procedure["compare_wsf"],
+        objectives,
+    )
     lines += compare_lines("Solution: plain compromise vs medoid", procedure["compare_solution"], objectives)
     settings = procedure["settings"]
     lines.append(f"Chosen settings: stress function {settings['wsf_weights']}, solution {settings['solution']}")
@@ -622,6 +849,7 @@ def make_presentation(path, images, procedure, objectives):
             f"{o} {[round(v, 4) for v in vs]}" for o, vs in res["origin_values"].items()
         ))
     text_slide(pres, "shipping decision and evaluation", lines)
+    search_slide(pres, summary)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     pres.save(path)
 
@@ -674,7 +902,7 @@ def main():
         os.path.join(report_dir, "images"),
     )  # fmt: skip
     path = os.path.join(report_dir, f"{name}_report.pptx")
-    make_presentation(path, images, procedure, objectives)
+    make_presentation(path, images, procedure, objectives, search_summary(run))
     print(f"decision: {procedure['decision']}; presentation: {path}", flush=True)
 
 
