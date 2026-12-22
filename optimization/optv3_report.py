@@ -8,8 +8,9 @@ held-out folds. The slides follow the procedure, with the notebook's slides in t
    and reference models), the held-out scores over time compared to the reference model (notebook), the shipping
    decision and the evaluation;
 3. the final run: the objectives over time, the Pareto set per time step and the chosen solution over time
-   (notebook), the Pareto set with the solutions of select, the source weights (notebook), and the parameters of the
-   chosen solution per held-out fold and of the final run.
+   (notebook), the Pareto set with the solutions of select, the near-optimal band in units of the tolerance of its
+   test (where it is an area), the source weights (notebook), and the parameters of the chosen solution per held-out
+   fold and of the final run. Trials of the near-optimal band are blue; a special solution in it has a blue border.
 
 The input is the directory of a run, $VSC_SCRATCH_VO_USER/nichenetpy/optv3/runs/<name>, with the logs of its searches
 in log/ (run_optv3.pbs). Everything else is read from the logs: the scoring units, the seeds, the split, the networks,
@@ -55,11 +56,12 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from matplotlib import colormaps as cm  # noqa: E402
-from matplotlib.patches import Patch  # noqa: E402
+from matplotlib.lines import Line2D  # noqa: E402
+from matplotlib.patches import Patch, Rectangle  # noqa: E402
 from pptx import Presentation  # noqa: E402
+from pptx.dml.color import RGBColor  # noqa: E402
 from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN  # noqa: E402
 from pptx.util import Cm, Pt  # noqa: E402
-from scipy.spatial import ConvexHull, QhullError  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_optimization_optv3 as opt  # noqa: E402
@@ -459,72 +461,100 @@ def parameter_grid(title, n):
     return axs
 
 
-def band_outline(points):
-    """The outline of the trials of the near-optimal band in one pair of objectives: their convex hull as a closed
-    line, a line segment if they lie on a line, None for a single point. The band is a set of trials (each passes a
-    test against the compromise solution), not an area: other trials inside the outline need not be in it."""
-    points = np.unique(points, axis=0)
-    if len(points) < 2:
-        return None
-    if len(points) > 2:
-        try:
-            hull = ConvexHull(points)
-            return points[[*hull.vertices, hull.vertices[0]]]
-        except QhullError:  # all on one line
-            pass
-    # the two points furthest apart
-    order = np.lexsort((points[:, 1], points[:, 0]))
-    return points[[order[0], order[-1]]]
+def labelled_trials(searches, selection):
+    """The trials of the pooled search (as pooled_front, all trials) and their labels in select's output, "log k trial
+    n" with k the position of the search's log in the selection's logs."""
+    log_of = {os.path.basename(path): k for k, path in enumerate(selection["logs"])}
+    trials, labels = [], []
+    for j, s in enumerate(searches):
+        for trial in s.trials:
+            if j > 0 and trial.user_attrs.get("baseline", False):
+                continue
+            trials.append(trial)
+            labels.append(f"log {log_of[os.path.basename(s.path)]} trial {trial.number}")
+    return trials, labels
+
+
+def trial_of(choice):
+    """The trial label of a solution of select, e.g. "log 2 trial 84" of "medoid (log 2 trial 84)"; None if the
+    solution is not a trial (the baseline model when no trial dominates it)."""
+    label = choice.split("(")[-1].rstrip(")")
+    return label if label.startswith("log ") else None
+
+
+# the width of the blue border of a special solution in the near-optimal band, in points
+RING = 1.6
+NEAR_OPTIMAL_COLOR = "tab:blue"
+
+
+def special_marker(ax, x, y, marker, color, size, near_optimal):
+    """A special solution: its marker; in the near-optimal band with a blue border inside its outline (the marker in
+    blue at full size and in its own colour on top, smaller), so it is exactly as large as without the border."""
+    if near_optimal:
+        ax.plot(x, y, marker, color=NEAR_OPTIMAL_COLOR, markersize=size, markeredgewidth=0, zorder=4)
+        ax.plot(x, y, marker, color=color, markersize=size - 2 * RING, markeredgewidth=0, zorder=4)
+    else:
+        ax.plot(x, y, marker, color=color, markersize=size, markeredgewidth=0, zorder=4)
+
+
+def legend_marker(marker, color, size):
+    return Line2D([], [], marker=marker, color=color, markersize=size, markeredgewidth=0, linestyle="none")
+
+
+def special_solutions(trials, labels, selection, procedure, objectives, reference_label):
+    """The special solutions: (legend label, values, marker, colour, size, in the near-optimal band); drawn in this
+    order, so the chosen solution is on top. The reference model is not a trial, so not in the band."""
+    band = {t["trial"] for t in selection["near_optimal_trials"]}
+    baseline = [label for trial, label in zip(trials, labels, strict=True) if trial.user_attrs.get("baseline", False)]
+    weights = " / ".join(f"{w:g}" for w in selection["wsf_weights"])
+    special = [("baseline model", selection["baseline_model"], "^", "black", 8, len(baseline) > 0 and baseline[0] in band)]
+    if "reference_training" in procedure:
+        special.append((f"reference model ({reference_label})", procedure["reference_training"]["values"], "*",
+                        "tab:orange", 14, False))  # fmt: skip
+    special += [
+        (f"compromise (stress function {weights})", selection["compromise_solution"]["values"], "D", "tab:green", 8,
+         selection["compromise_solution"]["trial"] in band),
+        ("compromise (equal weights)", selection["equal_weights_compromise"]["values"], "s", "tab:purple", 7,
+         selection["equal_weights_compromise"]["trial"] in band),
+        (f"chosen: {selection['final']['choice']}", selection["final"]["values"], "X", "red", 11,
+         trial_of(selection["final"]["choice"]) in band),
+    ]  # fmt: skip
+    return special
 
 
 def pareto_set_figures(final_searches, procedure, objectives, reference_label, image_dir):
-    """The Pareto set of the final run, per pair of objectives: all trials (seeds pooled), the Pareto front, and the
-    solutions of select (the near-optimal band, the compromises, the chosen solution) and the baseline and reference
-    models, each with its own symbol; left all trials, right zoomed in on the front."""
+    """The Pareto set of the final run, per pair of objectives: all trials (seeds pooled), the Pareto front, the trials
+    of the near-optimal band in blue, and the special solutions (the compromises, the chosen solution, the baseline
+    and reference models), each with its own symbol and with a blue border if it is in the band; left all trials,
+    right zoomed in on the front."""
     selection = procedure["final"]
-    _, values, front = pooled_front(final_searches, None)
-    front = np.asarray(front, dtype=np.intp)
-    weights = " / ".join(f"{w:g}" for w in selection["wsf_weights"])
-    band = [t["values"] for t in selection["near_optimal_trials"]]
-    # (label, values, style); drawn in this order, so the chosen solution is on top
-    special = [
-        ("baseline model", selection["baseline_model"], {"marker": "^", "color": "black", "markersize": 8}),
-        (
-            f"near-optimal band ({len(band)} trials)",
-            band,
-            {"marker": "o", "color": "tab:blue", "markersize": 11, "markerfacecolor": "none", "markeredgewidth": 1.5},
-        ),
-        (f"compromise (stress function {weights})", selection["compromise_solution"]["values"],
-         {"marker": "D", "color": "tab:green", "markersize": 8}),
-        ("compromise (equal weights)", selection["equal_weights_compromise"]["values"],
-         {"marker": "s", "color": "tab:purple", "markersize": 7}),
-        (f"chosen: {selection['final']['choice']}", selection["final"]["values"],
-         {"marker": "x", "color": "red", "markersize": 11, "markeredgewidth": 2.5}),
-    ]  # fmt: skip
-    if "reference_training" in procedure:
-        special.insert(1, (f"reference model ({reference_label})", procedure["reference_training"]["values"],
-                           {"marker": "*", "color": "tab:orange", "markersize": 14}))  # fmt: skip
+    trials, labels = labelled_trials(final_searches, selection)
+    values = np.array([trial.values for trial in trials], dtype=np.float64)
+    front = np.asarray(opt.pareto_front(values), dtype=np.intp)
+    band_labels = {t["trial"] for t in selection["near_optimal_trials"]}
+    band = np.array([label in band_labels for label in labels])
+    on_front = np.zeros(len(trials), dtype=bool)
+    on_front[front] = True
+    special = special_solutions(trials, labels, selection, procedure, objectives, reference_label)
     paths = []
     for a, b in combinations(range(len(objectives)), 2):
         fig, axs = plt.subplots(1, 2, figsize=(12, 5.5))
         for ax in axs:
-            ax.plot(values[:, a], values[:, b], ".", color="lightgray", markersize=3, label="all trials (seeds pooled)")
+            ax.plot(values[:, a], values[:, b], ".", color="lightgray", markersize=3)
             order = front[np.argsort(values[front, a])]
-            ax.plot(values[order, a], values[order, b], "o-", color="black", markersize=3, linewidth=0.8,
-                    label="Pareto front")  # fmt: skip
-            outline = band_outline(np.array(band, dtype=np.float64).reshape(-1, len(objectives))[:, [a, b]])
-            if outline is not None:
-                ax.plot(outline[:, 0], outline[:, 1], "--", color="tab:blue", linewidth=1.8, zorder=3,
-                        label="outline of the near-optimal band")  # fmt: skip
-            for label, vals, style in special:
-                vals = np.array(vals, dtype=np.float64).reshape(-1, len(objectives))
-                ax.plot(vals[:, a], vals[:, b], linestyle="none", label=label, **style)
+            ax.plot(values[order, a], values[order, b], "o-", color="black", markersize=3, linewidth=0.8)
+            # the trials of the band in blue, those on the front as large as the front's dots
+            off = band & ~on_front
+            ax.plot(values[off, a], values[off, b], ".", color=NEAR_OPTIMAL_COLOR, markersize=3, zorder=3)
+            on = band & on_front
+            ax.plot(values[on, a], values[on, b], "o", color=NEAR_OPTIMAL_COLOR, markersize=3, zorder=3)
+            for _, vals, marker, color, size, near_optimal in special:
+                special_marker(ax, vals[a], vals[b], marker, color, size, near_optimal)
             ax.set_xlabel(title_of(objectives[a]))
             ax.set_ylabel(title_of(objectives[b]))
         # zoom: the front and the solutions of select (the baseline and reference models can lie far outside)
-        zoomed = np.vstack([values[front]] + [
-            np.array(vals, dtype=np.float64).reshape(-1, len(objectives)) for label, vals, _ in special
-            if not label.startswith(("baseline", "reference"))
+        zoomed = np.vstack([values[front], values[band]] + [
+            np.array(vals, dtype=np.float64) for label, vals, *_ in special if not label.startswith(("baseline", "reference"))
         ])  # fmt: skip
         for ax_dim, k in ((axs[1].set_xlim, a), (axs[1].set_ylim, b)):
             low, high = zoomed[:, k].min(), zoomed[:, k].max()
@@ -532,11 +562,96 @@ def pareto_set_figures(final_searches, procedure, objectives, reference_label, i
             ax_dim(low - pad, high + pad)
         axs[0].set_title("all trials")
         axs[1].set_title("zoomed in on the Pareto front")
-        handles, labels = axs[0].get_legend_handles_labels()
-        fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=4)
+        handles = [
+            legend_marker("o", "lightgray", 3),
+            Line2D([], [], marker="o", color="black", markersize=3, linewidth=0.8),
+            legend_marker("o", NEAR_OPTIMAL_COLOR, 3),
+            *(legend_marker(marker, color, size) for _, _, marker, color, size, _ in special),
+        ]
+        names = ["all trials (seeds pooled)", "Pareto front", near_optimal_name(selection),
+                 *(label for label, *_ in special)]  # fmt: skip
+        fig.legend(handles, names, loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=4)
         fig.suptitle("Pareto set of the final run")
         fig.tight_layout()
         name = f"pareto_set_final_{file_part_of(objectives[a])}_{file_part_of(objectives[b])}.png"
+        paths.append(savefig(os.path.join(image_dir, name)))
+    return paths
+
+
+def near_optimal_name(selection):
+    n = len(selection["near_optimal_trials"])
+    return f"near-optimal band ({n} trials)"
+
+
+def band_figures(final_searches, procedure, objectives, reference_label, image_dir):
+    """The near-optimal band of the final run, per pair of objectives: per trial and objective the mean of the
+    per-ligand differences with the compromise solution in units of its tolerance sqrt(SE(d)^2 + 2 sigma^2), the test
+    of select (step 3). In these units the band is the area where every objective is at least -1 (exactly for 2
+    objectives; with more, a trial must also pass on the objectives not shown); trials that pass but don't dominate
+    the baseline model (--near_optimal_rule dominate_baseline) are left out of it. Nothing if select was given sigma
+    (it is then not in its output)."""
+    selection = procedure["final"]
+    if "sigma" not in selection:
+        print("warning: no sigma in the selection of the final run: no slide of the near-optimal band", flush=True)
+        return []
+    trials, labels = labelled_trials(final_searches, selection)
+    compromise = trials[labels.index(selection["compromise_solution"]["trial"])]
+    mean, se, _ = opt.paired_differences(trials, compromise.user_attrs["ligand_scores"])
+    sigma = np.asarray(selection["sigma"]["sigma"], dtype=np.float64)
+    z = mean / np.sqrt(se**2 + 2 * sigma**2)
+    band_labels = {t["trial"] for t in selection["near_optimal_trials"]}
+    left_out_labels = set(selection["band_left_out"])
+    band = np.array([label in band_labels for label in labels])
+    left_out = np.array([label in left_out_labels for label in labels])
+    # the test recomputed here gives select's band (a check of the labels and the units)
+    passes = {label for label, zi in zip(labels, z, strict=True) if np.all(zi >= -1)}
+    passes.add(selection["compromise_solution"]["trial"])
+    if passes != band_labels | left_out_labels | {selection["compromise_solution"]["trial"]}:
+        print("warning: the recomputed near-optimal band differs from select's", flush=True)
+    special = [
+        s for s in special_solutions(trials, labels, selection, procedure, objectives, reference_label)
+        if s[0].startswith(("compromise (stress", "chosen"))
+    ]  # fmt: skip
+    # the trials of the compromise and the chosen solution (the same trial with --solution compromise)
+    where = [selection["compromise_solution"]["trial"], trial_of(selection["final"]["choice"])]
+    paths = []
+    for a, b in combinations(range(len(objectives)), 2):
+        fig, ax = plt.subplots(figsize=(7, 6))
+        top = max(1.5, float(np.nanmax(z[band | left_out][:, [a, b]])) + 0.5)
+        lim = (-4.0, top)
+        ax.add_patch(Rectangle((-1, -1), top + 1, top + 1, color=NEAR_OPTIMAL_COLOR, alpha=0.12, linewidth=0))
+        ax.axvline(-1, color=NEAR_OPTIMAL_COLOR, linewidth=1, linestyle="--")
+        ax.axhline(-1, color=NEAR_OPTIMAL_COLOR, linewidth=1, linestyle="--")
+        shown = np.all((z[:, [a, b]] >= lim[0]) & (z[:, [a, b]] <= lim[1]), axis=1)
+        other = shown & ~band & ~left_out
+        ax.plot(z[other, a], z[other, b], ".", color="lightgray", markersize=4)
+        ax.plot(z[left_out, a], z[left_out, b], ".", color="dimgray", markersize=4)
+        ax.plot(z[band, a], z[band, b], ".", color=NEAR_OPTIMAL_COLOR, markersize=4, zorder=3)
+        for (_, _, marker, color, size, near_optimal), label in zip(special, where, strict=True):
+            if label in labels:
+                i = labels.index(label)
+                special_marker(ax, z[i, a], z[i, b], marker, color, size, near_optimal)
+        ax.set_xlim(lim)
+        ax.set_ylim(lim)
+        ax.set_xlabel(f"{title_of(objectives[a])}: (trial - compromise) / tolerance")
+        ax.set_ylabel(f"{title_of(objectives[b])}: (trial - compromise) / tolerance")
+        ax.set_title("near-optimal band of the final run\ntolerance = sqrt(SE(d)^2 + 2 sigma^2) per trial and objective")
+        handles = [
+            Patch(color=NEAR_OPTIMAL_COLOR, alpha=0.12),
+            legend_marker("o", "lightgray", 4),
+            legend_marker("o", NEAR_OPTIMAL_COLOR, 4),
+            *([legend_marker("o", "dimgray", 4)] if left_out.any() else []),
+            *(legend_marker(marker, color, size) for _, _, marker, color, size, _ in special),
+        ]
+        names = [
+            "near-optimal: at least -1 on every objective",
+            f"other trials ({int((~shown).sum())} of {len(trials)} lie outside the view)",
+            near_optimal_name(selection),
+            *(["passes, but doesn't dominate the baseline model"] if left_out.any() else []),
+            *(label for label, *_ in special),
+        ]
+        ax.legend(handles, names, loc="upper center", bbox_to_anchor=(0.5, -0.12), ncol=2, fontsize=8)
+        name = f"near_optimal_band_final_{file_part_of(objectives[a])}_{file_part_of(objectives[b])}.png"
         paths.append(savefig(os.path.join(image_dir, name)))
     return paths
 
@@ -602,6 +717,8 @@ def make_figures(
 
     # the Pareto set of the final run (all its trials, seeds pooled), with the solutions of select
     images["pareto_set"] = pareto_set_figures(final_searches, procedure, objectives, reference_label, image_dir)
+    # the near-optimal band of the final run, in units of the tolerance of select's test
+    images["band"] = band_figures(final_searches, procedure, objectives, reference_label, image_dir)
 
     # objective scores over time compared to the reference model, on the held-out folds
     def pooled_mean(results):
@@ -717,46 +834,101 @@ def picture_slide(pres, paths, rows=1, title=None):
     fit_imgs(pres, [slide.shapes.add_picture(path, 0, 0) for path in paths], rows, textbox)
 
 
-def text_slide(pres, title, lines, font_size=8):
-    slide = pres.slides.add_slide(pres.slide_layouts[6])
-    add_title(pres, slide, title)
-    box = slide.shapes.add_textbox(Cm(0.5), Cm(1.2), pres.slide_width - Cm(1), pres.slide_height - Cm(1.5))
-    frame = box.text_frame
-    frame.word_wrap = True
-    for i, line in enumerate(lines):
-        paragraph = frame.paragraphs[0] if i == 0 else frame.add_paragraph()
-        paragraph.text = line
-        paragraph.font.size = Pt(font_size)
+GREEN = RGBColor(0xC6, 0xEF, 0xCE)
+RED = RGBColor(0xFF, 0xC7, 0xCE)
+HEADING = RGBColor(0x1F, 0x4E, 0x79)
 
 
-def table_slide(pres, title, header, rows, widths, font_size=7, note=None):
-    """A slide with a table: the header and the rows (lists of strings), the columns as wide as the relative `widths`
-    (so the cells don't wrap), and an optional note at the bottom of the slide."""
-    slide = pres.slides.add_slide(pres.slide_layouts[6])
-    textbox = add_title(pres, slide, title, font_size=12)
-    width = pres.slide_width - Cm(1)
-    row_height = Pt(font_size * 1.3) + Cm(0.1)
-    shape = slide.shapes.add_table(
-        len(rows) + 1, len(header), Cm(0.5), textbox.height + Cm(0.2), width, row_height * (len(rows) + 1)
-    )
-    table = shape.table
-    for j, w in enumerate(widths):
-        table.columns[j].width = int(width * w / sum(widths))
+def text_width(text, font_size, bold=False):
+    """The width of a line of text, roughly (the default font's character widths in units of the font size: narrow
+    characters, digits, capitals, other characters), with some slack for where the line breaks between words."""
+    em = sum(
+        0.23 if c == " " else 0.25 if c in ".,:;'!|il" else 0.33 if c in "/()[]-" else 0.51 if c.isdigit()
+        else 0.6 if c.isupper() else 0.47
+        for c in text
+    )  # fmt: skip
+    return Pt(font_size * em * (1.05 if bold else 1.0) * 1.05)
+
+
+def add_table(slide, left, top, width, header, rows, widths, font_size=7, fills=None):
+    """A table at (left, top): the header and the rows (lists of strings), the columns as wide as the relative
+    `widths`, `fills` a {(row, column): colour} of the body cells. Each row is as high as its cell with the most lines
+    (estimated with text_width), so what follows the table can be placed below it. Returns its height."""
+    column_widths = [int(width * w / sum(widths)) for w in widths]
+    margin = Cm(0.08)
+    heights = []
     for i, row in enumerate([header, *rows]):
-        table.rows[i].height = row_height
+        lines = max(
+            max(1, int(np.ceil(text_width(text, font_size, bold=i == 0) / (w - 2 * margin))))
+            for text, w in zip(row, column_widths, strict=True)
+        )
+        heights.append(Pt(font_size * 1.2) * lines + Cm(0.08))
+    table = slide.shapes.add_table(len(rows) + 1, len(header), left, top, width, sum(heights)).table
+    for j, w in enumerate(column_widths):
+        table.columns[j].width = w
+    for i, row in enumerate([header, *rows]):
+        table.rows[i].height = heights[i]
         for j, text in enumerate(row):
             cell = table.cell(i, j)
             cell.text = text
             cell.margin_top = cell.margin_bottom = Cm(0.03)
-            cell.margin_left = cell.margin_right = Cm(0.08)
+            cell.margin_left = cell.margin_right = margin
             for paragraph in cell.text_frame.paragraphs:
                 paragraph.font.size = Pt(font_size)
-    if note is not None:
-        box = slide.shapes.add_textbox(Cm(0.5), pres.slide_height - Cm(1.4), width, Cm(1.2))
+            if i > 0 and fills is not None and (i - 1, j) in fills:
+                cell.fill.solid()
+                cell.fill.fore_color.rgb = fills[(i - 1, j)]
+    return sum(heights)
+
+
+class Flow:
+    """A slide filled from top to bottom: section headings, lines of text and tables, each below the previous."""
+
+    def __init__(self, pres, title):
+        self.pres = pres
+        self.slide = pres.slides.add_slide(pres.slide_layouts[6])
+        self.left = Cm(0.5)
+        self.width = pres.slide_width - Cm(1)
+        self.y = add_title(pres, self.slide, title, font_size=12).height + Cm(0.1)
+
+    def heading(self, text, font_size=8):
+        self.text(text, font_size=font_size, bold=True, color=HEADING, space=Cm(0.02))
+
+    def text(self, text, font_size=7, bold=False, color=None, space=Cm(0.12)):
+        # the height from the number of lines: a character is about 0.5 font size wide
+        per_line = max(1, int(self.width / Pt(font_size * 0.5)))
+        height = Pt(font_size * 1.25) * int(np.ceil(len(text) / per_line)) + Cm(0.1)
+        box = self.slide.shapes.add_textbox(self.left, self.y, self.width, height)
+        frame = box.text_frame
+        frame.word_wrap = True
+        frame.margin_top = frame.margin_bottom = 0
+        paragraph = frame.paragraphs[0]
+        paragraph.text = text
+        paragraph.font.size = Pt(font_size)
+        paragraph.font.bold = bold
+        if color is not None:
+            paragraph.font.color.rgb = color
+        self.y += height + space
+
+    def table(self, header, rows, widths, font_size=7, fills=None):
+        self.y += add_table(self.slide, self.left, self.y, self.width, header, rows, widths, font_size, fills)
+        self.y += Cm(0.1)
+
+    def note(self, text, font_size=7):
+        """A note at the bottom of the slide."""
+        box = self.slide.shapes.add_textbox(self.left, self.pres.slide_height - Cm(1.4), self.width, Cm(1.2))
         box.vertical_anchor = MSO_ANCHOR.BOTTOM
         box.text_frame.word_wrap = True
-        box.text_frame.paragraphs[0].text = note
+        box.text_frame.paragraphs[0].text = text
         box.text_frame.paragraphs[0].font.size = Pt(font_size)
+
+
+def table_slide(pres, title, header, rows, widths, font_size=7, note=None):
+    """A slide with a table, and an optional note at the bottom of the slide."""
+    flow = Flow(pres, title)
+    flow.table(header, rows, widths, font_size)
+    if note is not None:
+        flow.note(note, font_size)
 
 
 def pair(values):
@@ -822,18 +994,88 @@ def fmt(x):
     return "nan" if x is None or (isinstance(x, float) and np.isnan(x)) else f"{x:.4f}"
 
 
-def compare_lines(name, res, objectives):
-    lines = [f"{name} ({res['n_ligands']} ligands):"]
+def short_title(objective):
+    # e.g. "target AUPR (corrected)" of target_aupr_corrected
+    return title_of(objective).replace(" prediction", "")
+
+
+def yes_no(value):
+    return "yes" if value else "no"
+
+
+def interval(bounds):
+    return f"[{fmt(bounds[0])}, {fmt(bounds[1])}]"
+
+
+def compare_section(flow, heading, res, objectives, verdict):
+    """A comparison of compare: per objective the mean of the per-ligand differences, the superiority test (lower
+    bound of the 97.5% interval above 0) and the non-inferiority test (lower bound of the 95% interval above -margin),
+    green if passed and red if not; then the verdict, in bold."""
+    flow.heading(f"{heading} ({res['n_ligands']} ligands)")
+    header = ["objective", "mean difference", "97.5% interval", "superior", "95% interval", "margin", "non-inferior"]
+    rows, fills = [], {}
     for j, objective in enumerate(objectives):
-        lines.append(
-            f"   {objective}: mean difference {fmt(res['mean_difference'][j])}, 97.5% interval "
-            f"[{fmt(res['bootstrap']['ci97_5'][j][0])}, {fmt(res['bootstrap']['ci97_5'][j][1])}] (superior: "
-            f"{res['superior'][j]}), 95% interval [{fmt(res['bootstrap']['ci95'][j][0])}, "
-            f"{fmt(res['bootstrap']['ci95'][j][1])}] vs margin -{fmt(res['margin'][j])} (non-inferior: "
-            f"{res['non_inferior'][j]})"
-        )
-    lines.append(f"   statistically dominates: {res['statistically_dominates']}")
-    return lines
+        rows.append([short_title(objective), fmt(res["mean_difference"][j]), interval(res["bootstrap"]["ci97_5"][j]),
+                     yes_no(res["superior"][j]), interval(res["bootstrap"]["ci95"][j]), f"-{fmt(res['margin'][j])}",
+                     yes_no(res["non_inferior"][j])])  # fmt: skip
+        fills[(j, 3)] = GREEN if res["superior"][j] else RED
+        fills[(j, 6)] = GREEN if res["non_inferior"][j] else RED
+    flow.table(header, rows, [3, 1.6, 2.6, 1.2, 2.6, 1.3, 1.5], fills=fills)
+    flow.text(f"statistically dominates (superior on one objective, non-inferior on all): "
+              f"{yes_no(res['statistically_dominates'])}  →  {verdict}", bold=True)  # fmt: skip
+
+
+def settings_slide(pres, procedure, objectives, reference_label):
+    """The choice of the settings on the held-out folds, one at a time, after the check of the margins."""
+    flow = Flow(pres, "choice of the settings (held-out folds)")
+    if "margin_check" in procedure:
+        check = procedure["margin_check"]
+        pc = check["power_check"]
+        flow.heading(f"check of the margins: reference model ({reference_label}) vs baseline model, all training data")
+        rows = [
+            [short_title(o), f"-{fmt(check['margin'][j])}", f"{pc['margin_in_standard_errors'][j]:.2f}",
+             f"{pc['needed_standard_errors']:.2f}", f"{pc['power_if_exactly_as_good'][j]:.0%}",
+             yes_no(pc["margin_large_enough"][j])]
+            for j, o in enumerate(objectives)
+        ]  # fmt: skip
+        fills = {(j, 5): GREEN if pc["margin_large_enough"][j] else RED for j in range(len(objectives))}
+        flow.table(["objective", "margin", "margin (standard errors)",
+                    f"needed for {pc['power_target']:.0%} power", "power if exactly as good", "large enough"],
+                   rows, [3, 1.6, 3, 2.6, 3, 1.6], fills=fills)  # fmt: skip
+    settings = procedure["settings"]
+    weights = " / ".join(f"{w:g}" for w in settings["wsf_weights"])
+    compare_section(
+        flow,
+        f"weights of the stress function: alternative {' / '.join(ALTERNATIVE_WSF)} vs default {' / '.join(DEFAULT_WSF)}",
+        procedure["compare_wsf"],
+        objectives,
+        f"weights {weights}",
+    )
+    compare_section(flow, "solution: plain compromise vs medoid", procedure["compare_solution"], objectives,
+                    f"solution {settings['solution']}")  # fmt: skip
+
+
+def shipping_slide(pres, procedure, objectives, reference_label):
+    """The shipping decision on the held-out folds, the solution of the final run, and the evaluation."""
+    flow = Flow(pres, "shipping decision and evaluation")
+    compare_section(flow, "the solutions with the chosen settings vs the baseline model (held-out folds)",
+                    procedure["shipping"], objectives, f"DECISION: {procedure['decision']}")  # fmt: skip
+    if "final" in procedure:
+        final = procedure["final"]["final"]
+        flow.heading("solution of the final run")
+        flow.text(f"{final['choice']}; training scores {pair(final['values'])}")
+    evaluation = procedure.get("evaluation", {})
+    if len(evaluation) > 0:
+        flow.heading("evaluation data")
+        origins = list(next(iter(evaluation.values()))["origin_values"])
+        order = [m for m in ("final model", "reference model", "baseline model") if m in evaluation]
+        rows = [
+            [f"{m} ({reference_label})" if m == "reference model" else m, pair(evaluation[m]["values"]),
+             *(pair(evaluation[m]["origin_values"][o]) for o in origins)]
+            for m in order
+        ]  # fmt: skip
+        flow.table(["model", "all", *origins], rows, [3.2] + [2.4] * (len(origins) + 1))
+        flow.text(f"scores: {' / '.join(short_title(o) for o in objectives)}")
 
 
 def make_presentation(path, images, procedure, objectives, summary, reference_label):
@@ -845,45 +1087,18 @@ def make_presentation(path, images, procedure, objectives, summary, reference_la
     rows = 2 if len(objectives) > 2 else 1
     search_slide(pres, summary)
     # the held-out folds: the choice of the settings
-    lines = []
-    if "margin_check" in procedure:
-        pc = procedure["margin_check"]["power_check"]
-        lines.append(
-            f"Check of the margins (reference model, {reference_label}, vs baseline model, all training data): margin "
-            f"in standard errors "
-            f"{[round(x, 2) for x in pc['margin_in_standard_errors']]}, needed {round(pc['needed_standard_errors'], 2)} "
-            f"for a power of {pc['power_target']:.0%}: large enough {pc['margin_large_enough']}"
-        )
-    lines += compare_lines(
-        f"Weights of the stress function: alternative {' / '.join(ALTERNATIVE_WSF)} vs default {' / '.join(DEFAULT_WSF)}",
-        procedure["compare_wsf"],
-        objectives,
-    )
-    lines += compare_lines("Solution: plain compromise vs medoid", procedure["compare_solution"], objectives)
-    settings = procedure["settings"]
-    lines.append(f"Chosen settings: stress function {settings['wsf_weights']}, solution {settings['solution']}")
-    text_slide(pres, "choice of the settings (held-out folds)", lines)
+    settings_slide(pres, procedure, objectives, reference_label)
     # the held-out folds one by one, and pooled over time (notebook)
     per_fold_slide(pres, procedure, objectives, reference_label)
     picture_slide(pres, images["compared"], rows, f"objective scores over time compared to {reference_label}")
     # the shipping decision, and the evaluation
-    lines = compare_lines("Solutions with the chosen settings vs the baseline model", procedure["shipping"], objectives)
-    lines.append(f"DECISION: {procedure['decision']}")
-    if "final" in procedure:
-        final = procedure["final"]["final"]
-        lines.append(f"Solution of the final run: {final['choice']}, training scores {[round(v, 4) for v in final['values']]}")
-    for model, res in procedure.get("evaluation", {}).items():
-        model = f"{model} ({reference_label})" if model == "reference model" else model
-        lines.append(f"Evaluation data, {model}: {[round(v, 4) for v in res['values']]}; per origin " + ", ".join(
-            f"{o} {[round(v, 4) for v in vs]}" for o, vs in res["origin_values"].items()
-        ))
-    text_slide(pres, "shipping decision and evaluation", lines)
+    shipping_slide(pres, procedure, objectives, reference_label)
     # the final run (notebook), with the Pareto set and its special solutions after the chosen solution, and the
     # parameters of the held-out folds' solutions after the source weights
     picture_slide(pres, [images["iterations"]])
     picture_slide(pres, images["boxplots"], rows, "scores for solutions in pareto set per time step")
     picture_slide(pres, [images["chosen"]])
-    for image in images["pareto_set"]:
+    for image in [*images["pareto_set"], *images["band"]]:
         picture_slide(pres, [image])
     picture_slide(pres, [images["average"]])
     picture_slide(pres, [images["median"]])
