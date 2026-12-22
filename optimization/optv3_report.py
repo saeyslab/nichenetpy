@@ -9,8 +9,10 @@ held-out folds. The slides follow the procedure, with the notebook's slides in t
    decision and the evaluation;
 3. the final run: the objectives over time, the Pareto set per time step and the chosen solution over time
    (notebook), the Pareto set with the solutions of select, the near-optimal band in units of the tolerance of its
-   test (where it is an area), the source weights (notebook), and the parameters of the chosen solution per held-out
-   fold and of the final run. Trials of the near-optimal band are blue; a special solution in it has a blue border.
+   test (where it is an area), the parameters over time (per timestep the Pareto front as a box with its median and
+   average, the chosen solution and the reference model), and a table of the parameters of the solution per held-out
+   fold, of the final run and of the reference model. Trials of the near-optimal band are blue; a special solution in
+   it has a blue border.
 
 The input is the directory of a run, $VSC_SCRATCH_VO_USER/nichenetpy/optv3/runs/<name>, with the logs of its searches
 in log/ (run_optv3.pbs). Everything else is read from the logs: the scoring units, the seeds, the split, the networks,
@@ -751,46 +753,111 @@ def make_figures(
     sws_hist = {
         name: [[normalized(trials[f])[name] for f in front] for trials, _, front in fronts] for name in parameter_names
     }
-    for kind, file_name in (("average", "sw_avg_hist.png"), ("median", "sw_median_hist.png")):
-        statistic = np.mean if kind == "average" else np.median
-        axs = parameter_grid(f"{kind} source weights over time compared to {reference_label}", len(parameter_names))
-        for i, (name, hist) in enumerate(sws_hist.items()):
-            ax = axs[i // 8, i % 8]
-            ax.plot([statistic(e) for e in hist])
-            ax.set_title(name, fontdict={"fontsize": 9})
-            ax.set_ylim([-0.02, 1.02])  # with bounds set to (0, 1), extreme values are not properly visible
-            if reference_params is not None and name in reference_params[kind]:
-                ax.hlines(
-                    y=[reference_params[kind][name]], xmin=0, xmax=len(timesteps) - 1, colors=["r"], linestyles=["--"]
-                )
-        images[kind] = savefig(os.path.join(image_dir, file_name))
+    images["parameters_over_time"] = parameters_over_time_figure(
+        sws_hist, [c["select"]["final"]["normalized_params"] for c in final_chosen], reference_params,
+        reference_label, image_dir,
+    )  # fmt: skip
+    # the parameters of the solution of every held-out fold and of the final run (chosen settings)
+    images["parameters_per_fold"] = parameters_per_fold_figure(
+        procedure, parameter_names, reference_params, reference_label, image_dir
+    )
+    return images
 
-    axs = parameter_grid("source weights over time", len(parameter_names))
+
+# colours and symbols of the parameter figures: the chosen solution as in the Pareto set slide, the reference model in
+# its colour there
+REFERENCE_COLOR = "tab:orange"
+
+
+def reference_kinds(reference_params):
+    """The versions of the reference model as (kind in reference_params, line style, label): the average weights (as
+    nichenetr's avg_weight), and the median weights if they differ anywhere (median_weight)."""
+    if reference_params is None:
+        return []
+    average, median = reference_params["average"], reference_params["median"]
+    if average.keys() == median.keys() and all(np.isclose(average[k], median[k]) for k in average):
+        return [("average", "--", "reference model")]
+    return [("average", "--", "reference model (average weights)"), ("median", ":", "reference model (median weights)")]
+
+
+def parameters_over_time_figure(sws_hist, chosen_params, reference_params, reference_label, image_dir):
+    """Per parameter and timestep of the final run: the distribution over the Pareto front (box, thick median), its
+    average (white diamond), the chosen solution (red x), and the reference model (dashed line)."""
+    kinds = reference_kinds(reference_params)
+    axs = parameter_grid("parameters over time (final run)", len(sws_hist))
     for i, (name, hist) in enumerate(sws_hist.items()):
         ax = axs[i // 8, i % 8]
         # a thick median, and room below 0 and above 1: a box of only 0s or 1s shows as a bar inside the frame
-        ax.boxplot(hist, flierprops={"marker": ".", "markersize": 2}, medianprops={"linewidth": 3})
+        ax.boxplot(
+            hist,
+            flierprops={"marker": ".", "markersize": 2},
+            medianprops={"linewidth": 3, "color": "black"},
+            showmeans=True,
+            meanprops={"marker": "D", "markerfacecolor": "white", "markeredgecolor": "black", "markersize": 5},
+        )
+        positions = range(1, len(hist) + 1)
+        ax.plot(positions, [params[name] for params in chosen_params], "x", color="red", markersize=8,
+                markeredgewidth=2, zorder=4)  # fmt: skip
+        for kind, style, _ in kinds:
+            if name in reference_params[kind]:
+                ax.axhline(reference_params[kind][name], color=REFERENCE_COLOR, linestyle=style, linewidth=2, zorder=0)
         ax.set_title(name, fontdict={"fontsize": 9})
         ax.set_ylim([-0.05, 1.05])
-    images["distribution"] = savefig(os.path.join(image_dir, "sw_dist_hist.png"))
+    styles = {style: label for _, style, label in kinds}
+    handles = [
+        Patch(facecolor="white", edgecolor="black"),
+        Line2D([], [], color="black", linewidth=3),
+        Line2D([], [], marker="D", markerfacecolor="white", markeredgecolor="black", linestyle=""),
+        Line2D([], [], marker="x", color="red", markeredgewidth=2, linestyle=""),
+        *(Line2D([], [], color=REFERENCE_COLOR, linestyle=style, linewidth=2) for style in styles),
+    ]
+    labels = [
+        "Pareto front: middle half and whiskers",
+        "Pareto front: median",
+        "Pareto front: average",
+        "chosen solution",
+        *(label.replace("reference model", f"reference model ({reference_label})") for label in styles.values()),
+    ]
+    fig = axs[0, 0].figure
+    fig.legend(handles, labels, loc="center", bbox_to_anchor=(3, 2.11), ncol=len(labels), fontsize=14, frameon=False)
+    fig.text(3, -0.05, "x axis: the timesteps (trials per search) left to right, the last one the end of the search",
+             ha="center", fontsize=14)  # fmt: skip
+    return savefig(os.path.join(image_dir, "parameters_over_time.png"))
 
-    # stability: the parameters of the solution of every held-out fold and of the final run (chosen settings)
-    per_fold = [f["selection"]["final"]["normalized_params"] for f in procedure["per_fold"]]
-    final_params = procedure["final"]["final"]["normalized_params"]
-    axs = parameter_grid(
-        f"parameters of the chosen solution: blue dots the held-out folds 0-{len(per_fold) - 1} (left to right), red x the "
-        "final run",
-        len(parameter_names),
-    )
-    for i, name in enumerate(parameter_names):
-        ax = axs[i // 8, i % 8]
-        ax.plot(range(len(per_fold)), [params[name] for params in per_fold], "o", color="tab:blue", markersize=6)
-        ax.plot([len(per_fold)], [final_params[name]], "x", color="red", markersize=9, markeredgewidth=2.5)
-        ax.set_title(name, fontdict={"fontsize": 9})
-        ax.set_xlim(-0.7, len(per_fold) + 0.7)
-        ax.set_ylim([-0.05, 1.05])
-    images["stability"] = savefig(os.path.join(image_dir, "parameters_per_fold.png"))
-    return images
+
+def parameters_per_fold_figure(procedure, parameter_names, reference_params, reference_label, image_dir):
+    """A table of the parameters (rows) of the solution of each held-out fold, of the final run and of the reference
+    model (columns), the cells coloured by value: how much the solution changes with the training data."""
+    columns = [f"held-out\nfold {k}" for k in range(len(procedure["per_fold"]))]
+    values = [[f["selection"]["final"]["normalized_params"][name] for name in parameter_names]
+              for f in procedure["per_fold"]]  # fmt: skip
+    columns.append("final run")
+    values.append([procedure["final"]["final"]["normalized_params"][name] for name in parameter_names])
+    n_solutions = len(columns)
+    for kind, _, label in reference_kinds(reference_params):
+        columns.append(label.replace("reference model", "reference").replace(" (", "\n("))
+        values.append([reference_params[kind].get(name, np.nan) for name in parameter_names])
+    table = np.array(values, dtype=np.float64).T
+    fig, ax = plt.subplots(figsize=(1.2 * len(columns) + 3, 0.38 * len(parameter_names) + 1.6))
+    image = ax.imshow(table, cmap="Blues", vmin=0, vmax=1, aspect="auto")
+    for (r, c), v in np.ndenumerate(table):
+        if not np.isnan(v):
+            ax.text(c, r, f"{v:.2f}", ha="center", va="center", fontsize=9, color="white" if v > 0.6 else "black")
+    # white lines between the held-out folds, the final run and the reference model
+    for x in (n_solutions - 1.5, n_solutions - 0.5):
+        if x < len(columns) - 0.5:
+            ax.axvline(x, color="white", linewidth=4)
+    ax.set_xticks(range(len(columns)), columns, fontsize=9)
+    ax.xaxis.tick_top()
+    ax.set_yticks(range(len(parameter_names)), parameter_names, fontsize=9)
+    ax.tick_params(length=0)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    fig.colorbar(image, ax=ax, fraction=0.04, pad=0.02, label="value (database weights normalized per group)")
+    reference = f"; reference: the reference model ({reference_label})" if reference_params is not None else ""
+    ax.set_title(f"parameters of the solution per held-out fold and of the final run (chosen settings){reference}",
+                 fontsize=11, pad=40)  # fmt: skip
+    return savefig(os.path.join(image_dir, "parameters_per_fold.png"))
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1100,10 +1167,8 @@ def make_presentation(path, images, procedure, objectives, summary, reference_la
     picture_slide(pres, [images["chosen"]])
     for image in [*images["pareto_set"], *images["band"]]:
         picture_slide(pres, [image])
-    picture_slide(pres, [images["average"]])
-    picture_slide(pres, [images["median"]])
-    picture_slide(pres, [images["distribution"]])
-    picture_slide(pres, [images["stability"]])
+    picture_slide(pres, [images["parameters_over_time"]])
+    picture_slide(pres, [images["parameters_per_fold"]])
     os.makedirs(os.path.dirname(path), exist_ok=True)
     pres.save(path)
 
