@@ -2,10 +2,14 @@
 The report of an optv3 run (run_optimization_optv3.py): the steps after the searches and a PowerPoint presentation
 with the slides of the check_log notebooks (check_log_optv2.ipynb of NicheNetPy-notebooks), from the output of the run
 alone. The single search of the notebook is the final run here (its seeds pooled), and its validation data are the
-held-out folds. Added to the notebook's slides: the Pareto set of the final run with the solutions of select (after
-the chosen-solution slide), the held-out folds one by one (after the comparison with NNv2), the parameters of the
-chosen solution per held-out fold and of the final run (after the source weights), two slides on the choice of the
-settings and the shipping decision, and a summary of the searches.
+held-out folds. The slides follow the procedure, with the notebook's slides in their own order:
+1. the searches: a summary per search (stopped, trials without a model, failed trials, time);
+2. the held-out folds: the choice of the settings, the solution per fold (training and held-out scores, the baseline
+   and reference models), the held-out scores over time compared to NNv2 (notebook), the shipping decision and the
+   evaluation;
+3. the final run: the objectives over time, the Pareto set per time step and the chosen solution over time
+   (notebook), the Pareto set with the solutions of select, the source weights (notebook), and the parameters of the
+   chosen solution per held-out fold and of the final run.
 
 The input is the directory of a run, $VSC_SCRATCH_VO_USER/nichenetpy/optv3/runs/<name>, with the logs of its searches
 in log/ (run_optv3.pbs). Everything else is read from the logs: the scoring units, the seeds, the split, the networks,
@@ -51,6 +55,7 @@ from matplotlib.patches import Patch  # noqa: E402
 from pptx import Presentation  # noqa: E402
 from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN  # noqa: E402
 from pptx.util import Cm, Pt  # noqa: E402
+from scipy.spatial import ConvexHull, QhullError  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_optimization_optv3 as opt  # noqa: E402
@@ -450,6 +455,24 @@ def parameter_grid(title, n):
     return axs
 
 
+def band_outline(points):
+    """The outline of the trials of the near-optimal band in one pair of objectives: their convex hull as a closed
+    line, a line segment if they lie on a line, None for a single point. The band is a set of trials (each passes a
+    test against the compromise solution), not an area: other trials inside the outline need not be in it."""
+    points = np.unique(points, axis=0)
+    if len(points) < 2:
+        return None
+    if len(points) > 2:
+        try:
+            hull = ConvexHull(points)
+            return points[[*hull.vertices, hull.vertices[0]]]
+        except QhullError:  # all on one line
+            pass
+    # the two points furthest apart
+    order = np.lexsort((points[:, 1], points[:, 0]))
+    return points[[order[0], order[-1]]]
+
+
 def pareto_set_figures(final_searches, procedure, objectives, image_dir):
     """The Pareto set of the final run, per pair of objectives: all trials (seeds pooled), the Pareto front, and the
     solutions of select (the near-optimal band, the compromises, the chosen solution) and the baseline and reference
@@ -458,12 +481,13 @@ def pareto_set_figures(final_searches, procedure, objectives, image_dir):
     _, values, front = pooled_front(final_searches, None)
     front = np.asarray(front, dtype=np.intp)
     weights = " / ".join(f"{w:g}" for w in selection["wsf_weights"])
+    band = [t["values"] for t in selection["near_optimal_trials"]]
     # (label, values, style); drawn in this order, so the chosen solution is on top
     special = [
         ("baseline model", selection["baseline_model"], {"marker": "^", "color": "black", "markersize": 8}),
         (
-            "near-optimal band",
-            [t["values"] for t in selection["near_optimal_trials"]],
+            f"near-optimal band ({len(band)} trials)",
+            band,
             {"marker": "o", "color": "tab:blue", "markersize": 11, "markerfacecolor": "none", "markeredgewidth": 1.5},
         ),
         (f"compromise (stress function {weights})", selection["compromise_solution"]["values"],
@@ -484,6 +508,10 @@ def pareto_set_figures(final_searches, procedure, objectives, image_dir):
             order = front[np.argsort(values[front, a])]
             ax.plot(values[order, a], values[order, b], "o-", color="black", markersize=3, linewidth=0.8,
                     label="Pareto front")  # fmt: skip
+            outline = band_outline(np.array(band, dtype=np.float64).reshape(-1, len(objectives))[:, [a, b]])
+            if outline is not None:
+                ax.plot(outline[:, 0], outline[:, 1], "--", color="tab:blue", linewidth=1.8, zorder=3,
+                        label="outline of the near-optimal band")  # fmt: skip
             for label, vals, style in special:
                 vals = np.array(vals, dtype=np.float64).reshape(-1, len(objectives))
                 ax.plot(vals[:, a], vals[:, b], linestyle="none", label=label, **style)
@@ -805,23 +833,11 @@ def make_presentation(path, images, procedure, objectives, summary):
     pres = Presentation()
     pres.slide_width = Cm(16)
     pres.slide_height = Cm(9)
-    # the slides of the notebook
-    picture_slide(pres, [images["iterations"]])
+    # in the order of the procedure: the searches; the held-out folds (the choice of the settings, the folds, the
+    # shipping decision); the final run (the shipped model). The slides of the notebook keep their order.
     rows = 2 if len(objectives) > 2 else 1
-    picture_slide(pres, images["boxplots"], rows, "scores for solutions in pareto set per time step")
-    picture_slide(pres, [images["chosen"]])
-    # optv3: the Pareto set of the final run, with the special solutions
-    for image in images["pareto_set"]:
-        picture_slide(pres, [image])
-    picture_slide(pres, images["compared"], rows, "objective scores over time compared to NNv2 (R version)")
-    # optv3: the held-out folds one by one
-    per_fold_slide(pres, procedure, objectives)
-    picture_slide(pres, [images["average"]])
-    picture_slide(pres, [images["median"]])
-    picture_slide(pres, [images["distribution"]])
-    # optv3: how stable the chosen parameters are across the held-out folds
-    picture_slide(pres, [images["stability"]])
-    # optv3: the choice of the settings and the shipping decision
+    search_slide(pres, summary)
+    # the held-out folds: the choice of the settings
     lines = []
     if "margin_check" in procedure:
         pc = procedure["margin_check"]["power_check"]
@@ -839,6 +855,10 @@ def make_presentation(path, images, procedure, objectives, summary):
     settings = procedure["settings"]
     lines.append(f"Chosen settings: stress function {settings['wsf_weights']}, solution {settings['solution']}")
     text_slide(pres, "choice of the settings (held-out folds)", lines)
+    # the held-out folds one by one, and pooled over time (notebook)
+    per_fold_slide(pres, procedure, objectives)
+    picture_slide(pres, images["compared"], rows, "objective scores over time compared to NNv2 (R version)")
+    # the shipping decision, and the evaluation
     lines = compare_lines("Solutions with the chosen settings vs the baseline model", procedure["shipping"], objectives)
     lines.append(f"DECISION: {procedure['decision']}")
     if "final" in procedure:
@@ -849,7 +869,17 @@ def make_presentation(path, images, procedure, objectives, summary):
             f"{o} {[round(v, 4) for v in vs]}" for o, vs in res["origin_values"].items()
         ))
     text_slide(pres, "shipping decision and evaluation", lines)
-    search_slide(pres, summary)
+    # the final run (notebook), with the Pareto set and its special solutions after the chosen solution, and the
+    # parameters of the held-out folds' solutions after the source weights
+    picture_slide(pres, [images["iterations"]])
+    picture_slide(pres, images["boxplots"], rows, "scores for solutions in pareto set per time step")
+    picture_slide(pres, [images["chosen"]])
+    for image in images["pareto_set"]:
+        picture_slide(pres, [image])
+    picture_slide(pres, [images["average"]])
+    picture_slide(pres, [images["median"]])
+    picture_slide(pres, [images["distribution"]])
+    picture_slide(pres, [images["stability"]])
     os.makedirs(os.path.dirname(path), exist_ok=True)
     pres.save(path)
 
