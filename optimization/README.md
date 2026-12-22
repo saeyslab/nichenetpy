@@ -159,6 +159,15 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
 7. Evaluate the final model and the baseline model once on the evaluation data (`--on evaluation`), at the very end;
    no decision follows from it.
 
+Steps 4 to 7 can also be done in one job, once the searches have finished: `qsub run_optv3_report.pbs` runs
+`optv3_report.py` on the run's directory. It reads everything from the logs, does steps 4 to 7 with fixed file names
+in `$RUN/results` (a step whose output exists is skipped, so the job can be resubmitted), chooses and scores the
+solutions at every 100 trials of each search as well, and makes a PowerPoint presentation with the figures of the
+check_log notebooks of NicheNetPy-notebooks in `$RUN/report` (the only file to copy back). The timesteps are absolute
+numbers of trials, so the presentations of different runs can be compared. nichenetr's model is scored on the
+held-out folds and the evaluation data as a report (`--reference_weights`), and its check of the margins (step 2) is
+recorded with it.
+
 nichenetr's model is not part of the procedure: no choice depends on its scores. It is used twice, with the same
 split and networks: for the check of the margins before the run (step 2), and after the run as a report only (its
 scores must not change which model is shipped; on the NicheNet v2 ligands they are optimistic, since it was fitted
