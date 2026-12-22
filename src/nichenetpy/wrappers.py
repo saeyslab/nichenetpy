@@ -1622,8 +1622,9 @@ def normalize_single_cell_ligand_activities(ligand_activities: pd.DataFrame) -> 
     Returns
     -------
     pandas.DataFrame
-        A dataframe giving the normalized ligand activity scores for single cells.
-        Following columns in the tibble: cell, ligand, pearson, which is the normalized ligand activity value.
+        A dataframe with the cells as index and the ligands as columns: the aupr of each ligand in each cell,
+        normalized per cell with the modified z-score (normalization.scaling_modified_zscore); NaN for a cell and
+        ligand without an activity in ligand_activities.
 
     Raises
     ------

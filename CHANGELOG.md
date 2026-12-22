@@ -423,7 +423,7 @@ and this project adheres to [Semantic Versioning][].
 
 - Ligand-target matrix files written by `io.write_ligand_target_matrix` start with a header that stores whether the values are column-major or row-major, as sparse matrix files do since 2.0.0. `io.read_ligand_target_matrix` takes the layout from the file: its `column_major` defaults to None (from the file; column-major for a file without a header, as before), and a `column_major` that contradicts the file raises a `ValueError` (it silently returned a scrambled matrix). Files without a header (written before 2.1.0) can still be read, but versions before 2.1.0 can't read the new files. A sparse matrix file read with `read_ligand_target_matrix`, or a ligand-target matrix file read with `read_csc_matrix` or `read_csr_matrix`, raises a `ValueError` that names the right reader (the result was a wrong matrix or a numpy error). A matrix file with a header, version or format this version doesn't know raises a `ValueError` saying it was probably written by a newer version of NicheNetPy.
 
-- Faster `prioritization.generate_prioritization_table` (and so `wrappers.run_nichenet` with `get_prioritization_table=True`), about 5 times for 12 cell types and 6,000 ligand-receptor links: the cell type specificity of the ligands and receptors is scaled for all genes at once instead of gene by gene. The results are unchanged.
+- Faster `prioritization.generate_prioritization_table` (and so `wrappers.run_nichenet` with `get_prioritization_table=True`), about 5 times for 12 cell types and 6,000 ligand-receptor links: the cell type specificity of the ligands and receptors is scaled for all genes at once instead of gene by gene. The results are unchanged, except for float32 average expressions (e.g. from `prioritization.get_avg_exp` with a float32 layer): `scaled_avg_exprs_ligand` and `scaled_avg_exprs_receptor` are computed in float64 (they were float32), which changes them by up to about 1e-7 and so `prioritization_score` in its last digits; ties in `prioritization_rank` can then be broken differently.
 
 - Two internal checks that can't fail are removed: the length checks of the trapezoid rule behind the AUPR (`metrics.calculate_aupr`, `metrics.calculate_evaluation_metrics`) and the `TypeError` around the conversion of the matrix to a sparse matrix in `wilcoxon.wilcoxon_rank_sum_test`.
 
@@ -471,6 +471,15 @@ and this project adheres to [Semantic Versioning][].
 
 - `wilcoxon.wilcoxon_rank_sum_test` returns a float p-value of 1 for a gene with the same value in every cell (e.g. 0 everywhere) and for a group that contains every cell. It returned the int 1, so the lists of p-values mixed ints and floats, and with a single group the dataframe had an int column. The docstring documents this p-value of 1 (as limma's `rankSumTestWithCorrelation`; `scipy.stats.mannwhitneyu` gives NaN there).
 
+## [Unreleased]
+
+### Fixed
+
+- Docstrings that didn't match the code: `prioritization.generate_prioritization_table` named the columns `p_val_adapted_*` and `scaled_p_val_adapted_*` (NicheNetR's names), the columns are `pval_adapted_*` and `scaled_pval_adapted_*`; `wrappers.normalize_single_cell_ligand_activities` described columns cell, ligand and pearson, it returns the per-cell normalized aupr with the cells as index and the ligands as columns; `network.Network`, `network.LigandReceptorNetwork` and `network.WeightedNetwork` listed an attribute `mapping`, the attribute is `_mapping`.
+
+- `evaluation.get_single_ligand_importances` and `parameter_optimization.evaluate_model` list all the errors they raise: the `ValueError` for an unknown metric name and the `NotInModelError` for a ligand that isn't in the ligand-target matrix (both), and the `NoTrueSamplesError` for a setting without true targets in the ligand-target matrix (`get_single_ligand_importances`).
+
+[Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.1.0...HEAD
 [2.1.0]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...v2.0.2

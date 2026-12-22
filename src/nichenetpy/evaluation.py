@@ -400,6 +400,12 @@ def get_single_ligand_importances(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if target_evaluation_metrics contains a name that isn't a target prediction evaluation metric
+    nichenetpy.exception.NotInModelError
+        if a ligand of all_ligands is not in the ligand-target matrix
+    nichenetpy.exception.NoTrueSamplesError
+        if the response of a setting has no true target among the genes of the ligand-target matrix (a ValueError)
     """
     _check_iterable(target_evaluation_metrics, "target_evaluation_metrics", "metric names")
     _check_iterable(all_ligands, "all_ligands", "ligands")

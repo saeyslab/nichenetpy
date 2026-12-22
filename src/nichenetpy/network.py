@@ -62,7 +62,7 @@ class Network(Generic[GeneSymbol]):
 
     Attributes
     ----------
-    mapping : list
+    _mapping : list
         list of tuples (from, to), sorted by "from"
     _index : dict
         index for the mapping
@@ -290,7 +290,7 @@ class LigandReceptorNetwork(Network[GeneSymbol]):
 
     Attributes
     ----------
-    mapping : list
+    _mapping : list
         list of tuples (from, to), sorted by "from"
     _index : dict
         index for the mapping
@@ -345,8 +345,8 @@ class WeightedNetwork(Network[GeneSymbol]):
 
     Attributes
     ----------
-    mapping : list
-        sorted list of tuples (from, to, weight)
+    _mapping : list
+        list of tuples (from, to, weight), sorted by "from"
     _index : dict
         index for the mapping
     """

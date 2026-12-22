@@ -127,10 +127,16 @@ def evaluate_model(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if ligand_evaluation_metrics or target_evaluation_metrics contains a name that isn't one of the metrics
+        above
+    nichenetpy.exception.NotInModelError
+        if the ligand-target matrix has a column for a ligand combination of the evaluation data but not for each of
+        its ligands
 
     Notes
     -----
-    When the model can't be evaluated on a golden standard dataset, this particuler dataset is ignored.
+    When the model can't be evaluated on a golden standard dataset, this particular dataset is ignored.
     For instance if the intersection between the genes in the ligand-target matrix and the genes in the
     GS set are genes that aren't expressed then the model can't be evaluated on this GS set.
     """
