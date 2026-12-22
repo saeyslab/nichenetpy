@@ -5,8 +5,8 @@ alone. The single search of the notebook is the final run here (its seeds pooled
 held-out folds. The slides follow the procedure, with the notebook's slides in their own order:
 1. the searches: a summary per search (stopped, trials without a model, failed trials, time);
 2. the held-out folds: the choice of the settings, the solution per fold (training and held-out scores, the baseline
-   and reference models), the held-out scores over time compared to NNv2 (notebook), the shipping decision and the
-   evaluation;
+   and reference models), the held-out scores over time compared to the reference model (notebook), the shipping
+   decision and the evaluation;
 3. the final run: the objectives over time, the Pareto set per time step and the chosen solution over time
    (notebook), the Pareto set with the solutions of select, the source weights (notebook), and the parameters of the
    chosen solution per held-out fold and of the final run.
@@ -28,6 +28,10 @@ results/   the output of select, score and compare (each step is skipped if its 
              final model (only if it is shipped) and of the baseline model on the evaluation data;
            - the model of --reference_weights (nichenetr's) on the held-out folds and the evaluation data, as a report.
 report/    the figures (images/) and the presentation (<name>_report.pptx).
+
+The reference model is not nichenetr's output: this pipeline builds and scores it from the weights of
+--reference_weights and NicheNet v2's hyperparameters, like every other model. The slides name it by --reference_label
+(the notebook's "NNv2 (R version)").
 
 The timesteps are absolute numbers of trials, the same in every run, so the presentations of different runs can be
 compared.
@@ -473,7 +477,7 @@ def band_outline(points):
     return points[[order[0], order[-1]]]
 
 
-def pareto_set_figures(final_searches, procedure, objectives, image_dir):
+def pareto_set_figures(final_searches, procedure, objectives, reference_label, image_dir):
     """The Pareto set of the final run, per pair of objectives: all trials (seeds pooled), the Pareto front, and the
     solutions of select (the near-optimal band, the compromises, the chosen solution) and the baseline and reference
     models, each with its own symbol; left all trials, right zoomed in on the front."""
@@ -498,7 +502,7 @@ def pareto_set_figures(final_searches, procedure, objectives, image_dir):
          {"marker": "x", "color": "red", "markersize": 11, "markeredgewidth": 2.5}),
     ]  # fmt: skip
     if "reference_training" in procedure:
-        special.insert(1, ("reference model (NNv2, R version)", procedure["reference_training"]["values"],
+        special.insert(1, (f"reference model ({reference_label})", procedure["reference_training"]["values"],
                            {"marker": "*", "color": "tab:orange", "markersize": 14}))  # fmt: skip
     paths = []
     for a, b in combinations(range(len(objectives)), 2):
@@ -537,7 +541,9 @@ def pareto_set_figures(final_searches, procedure, objectives, image_dir):
     return paths
 
 
-def make_figures(run, chosen, procedure, timesteps, objectives, parameter_names, groups, reference_params, image_dir):
+def make_figures(
+    run, chosen, procedure, timesteps, objectives, parameter_names, groups, reference_params, reference_label, image_dir
+):
     """The figures of the notebook. Its single search is the final run here (its seeds pooled), and its validation
     data are the held-out folds: the solutions of the held-out folds on their folds, pooled over the folds."""
     images = {}
@@ -595,9 +601,9 @@ def make_figures(run, chosen, procedure, timesteps, objectives, parameter_names,
     images["chosen"] = savefig(os.path.join(image_dir, "objectives_chosen_solution.png"))
 
     # the Pareto set of the final run (all its trials, seeds pooled), with the solutions of select
-    images["pareto_set"] = pareto_set_figures(final_searches, procedure, objectives, image_dir)
+    images["pareto_set"] = pareto_set_figures(final_searches, procedure, objectives, reference_label, image_dir)
 
-    # objective scores over time compared to NNv2 (R version), on the held-out folds
+    # objective scores over time compared to the reference model, on the held-out folds
     def pooled_mean(results):
         ligand_scores = {}
         for res in results:
@@ -618,10 +624,10 @@ def make_figures(run, chosen, procedure, timesteps, objectives, parameter_names,
         plt.title(title_of(objective))
         plt.xticks(*xticks)
         images["compared"].append(
-            savefig(os.path.join(image_dir, "obj_hist_compared_to_NNv2R", f"{file_part_of(objective)}.png"))
+            savefig(os.path.join(image_dir, "obj_hist_compared_to_reference", f"{file_part_of(objective)}.png"))
         )
 
-    # source weights over time compared to NNv2 (R version): the weights of the databases, normalized
+    # source weights over time compared to the reference model: the weights of the databases, normalized
     def normalized(trial):
         return opt.normalize_weights(trial.params, groups)
 
@@ -630,7 +636,7 @@ def make_figures(run, chosen, procedure, timesteps, objectives, parameter_names,
     }
     for kind, file_name in (("average", "sw_avg_hist.png"), ("median", "sw_median_hist.png")):
         statistic = np.mean if kind == "average" else np.median
-        axs = parameter_grid(f"{kind} source weights over time compared to NNv2 (R version)", len(parameter_names))
+        axs = parameter_grid(f"{kind} source weights over time compared to {reference_label}", len(parameter_names))
         for i, (name, hist) in enumerate(sws_hist.items()):
             ax = axs[i // 8, i % 8]
             ax.plot([statistic(e) for e in hist])
@@ -757,7 +763,7 @@ def pair(values):
     return " / ".join(f"{v:.3f}" for v in values)
 
 
-def per_fold_slide(pres, procedure, objectives):
+def per_fold_slide(pres, procedure, objectives, reference_label):
     """The solution with the chosen settings per held-out fold: its scores on the training data of the fold and on the
     fold, their difference (the optimism of the selection), the baseline and reference models on the fold, and the
     sizes of the near-optimal band and the Pareto front; and the mean over the folds."""
@@ -781,8 +787,9 @@ def per_fold_slide(pres, procedure, objectives):
     note = (
         f"Scores: {' / '.join(title_of(o) for o in objectives)}. Training: the solution's scores on the training data "
         "of its search; held-out: on the held-out fold; optimism: training minus held-out (how much the training "
-        "scores of the final run overestimate the scores on new data). The mean is over the folds (slide 'objective "
-        "scores over time' pools the ligands of the folds instead)."
+        "scores of the final run overestimate the scores on new data)"
+        + (f"; reference: the reference model ({reference_label})" if with_reference else "")
+        + ". The mean is over the folds (slide 'objective scores over time' pools the ligands of the folds instead)."
     )
     table_slide(pres, "held-out folds: the solution with the chosen settings per fold", header, rows, widths, note=note)
 
@@ -829,7 +836,7 @@ def compare_lines(name, res, objectives):
     return lines
 
 
-def make_presentation(path, images, procedure, objectives, summary):
+def make_presentation(path, images, procedure, objectives, summary, reference_label):
     pres = Presentation()
     pres.slide_width = Cm(16)
     pres.slide_height = Cm(9)
@@ -842,7 +849,8 @@ def make_presentation(path, images, procedure, objectives, summary):
     if "margin_check" in procedure:
         pc = procedure["margin_check"]["power_check"]
         lines.append(
-            f"Check of the margins (reference model vs baseline model, all training data): margin in standard errors "
+            f"Check of the margins (reference model, {reference_label}, vs baseline model, all training data): margin "
+            f"in standard errors "
             f"{[round(x, 2) for x in pc['margin_in_standard_errors']]}, needed {round(pc['needed_standard_errors'], 2)} "
             f"for a power of {pc['power_target']:.0%}: large enough {pc['margin_large_enough']}"
         )
@@ -856,8 +864,8 @@ def make_presentation(path, images, procedure, objectives, summary):
     lines.append(f"Chosen settings: stress function {settings['wsf_weights']}, solution {settings['solution']}")
     text_slide(pres, "choice of the settings (held-out folds)", lines)
     # the held-out folds one by one, and pooled over time (notebook)
-    per_fold_slide(pres, procedure, objectives)
-    picture_slide(pres, images["compared"], rows, "objective scores over time compared to NNv2 (R version)")
+    per_fold_slide(pres, procedure, objectives, reference_label)
+    picture_slide(pres, images["compared"], rows, f"objective scores over time compared to {reference_label}")
     # the shipping decision, and the evaluation
     lines = compare_lines("Solutions with the chosen settings vs the baseline model", procedure["shipping"], objectives)
     lines.append(f"DECISION: {procedure['decision']}")
@@ -865,6 +873,7 @@ def make_presentation(path, images, procedure, objectives, summary):
         final = procedure["final"]["final"]
         lines.append(f"Solution of the final run: {final['choice']}, training scores {[round(v, 4) for v in final['values']]}")
     for model, res in procedure.get("evaluation", {}).items():
+        model = f"{model} ({reference_label})" if model == "reference model" else model
         lines.append(f"Evaluation data, {model}: {[round(v, 4) for v in res['values']]}; per origin " + ", ".join(
             f"{o} {[round(v, 4) for v in vs]}" for o, vs in res["origin_values"].items()
         ))
@@ -895,6 +904,12 @@ def main():
         help="the source weights of a reference model (nichenetr's optimized_source_weights.csv): the check of the "
         "margins, and a report on the held-out folds and the evaluation data (no choice depends on it)",
         default=None,
+    )
+    parser.add_argument(
+        "--reference_label",
+        help="the name of the reference model on the slides (it is built and scored by this pipeline from the weights "
+        "of --reference_weights, with NicheNet v2's hyperparameters)",
+        default="nichenetr's weights",
     )
     parser.add_argument("--step", help="the timesteps: every this many trials of each search", type=int, default=100)
     parser.add_argument("--n_process", help="worker processes of select (-1: all cores)", type=int, default=-1)
@@ -928,11 +943,11 @@ def main():
     )
     report_dir = os.path.join(run_dir, "report")
     images = make_figures(
-        run, chosen, procedure, timesteps, objectives, parameter_names, groups, reference_params,
+        run, chosen, procedure, timesteps, objectives, parameter_names, groups, reference_params, args.reference_label,
         os.path.join(report_dir, "images"),
     )  # fmt: skip
     path = os.path.join(report_dir, f"{name}_report.pptx")
-    make_presentation(path, images, procedure, objectives, search_summary(run))
+    make_presentation(path, images, procedure, objectives, search_summary(run), args.reference_label)
     print(f"decision: {procedure['decision']}; presentation: {path}", flush=True)
 
 
