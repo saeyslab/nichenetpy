@@ -19,7 +19,7 @@ from scipy.sparse import csc_array, csr_array
 from nichenetpy.ann_utils import subset_ann
 from nichenetpy.evaluation import EvaluationData
 from nichenetpy.exception import NicheNetError, NotInModelError, NoTrueSamplesError
-from nichenetpy.extraction import get_expressed_genes
+from nichenetpy.extraction import get_expressed_genes, get_lfc_celltype
 from nichenetpy.gene_symbol import GeneAliasInfo
 from nichenetpy.io import write_ligand_target_matrix, write_network, write_sparse_matrix, write_weighted_network
 from nichenetpy.metrics import (
@@ -148,6 +148,60 @@ def test_evaluation_data_setitem_value_checks(val, message):
 def test_get_expressed_genes_pct(pct):
     with pytest.raises(ValueError, match=_match(f"pct should be between 0 and 1, was {pct}")):
         get_expressed_genes("R", _ann(), pct=pct, celltype_col="celltype", layer="data")
+
+
+# extraction.get_lfc_celltype
+
+
+def _ann_sender_one_condition():
+    # _ann where the sender S only has cells of group A (the receiver R has cells of A and B)
+    ann = _ann()
+    ann.obs["group"] = ["A", "A", "A", "B"]
+    return ann
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        pytest.param(
+            {"condition_ref": "C"},
+            "condition_ref should be a condition of the cells of 'S' (in obs['group']), was 'C'",
+            id="unknown_condition",
+        ),
+        pytest.param(
+            {"condition_ref": "C", "scanpy_lfc": True},
+            "condition_ref should be a condition of the cells of 'S' (in obs['group']), was 'C'",
+            id="unknown_condition_scanpy",
+        ),
+        pytest.param(
+            {"condition_ref": "A"},
+            "condition_ref should be another condition than condition_oi, both were 'A'",
+            id="same_condition",
+        ),
+        pytest.param({"condition_col": "cond"}, "There is no column 'cond' in the AnnData object", id="unknown_column"),
+    ],
+)
+def test_get_lfc_celltype_value_checks(overrides, message):
+    valid = {
+        "ann": _ann(),
+        "celltype": "S",
+        "condition_col": "group",
+        "condition_oi": "A",
+        "condition_ref": "B",
+        "layer": "data",
+    }
+    with pytest.raises(ValueError, match=_match(message)):
+        _call(get_lfc_celltype, valid, overrides)
+
+
+@pytest.mark.parametrize(
+    ("condition_oi", "condition_ref", "name"), [("A", "B", "condition_ref"), ("B", "A", "condition_oi")]
+)
+def test_get_lfc_celltype_condition_without_cells_of_celltype(condition_oi, condition_ref, name):
+    # B is a condition of the AnnData object, but S has no cells of B: the log fold changes were infinite
+    message = f"{name} should be a condition of the cells of 'S' (in obs['group']), was 'B'"
+    with pytest.raises(ValueError, match=_match(message)):
+        get_lfc_celltype(_ann_sender_one_condition(), "S", "group", condition_oi, condition_ref, "data")
 
 
 # gene_symbol.GeneAliasInfo
@@ -736,6 +790,23 @@ def test_run_nichenet_arguments(wrapper, overrides, message):
             run_nichenet(_ann(), _predictor(), network, "R", "group", "A", "B", **overrides)
         else:
             run_nichenet_cluster_de(_ann(), _predictor(), network, "R", "S", **overrides)
+
+
+def test_run_nichenet_lfc_sender_without_condition():
+    # the sender S has no cells of B: with get_lfc its log fold changes were -inf, it's rejected before the analysis
+    message = "condition_ref should be a condition of the cells of 'S' (in obs['group']), was 'B'"
+    with pytest.raises(ValueError, match=_match(message)):
+        run_nichenet(
+            _ann_sender_one_condition(),
+            _predictor(),
+            LigandReceptorNetwork([("L1", "g0"), ("L2", "g1")]),
+            "R",
+            "group",
+            "A",
+            "B",
+            sender_celltypes=["S"],
+            get_lfc=True,
+        )
 
 
 def test_run_nichenet_cluster_de_geneset():

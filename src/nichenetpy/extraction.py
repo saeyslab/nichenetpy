@@ -146,6 +146,29 @@ def get_weighted_ligand_receptor_links(
     return lr_sig.subset_sep(best_upstream_ligands.intersection({e[0] for e in lr_network}), best_upstream_receptors)
 
 
+def _check_lfc_conditions(
+    ann: AnnData, celltype: str, celltype_col: str, condition_col: str, condition_oi: str, condition_ref: str
+) -> None:
+    # the log fold changes of a cell type compare its cells of condition_oi with its cells of condition_ref, so both
+    # conditions need cells of the cell type (without, the log fold changes are infinite or NaN) and they must differ;
+    # only obs is read, so the check is cheap enough to run for every sender cell type before an analysis
+    if condition_ref == condition_oi:
+        raise ValueError(f"condition_ref should be another condition than condition_oi, both were {condition_oi!r}")
+    for col in (celltype_col, condition_col):
+        if col not in ann.obs.columns:
+            raise ValueError(f"There is no column '{col}' in the AnnData object")
+    in_celltype = ann.obs[celltype_col].to_numpy() == celltype
+    if not in_celltype.any():
+        raise ValueError(f"'{celltype}' not present in the column '{celltype_col}' of the AnnData object")
+    conditions = set(ann.obs[condition_col].to_numpy()[in_celltype].tolist())
+    for name, condition in (("condition_oi", condition_oi), ("condition_ref", condition_ref)):
+        if condition not in conditions:
+            raise ValueError(
+                f"{name} should be a condition of the cells of {celltype!r} (in obs[{condition_col!r}]), was "
+                f"{condition!r}"
+            )
+
+
 def get_lfc_celltype(
     ann: AnnData,
     celltype: str,
@@ -192,6 +215,9 @@ def get_lfc_celltype(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if celltype_col or condition_col isn't a column of ann.obs, celltype has no cells, condition_oi or
+        condition_ref has no cells of celltype, or condition_ref is condition_oi
     """
     if type(ann) is not AnnData:
         raise TypeError(f"ann should be of type AnnData, was {type(ann)}")
@@ -213,6 +239,7 @@ def get_lfc_celltype(
         raise TypeError(f"features should be an Iterable of gene_t (not a str), was {type(features)}")
     if type(scanpy_lfc) is not bool:
         raise TypeError(f"scanpy_lfc should have type bool, was {type(scanpy_lfc)}")
+    _check_lfc_conditions(ann, celltype, celltype_col, condition_col, condition_oi, condition_ref)
     # select celltype of interest
     ann_sender = subset_ann(ann, celltype, layers=[layer], val_col=celltype_col, genes=features)
     if scanpy_lfc:

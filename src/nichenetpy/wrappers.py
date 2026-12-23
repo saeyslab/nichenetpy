@@ -16,7 +16,12 @@ from pycirclize import Circos
 from scipy.stats import fisher_exact
 
 from nichenetpy.ann_utils import subset_ann
-from nichenetpy.extraction import get_expressed_genes, get_lfc_celltype, get_weighted_ligand_receptor_links
+from nichenetpy.extraction import (
+    _check_lfc_conditions,
+    get_expressed_genes,
+    get_lfc_celltype,
+    get_weighted_ligand_receptor_links,
+)
 from nichenetpy.metrics import group_metrics
 from nichenetpy.network import LigandReceptorNetwork, WeightedNetwork
 from nichenetpy.normalization import scaling_modified_zscore
@@ -385,9 +390,12 @@ def run_nichenet(
         if the arguments have the wrong type
     ValueError
         if get_prioritization_table is True and sender_celltypes is not provided, if expression_pct isn't between 0 and
-        1, if ligands_top_n or targets_top_n is negative or if target_evaluation_metric isn't 'aupr', 'aupr_corrected',
-        'auroc' or 'pearson'
+        1, if ligands_top_n or targets_top_n is negative, if target_evaluation_metric isn't 'aupr', 'aupr_corrected',
+        'auroc' or 'pearson', or if get_lfc is True and a cell type of sender_celltypes has no cells of condition_oi or
+        of condition_ref
     """
+    if type(ann) is not AnnData:
+        raise TypeError(f"ann should be of type AnnData, was {type(ann)}")
     _check_common_arguments(
         predictor, lr_network, max_pval_adj, expression_pct, targets_top_n, lfc_denormalize, target_evaluation_metric
     )
@@ -396,6 +404,7 @@ def run_nichenet(
         ("condition_col", condition_col),
         ("condition_oi", condition_oi),
         ("condition_ref", condition_ref),
+        ("celltype_col", celltype_col),
     ):
         if not isinstance(value, str):
             raise TypeError(f"{name} should have type str, was {type(value)}")
@@ -425,6 +434,10 @@ def run_nichenet(
     # checked first, so the analysis doesn't run for nothing
     if get_prioritization_table and sender_celltypes is None:
         raise ValueError("sender_celltypes needs to be provided if get_prioritization_table is True")
+    # the log fold changes compare the conditions within each sender cell type (checked first as well)
+    if get_lfc and sender_celltypes is not None:
+        for celltype in sender_celltypes:
+            _check_lfc_conditions(ann, celltype, celltype_col, condition_col, condition_oi, condition_ref)
     # the results of the steps, each of its own type
     output: dict[str, Any] = {}
     expressed_genes_receiver = set(
