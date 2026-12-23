@@ -9,7 +9,7 @@ from scipy.sparse import csc_array, csc_matrix, csr_array, csr_matrix
 from scipy.stats import pearsonr
 from sklearn.exceptions import UndefinedMetricWarning
 
-from nichenetpy.ann_utils import _subset_layer, subset_ann
+from nichenetpy.ann_utils import _gene2index, _subset_layer, subset_ann
 from nichenetpy.exception import NicheNetError, NoTrueSamplesError
 from nichenetpy.typing import (
     EvalMetric,
@@ -769,7 +769,8 @@ def group_metrics(
     tie_correction : bool
         if True, tie correction is performed through averaging
     features : Iterable of str or None
-        the genes to consider
+        the genes to consider (all genes by default); the result has a row per gene name, so a gene whose name occurs
+        more than once in the var_names can't be considered
     min_abs_lfc : float
         a gene is only tested (and reported) in a comparison if its absolute log fold change is at least this value
         (as logfc.threshold in Seurat's FindMarkers)
@@ -794,6 +795,7 @@ def group_metrics(
     ValueError
         if the arguments are invalid
         if group_oi and group_ref are the same
+        if a gene of features (by default: of the var_names) occurs more than once in the var_names
 
     Notes
     -----
@@ -839,6 +841,8 @@ def group_metrics(
             ann, val=set(ann.obs[groupby][~missing].tolist()), val_col=groupby, layers=[layer], subset_X=False
         )
     if features is None:
+        # every gene: the var_names should be unique
+        _gene2index(ann.var_names, ann.var_names)
         mat = ann.layers[layer]
         genes = ann.var_names
     else:

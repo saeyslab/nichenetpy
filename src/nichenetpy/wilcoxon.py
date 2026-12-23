@@ -11,6 +11,7 @@ from anndata import AnnData
 from scipy.sparse import csc_array, csc_matrix
 from scipy.stats import rankdata, t
 
+from nichenetpy.ann_utils import _gene2index
 from nichenetpy.typing import GeneSymbol, _is_float, nichenet_matrix, validate_matrix_type
 from nichenetpy.utils import subset_matrix
 
@@ -155,7 +156,8 @@ def wilcoxon_rank_sum_test(
     layer : str or None
         the layer of the AnnData object to use
     genes : Sequence of gene_t, numpy.ndarray of gene_t, pandas.Index of gene_t or None
-        if provided, only consider these genes
+        if provided, only consider these genes; a gene whose name occurs more than once in the var_names can't be
+        selected
 
     Returns
     -------
@@ -170,6 +172,7 @@ def wilcoxon_rank_sum_test(
         if the arguments have the wrong type
     ValueError
         if the arguments are invalid
+        if a gene of genes occurs more than once in the var_names
 
     Notes
     -----
@@ -224,7 +227,7 @@ def wilcoxon_rank_sum_test(
         if isinstance(genes, str) or not isinstance(genes, (Sequence, np.ndarray, pd.Index)):
             raise TypeError(f"genes should be a Sequence, numpy.ndarray or pandas.Index of gene_t, was {type(genes)}")
         genes = genes.tolist() if isinstance(genes, (np.ndarray, pd.Index)) else list(genes)
-        gene2index = dict(zip(ann.var_names, range(len(ann.var_names)), strict=True))
+        gene2index = _gene2index(ann.var_names, genes)  # pyright: ignore[reportArgumentType] # correct, genes is a list here (pyright keeps the declared type of a parameter)
         mat = subset_matrix(mat, cols=[gene2index[gene] for gene in genes])  # type: ignore[arg-type] # mat is type checked
     if missing.any():
         mat = subset_matrix(mat, rows=np.flatnonzero(~missing))  # type: ignore[arg-type] # mat is type checked

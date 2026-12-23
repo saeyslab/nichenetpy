@@ -19,6 +19,22 @@ def _as_gene_sequence(genes: Iterable[GeneSymbol]) -> Sequence[GeneSymbol]:
     return list(genes)
 
 
+def _gene2index(var_names: pd.Index[GeneSymbol], genes: Iterable[GeneSymbol]) -> dict[GeneSymbol, int]:
+    # the position of each gene in var_names; a name that occurs more than once in var_names is ambiguous, so a gene of
+    # genes with such a name raises a ValueError (other genes can be selected)
+    gene2index = dict(zip(var_names.tolist(), range(len(var_names)), strict=True))
+    if len(gene2index) < len(var_names):
+        duplicated = set(var_names[var_names.duplicated()].tolist())
+        genes = genes.tolist() if isinstance(genes, (np.ndarray, pd.Index)) else genes
+        ambiguous = sorted({gene for gene in genes if gene in duplicated}, key=str)
+        if len(ambiguous) > 0:
+            raise ValueError(
+                f"the genes {ambiguous} occur more than once in the var_names of the AnnData object (e.g. "
+                "ann.var_names_make_unique() makes them unique)"
+            )
+    return gene2index
+
+
 def _subset_layer(
     ann: AnnData, layer: str, features: Iterable[GeneSymbol], gene2index: dict[GeneSymbol, int] | None = None
 ) -> tuple[nichenet_matrix, Sequence[GeneSymbol]]:
@@ -26,9 +42,9 @@ def _subset_layer(
     validate_matrix_type(
         sel_layer, f"the selected layer should be of type nichenet_matrix, was {type(sel_layer)}", "the selected layer"
     )
-    if gene2index is None:
-        gene2index = dict(zip(ann.var_names, range(len(ann.var_names)), strict=True))
     features = _as_gene_sequence(features)
+    if gene2index is None:
+        gene2index = _gene2index(ann.var_names, features)
     ids = [gene2index[gene] for gene in features]
     return (subset_matrix(sel_layer, cols=ids), features)  # type: ignore[arg-type] # sel_layer is type checked
 
@@ -85,7 +101,7 @@ def subset_ann(
     val : str or Iterable of str or None
         the values to subset by
     genes : Iterable of gene_t or None
-        the genes to select
+        the genes to select; a gene whose name occurs more than once in the var_names can't be selected
     layers : Iterable of str or None
         the layers to subset, if None all layers are subsetted
         layers that aren't subsetted won't be present in the output
@@ -106,6 +122,7 @@ def subset_ann(
         if the arguments have the wrong type
     ValueError
         if the arguments are invalid
+        if a gene of genes occurs more than once in the var_names
     """
     if type(ann) is not AnnData:
         raise TypeError(f"ann should be of type AnnData, was {type(ann)}")
@@ -144,7 +161,7 @@ def subset_ann(
     else:
         # used twice: for the columns and the var_names
         genes = _as_gene_sequence(genes)
-        gene2index = dict(zip(ann.var_names, range(len(ann.var_names)), strict=True))
+        gene2index = _gene2index(ann.var_names, genes)
         try:
             col_ids = [gene2index[gene] for gene in genes]
         except KeyError as error:
@@ -179,7 +196,7 @@ def subset_ann(
     if genes is None:
         output.var_names = ann.var_names
     else:
-        output.var_names = ann.var_names.reindex(genes)[0]
+        output.var_names = pd.Index(genes)
     output.var_names.name = "gene"
     if new_X is not None:
         output.X = new_X
