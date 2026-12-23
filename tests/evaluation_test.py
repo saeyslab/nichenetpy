@@ -7,6 +7,7 @@ Here we test the EvaluationData class.
 from collections import OrderedDict
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from nichenetpy.evaluation import EvaluationData
@@ -20,6 +21,27 @@ def test_empty_evaluation_data_to_dataframe():
     assert df.columns.tolist() == ["name", "from", "response"]
     df = EvaluationData(key_name="key", ligand_name="ligand", de_genes_name="de").to_dataframe()
     assert df.columns.tolist() == ["key", "ligand", "de"]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_evaluation_data_to_dataframe_fields(reverse):
+    # the key, ligand and DE genes columns first, then every other field in the order in which it first occurs, NaN
+    # for a setting without it; the same columns whichever setting comes first
+    settings = [
+        {"response": {"g0": 1}, "from": "L1", "name": "s1"},
+        {"name": "s2", "from": "L2", "response": {"g0": 0}, "source": "GEO", "type": "primary"},
+        {"name": "s3", "type": "secondary", "from": "L3", "response": {"g0": 1}},
+    ]
+    if reverse:
+        settings = settings[::-1]
+    df = EvaluationData(settings).to_dataframe()
+    expected_extra = ["type", "source"] if reverse else ["source", "type"]
+    assert df.columns.tolist() == ["name", "from", "response", *expected_extra]
+    rows = df.set_index("name")
+    assert rows.loc["s1"].isna().tolist() == [False, False, True, True]
+    assert rows.loc["s2", "source"] == "GEO"
+    assert rows.loc["s3", "type"] == "secondary"
+    assert pd.isna(rows.loc["s3", "source"])
 
 
 def test_evaluation_data_dict_subclass():

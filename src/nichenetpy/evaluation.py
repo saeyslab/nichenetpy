@@ -2,6 +2,7 @@ from collections.abc import ItemsView, Iterable, Iterator, KeysView, Sequence, V
 from itertools import chain
 from typing import Any, Generic, Literal, overload
 
+import numpy as np
 import pandas as pd
 
 from nichenetpy.metrics import calculate_evaluation_metrics
@@ -296,18 +297,22 @@ class EvaluationData(Generic[GeneSymbol]):
         Returns
         -------
         pandas.DataFrame
-            the evaluation data as a dataframe (without rows, with the key, ligand and DE genes columns, if there is
-            no evaluation data)
+            the evaluation data as a dataframe: a row per data element, the key, ligand and DE genes columns first,
+            then a column for every other field of the data elements (NaN for a data element without that field), in
+            the order in which they first occur (without rows if there is no evaluation data)
         """
-        if len(self._data) == 0:
-            return pd.DataFrame(columns=[self.key_name, self.ligand_name, self.de_genes_name])
-        # the columns in the order of the fields of the first entry (the order of a set changes between Python processes)
-        keys = list(next(iter(self._data.values())).keys())
-        columns_dct: dict[str, list[Any]] = {k: [] for k in keys}
-        for v in self._data.values():
-            for k in keys:
-                columns_dct[k].append(v[k])
-        return pd.DataFrame(columns_dct)
+        # the key, ligand and DE genes fields first, then the other fields in the order in which they first occur (the
+        # order of a set changes between Python processes)
+        fields = dict.fromkeys(
+            chain(
+                (self._key_name, self._ligand_name, self._de_genes_name),
+                (field for setting in self._data.values() for field in setting),
+            )
+        )
+        return pd.DataFrame(
+            {field: [setting.get(field, np.nan) for setting in self._data.values()] for field in fields},
+            columns=list(fields),
+        )
 
     def get_applicable_evaluation_datasets(
         self, predictor: LigandActivityPredictor[GeneSymbol], combination: bool = True

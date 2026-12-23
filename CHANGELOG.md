@@ -503,6 +503,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `utils.read_matrix_from_csv` returns the column names as written: with the default arguments a column name that occurs more than once was renamed by `pandas.read_csv` (the second "a" became "a.1", or "a.2" when the file has an "a.1"), since 2.0.0. Duplicate names are kept, as with `extract_row_name` or `extract_col_name`, as before 2.0.0 and as the row names; functions that need unique names check them.
 
+- `evaluation.EvaluationData.to_dataframe` has a column for every field of the data elements: the columns were the fields of the first data element, so a field that only a later one has was dropped, and a field that a later one doesn't have raised a `KeyError`. A data element without a field gets NaN in its column. The key, ligand and DE genes columns come first (as without data elements), then the other fields in the order in which they first occur; the columns were in the order of the fields of the first data element.
+
 [Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.1.0...HEAD
 [2.1.0]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3
