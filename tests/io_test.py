@@ -16,9 +16,14 @@ from common import equals_iter, random_string, unique_random_strings
 from scipy.sparse import csc_array, csr_array
 
 from nichenetpy.io import (
+    _DENSE_MARKER,
+    _DENSE_VERSION,
+    _write_chunks,
     read_csc_matrix,
     read_csr_matrix,
     read_ligand_target_matrix,
+    read_network,
+    read_weighted_network,
     write_ligand_target_matrix,
     write_network,
     write_sparse_matrix,
@@ -93,6 +98,57 @@ def test_read_truncated_file(tmp_path, sparse):
         file.write(content[:-4])
     with pytest.raises(ValueError, match="is truncated"):
         read_csc_matrix(filename) if sparse else read_ligand_target_matrix(filename)
+
+
+_TRUNCATION_CASES = {
+    "dense": (
+        lambda f: write_ligand_target_matrix(
+            f, mat=np.arange(6.0).reshape(2, 3), row_names=["r1", "r2"], col_names=["c1", "c2", "c3"]
+        ),
+        read_ligand_target_matrix,
+    ),
+    "csc": (
+        lambda f: write_sparse_matrix(f, csc_array(np.eye(3)), ["r1", "r2", "r3"], ["c1", "c2", "c3"]),
+        read_csc_matrix,
+    ),
+    "csr": (
+        lambda f: write_sparse_matrix(f, csr_array(np.eye(3)), ["r1", "r2", "r3"], ["c1", "c2", "c3"]),
+        read_csr_matrix,
+    ),
+    "network": (lambda f: write_network(f, [("a", "b"), ("a", "c"), ("d", "b")]), read_network),
+    "weighted_network": (
+        lambda f: write_weighted_network(f, [("a", "b", 0.5), ("a", "c", 1.0), ("d", "b", 2.0)]),
+        read_weighted_network,
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", list(_TRUNCATION_CASES))
+def test_read_file_truncated_anywhere(tmp_path, kind):
+    # a file cut off at any byte (in the header, a length, the names, the values or the links) raises a ValueError;
+    # file.read returns fewer bytes at the end of a file, which gave an empty or partial matrix, a network without its
+    # last links or with a wrong last link, or another error
+    write, read = _TRUNCATION_CASES[kind]
+    filename = str(tmp_path / "full.bin")
+    write(filename)
+    with open(filename, "rb") as file:
+        content = file.read()
+    read(filename)
+    cut = str(tmp_path / "cut.bin")
+    for size in range(len(content)):
+        with open(cut, "wb") as file:
+            file.write(content[:size])
+        with pytest.raises(ValueError, match="is truncated"):
+            read(cut)
+
+
+def test_read_ligand_target_matrix_values_not_matching_names(tmp_path):
+    # 3 values for 2 row names and 2 column names
+    filename = str(tmp_path / "corrupt.bin")
+    header = _DENSE_MARKER + bytes([_DENSE_VERSION]) + b"F"
+    _write_chunks(filename, b"g1\ng2", b"L1\nL2", np.array([0.1, 0.2, 0.3]), header=header)
+    with pytest.raises(ValueError, match="has 3 values for 2 rows and 2 columns"):
+        read_ligand_target_matrix(filename)
 
 
 def test_write_single_empty_name(tmp_path):

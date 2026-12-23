@@ -99,15 +99,33 @@ def _check_names_shape(row_names: list[str], col_names: list[str], shape: tuple[
         )
 
 
+def _check_remaining(file: BufferedReader, size: int, filename: str | os.PathLike[str]) -> None:
+    # the file has at least size bytes left; file.read returns fewer bytes at the end of a file without an error, so a
+    # truncated file would give a length of 0 or a part that is cut off (and a corrupt length isn't allocated first)
+    if size > os.fstat(file.fileno()).st_size - file.tell():
+        raise ValueError(f"{filename} is truncated")
+
+
+def _read_exact(file: BufferedReader, size: int, filename: str | os.PathLike[str]) -> bytes:
+    # the next size bytes of the file
+    _check_remaining(file, size, filename)
+    return file.read(size)
+
+
+def _read_chunk(file: BufferedReader, filename: str | os.PathLike[str]) -> bytes:
+    # the next chunk: its length in bytes, then the chunk
+    return _read_exact(file, int.from_bytes(_read_exact(file, _INT_SIZE, filename)), filename)
+
+
 def _read_array(
     file: BufferedReader, filename: str | os.PathLike[str], dtype: type[np.floating | np.integer] = np.float64
 ) -> np.ndarray[Any, np.dtype[np.floating | np.integer]]:
     # read the next chunk into a bytearray: an array on mutable memory is writeable (np.frombuffer on bytes gives a
     # read-only array), without copying the data
-    buffer = bytearray(int.from_bytes(file.read(_INT_SIZE)))
-    # readinto fills the buffer with what is left of the file, so the rest of a truncated file's buffer would stay 0
-    if file.readinto(buffer) != len(buffer):
-        raise ValueError(f"{filename} is truncated")
+    size = int.from_bytes(_read_exact(file, _INT_SIZE, filename))
+    _check_remaining(file, size, filename)
+    buffer = bytearray(size)
+    file.readinto(buffer)
     return np.frombuffer(buffer, dtype=dtype)
 
 
@@ -251,7 +269,7 @@ def read_ligand_target_matrix(
         if column_major doesn't match the layout stored in the file
         if the file contains a sparse matrix (read it with `read_csc_matrix` or `read_csr_matrix`) or has an unknown
         header, version or layout (a file written by a newer version of NicheNetPy)
-        if the file is truncated
+        if the file is truncated or its number of values doesn't match its names
 
     Notes
     -----
@@ -262,17 +280,17 @@ def read_ligand_target_matrix(
     if column_major is not None and type(column_major) is not bool:
         raise TypeError(f"column_major should have type bool or None, was {type(column_major)}")
     with open(filename, "rb") as file:
-        first = file.read(_INT_SIZE)
+        first = _read_exact(file, _INT_SIZE, filename)
         if first == _SPARSE_MARKER:
             raise ValueError(f"{filename} contains a sparse matrix, read it with read_csc_matrix or read_csr_matrix")
         if first == _DENSE_MARKER:
-            version = int.from_bytes(file.read(1))
+            version = int.from_bytes(_read_exact(file, 1, filename))
             if version != _DENSE_VERSION:
                 raise ValueError(
                     f"{filename} has ligand-target matrix file version {version}, only {_DENSE_VERSION} can be read"
                     f"{_NEWER_VERSION_HINT}"
                 )
-            layout = file.read(1)
+            layout = _read_exact(file, 1, filename)
             if layout not in (b"F", b"C"):
                 raise ValueError(f"{filename} has an unknown layout {layout!r}{_NEWER_VERSION_HINT}")
             stored_column_major = layout == b"F"
@@ -282,7 +300,7 @@ def read_ligand_target_matrix(
                     f"{filename} stores the values {stored}, column_major should be {stored_column_major} (or None)"
                 )
             column_major = stored_column_major
-            first = file.read(_INT_SIZE)
+            first = _read_exact(file, _INT_SIZE, filename)
         elif first[:1] == _MARKER_START:
             raise ValueError(f"{filename} has an unknown header {first!r}{_NEWER_VERSION_HINT}")
         elif column_major is None:
@@ -290,11 +308,15 @@ def read_ligand_target_matrix(
             # default of write_ligand_target_matrix
             column_major = True
         # the first 8 bytes after the header (the first 8 of a file without one) are the length of the row names
-        row_names = file.read(int.from_bytes(first))
-        col_names = file.read(int.from_bytes(file.read(_INT_SIZE)))
+        row_names = _read_exact(file, int.from_bytes(first), filename)
+        col_names = _read_chunk(file, filename)
         mat = _read_array(file, filename)
     row_names = _decode_names(row_names)
     col_names = _decode_names(col_names)
+    if mat.size != len(row_names) * len(col_names):
+        raise ValueError(
+            f"{filename} is corrupt: it has {mat.size} values for {len(row_names)} rows and {len(col_names)} columns"
+        )
     mat = mat.reshape((len(row_names), len(col_names)), order=("F" if column_major else "C"))
     return (mat, row_names, col_names)  # type: ignore[return-value]
 
@@ -368,17 +390,17 @@ def _read_sparse_matrix(
     list[str],
 ]:
     with open(filename, "rb") as file:
-        first = file.read(_INT_SIZE)
+        first = _read_exact(file, _INT_SIZE, filename)
         if first == _DENSE_MARKER:
             raise ValueError(f"{filename} contains a ligand-target matrix, read it with read_ligand_target_matrix")
         if first == _SPARSE_MARKER:
-            version = int.from_bytes(file.read(1))
+            version = int.from_bytes(_read_exact(file, 1, filename))
             if version != _SPARSE_VERSION:
                 raise ValueError(
                     f"{filename} has sparse matrix file version {version}, only {_SPARSE_VERSION} can be read"
                     f"{_NEWER_VERSION_HINT}"
                 )
-            stored_format = file.read(3)
+            stored_format = _read_exact(file, 3, filename)
             if stored_format not in (b"CSC", b"CSR"):
                 raise ValueError(
                     f"{filename} has an unknown sparse matrix format {stored_format!r}{_NEWER_VERSION_HINT}"
@@ -386,13 +408,13 @@ def _read_sparse_matrix(
             if stored_format != sparse_format:
                 reader = "read_csr_matrix" if stored_format == b"CSR" else "read_csc_matrix"
                 raise ValueError(f"{filename} contains a {stored_format.decode()} matrix, read it with {reader}")
-            first = file.read(_INT_SIZE)
+            first = _read_exact(file, _INT_SIZE, filename)
         elif first[:1] == _MARKER_START:
             raise ValueError(f"{filename} has an unknown header {first!r}{_NEWER_VERSION_HINT}")
         # a file without a header (as written by nichenetpy 1.x): the format isn't known, the first 8 bytes are the
         # length of the row names
-        row_names = file.read(int.from_bytes(first))
-        col_names = file.read(int.from_bytes(file.read(_INT_SIZE)))
+        row_names = _read_exact(file, int.from_bytes(first), filename)
+        col_names = _read_chunk(file, filename)
         data = _read_array(file, filename)
         indices = _read_array(file, filename, np.int32)
         indptr = _read_array(file, filename, np.int32)
@@ -659,13 +681,15 @@ def read_network(filename: str | os.PathLike[str]) -> list[tuple[str, str]]:
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if the file is truncated
     """
     if not isinstance(filename, (str, os.PathLike)):
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     with open(filename, "rb") as file:
-        id_size = int.from_bytes(file.read(_INT_SIZE))
-        names = file.read(int.from_bytes(file.read(_INT_SIZE)))
-        mapping = file.read(int.from_bytes(file.read(_INT_SIZE)))
+        id_size = int.from_bytes(_read_exact(file, _INT_SIZE, filename))
+        names = _read_chunk(file, filename)
+        mapping = _read_chunk(file, filename)
     names = _decode_names(names)
     id2name = dict(enumerate(names))
     output = []
@@ -699,13 +723,15 @@ def read_weighted_network(filename: str | os.PathLike[str]) -> list[tuple[str, s
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if the file is truncated
     """
     if not isinstance(filename, (str, os.PathLike)):
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     with open(filename, "rb") as file:
-        id_size = int.from_bytes(file.read(_INT_SIZE))
-        names = file.read(int.from_bytes(file.read(_INT_SIZE)))
-        mapping = file.read(int.from_bytes(file.read(_INT_SIZE)))
+        id_size = int.from_bytes(_read_exact(file, _INT_SIZE, filename))
+        names = _read_chunk(file, filename)
+        mapping = _read_chunk(file, filename)
     names = _decode_names(names)
     id2name = dict(enumerate(names))
     output = []
