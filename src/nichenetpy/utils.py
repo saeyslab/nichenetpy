@@ -20,6 +20,18 @@ _default_row_name_pattern = compile(r"^(?:\"[^\"]*\"|[^,\"]*),")
 _row_name_split = lambda s, i: (s[:i], s[i:])
 
 
+# a line break with the whitespace around it: blank lines, whitespace at the start and end of lines and the \r of Windows
+# line endings are left out
+_line_break = compile(r"\s*\n\s*")
+
+
+def _read_lines(filename: str | os.PathLike[str]) -> list[str]:
+    # the non-blank lines of a file, without whitespace at their start and end
+    with open(filename) as file:
+        text = file.read().strip()
+    return [] if len(text) == 0 else split(_line_break, text)
+
+
 def _default_extract_col_names(line: str) -> list[str]:
     # all fields of the header but the first one (the cell above the row names), quoted or unquoted
     return next(csv.reader([line]))[1:]
@@ -32,7 +44,7 @@ def read_list_from_csv(filename: str | os.PathLike[str]) -> list[str]:
     Parameters
     ----------
     filename : str or os.PathLike
-        the name of the csv file to read from
+        the name of the csv file to read from: a header and a value per line (blank lines are skipped)
 
     Returns
     -------
@@ -46,9 +58,7 @@ def read_list_from_csv(filename: str | os.PathLike[str]) -> list[str]:
     """
     if not isinstance(filename, (str, os.PathLike)):
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
-    with open(filename) as file:
-        lines = file.readlines()
-    return [line.rstrip().strip("\"'") for line in lines[1:]]
+    return [line.strip("\"'") for line in _read_lines(filename)[1:]]
 
 
 def read_matrix_from_csv(
@@ -133,7 +143,7 @@ def read_csv_rows(filename: str | os.PathLike[str], sep: str | Pattern = ",") ->
     Parameters
     ----------
     filename : str or os.PathLike
-        the name of the csv file to read from
+        the name of the csv file to read from: a header and the rows (blank lines are skipped)
     sep : str or re.Pattern
         the separator
 
@@ -148,12 +158,14 @@ def read_csv_rows(filename: str | os.PathLike[str], sep: str | Pattern = ",") ->
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if the file has no header
     """
     if not isinstance(filename, (str, os.PathLike)):
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
-    with open(filename) as file:
-        lines = file.readlines()
-    lines = [[word.strip("\"'") for word in split(sep, line.rstrip())] for line in lines]
+    lines = [[word.strip("\"'") for word in split(sep, line)] for line in _read_lines(filename)]
+    if len(lines) == 0:
+        raise ValueError(f"{filename} has no header")
     return (lines[0], lines[1:])
 
 
@@ -164,7 +176,7 @@ def read_csv_cols(filename: str | os.PathLike[str], sep: str | Pattern = ",") ->
     Parameters
     ----------
     filename : str or os.PathLike
-        the name of the csv file to read from
+        the name of the csv file to read from: a header and the rows (blank lines are skipped)
     sep : str or re.Pattern
         the separator
 
@@ -177,12 +189,17 @@ def read_csv_cols(filename: str | os.PathLike[str], sep: str | Pattern = ",") ->
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if the file has no header
     """
     if not isinstance(filename, (str, os.PathLike)):
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
-    with open(filename) as file:
-        lines = file.readlines()
-    lines = [[word.strip("\"'") for word in split(sep, line.rstrip())] for line in lines]
+    lines = [[word.strip("\"'") for word in split(sep, line)] for line in _read_lines(filename)]
+    if len(lines) == 0:
+        raise ValueError(f"{filename} has no header")
+    if len(lines) == 1:
+        # only the header: empty columns (zip of no rows gives no columns)
+        return dict.fromkeys(lines[0], ())
     return dict(zip(lines[0], zip(*lines[1:], strict=True), strict=True))
 
 
@@ -193,7 +210,8 @@ def read_network_file(filename: str | os.PathLike[str]) -> pd.DataFrame:
     Parameters
     ----------
     filename : str or os.PathLike
-        the name of the file to read from
+        the name of the file to read from; a csv file is read with pandas.read_csv, every value as a str (also "NA" and
+        an empty value: "")
 
     Returns
     -------
@@ -211,7 +229,9 @@ def read_network_file(filename: str | os.PathLike[str]) -> pd.DataFrame:
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     file_ext = (os.path.split(filename)[1]).split(".")[-1]
     if file_ext == "csv":
-        return pd.DataFrame(read_csv_cols(filename))
+        # every value as str, as written (e.g. a gene "NA" or "1"); pandas handles quoted fields (also with a comma),
+        # blank lines and a file with only a header
+        return pd.read_csv(filename, dtype=str, keep_default_na=False)
     elif file_ext == "pkl" or file_ext == "pickle":
         with open(filename, "rb") as file:
             output = pickle.loads(file.read())

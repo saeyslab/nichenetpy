@@ -21,7 +21,16 @@ from nichenetpy.evaluation import EvaluationData
 from nichenetpy.gene_symbol import GeneAliasInfo, GeneInfo
 from nichenetpy.network import LigandReceptorNetwork, Network, WeightedNetwork
 from nichenetpy.normalization import log_normalize, scale_quantile, scaling_modified_zscore
-from nichenetpy.utils import _count_nonzero, decomplexify, get_ties, read_matrix_from_csv, read_network_file
+from nichenetpy.utils import (
+    _count_nonzero,
+    decomplexify,
+    get_ties,
+    read_csv_cols,
+    read_csv_rows,
+    read_list_from_csv,
+    read_matrix_from_csv,
+    read_network_file,
+)
 
 # Network / LigandReceptorNetwork / WeightedNetwork
 
@@ -437,3 +446,57 @@ def test_read_network_file_pickle(tmp_path, extension):
 def test_read_network_file_unknown_extension(tmp_path):
     with pytest.raises(ValueError):
         read_network_file(str(tmp_path / "network.txt"))
+
+
+# blank lines (also at the end of the file and with spaces) and Windows line endings don't add rows; a file with only a
+# header has no rows
+CSV_BLANK_LINES = '"from","to"\n"A","B"\n\n  \n"C","D"\n\n'
+CSV_CRLF = '"from","to"\r\n"A","B"\r\n"C","D"\r\n'
+CSV_HEADER_ONLY = '"from","to"\n'
+
+
+def _write_csv(tmp_path, text):
+    filename = tmp_path / "table.csv"
+    with open(filename, "w", newline="") as file:
+        file.write(text)
+    return filename
+
+
+@pytest.mark.parametrize("text", [CSV_BLANK_LINES, CSV_CRLF])
+def test_csv_readers_blank_lines(tmp_path, text):
+    filename = _write_csv(tmp_path, text)
+    assert read_csv_rows(filename) == (["from", "to"], [["A", "B"], ["C", "D"]])
+    assert read_csv_cols(filename) == {"from": ("A", "C"), "to": ("B", "D")}
+    assert_frame_equal(read_network_file(filename), pd.DataFrame({"from": ["A", "C"], "to": ["B", "D"]}))
+    assert read_list_from_csv(
+        _write_csv(tmp_path, text.replace(',"to"', "").replace(',"B"', "").replace(',"D"', ""))
+    ) == [
+        "A",
+        "C",
+    ]
+
+
+def test_csv_readers_header_only(tmp_path):
+    filename = _write_csv(tmp_path, CSV_HEADER_ONLY)
+    assert read_csv_rows(filename) == (["from", "to"], [])
+    assert read_csv_cols(filename) == {"from": (), "to": ()}
+    network = read_network_file(filename)
+    assert network.columns.tolist() == ["from", "to"]
+    assert len(network) == 0
+    assert read_list_from_csv(filename) == []
+
+
+def test_csv_readers_empty_file(tmp_path):
+    filename = _write_csv(tmp_path, "\n")
+    for read in (read_csv_rows, read_csv_cols):
+        with pytest.raises(ValueError, match="has no header"):
+            read(filename)
+    assert read_list_from_csv(filename) == []
+
+
+def test_read_network_file_quoted_comma(tmp_path):
+    # a comma in a quoted field (e.g. "AKR1B10L, AK1R1B7" in NicheNet's alias table) is part of the value; "NA" and an
+    # empty value stay str
+    filename = _write_csv(tmp_path, '"from","to","source"\n"A","B, C","s1"\n"NA","D",""\n')
+    expected = pd.DataFrame({"from": ["A", "NA"], "to": ["B, C", "D"], "source": ["s1", ""]})
+    assert_frame_equal(read_network_file(filename), expected)
