@@ -7,6 +7,7 @@ Here we test the EvaluationData class.
 from collections import OrderedDict
 
 import numpy as np
+import pytest
 
 from nichenetpy.evaluation import EvaluationData
 from nichenetpy.prediction import LigandActivityPredictor
@@ -53,3 +54,24 @@ def test_get_applicable_evaluation_datasets():
         ]
     )
     assert [key for key, _ in data.get_applicable_evaluation_datasets(predictor)] == ["applicable"]
+
+
+def test_minus_one_one_response():
+    # in a -1/1 response -1 is false: a dataset whose only true gene isn't in the model isn't applicable, and the
+    # metrics are those of the same response as 0/1
+    predictor = LigandActivityPredictor(
+        np.asfortranarray([[0.5, 0.1], [0.2, 0.3], [0.0, 0.4]]), ["g1", "g2", "g3"], ["L1", "L2"]
+    )
+    data = EvaluationData(
+        [
+            {"name": "applicable", "from": "L1", "response": {"g1": -1, "g2": 1}},
+            {"name": "all_false", "from": "L1", "response": {"g1": -1, "g2": -1}},
+            {"name": "true_gene_not_in_model", "from": "L2", "response": {"gX": 1, "g1": -1}},
+        ]
+    )
+    assert [key for key, _ in data.get_applicable_evaluation_datasets(predictor)] == ["applicable"]
+    zero_one = {"g1": 1, "g2": 0, "g3": 0}
+    minus_one_one = {"g1": 1, "g2": -1, "g3": -1}
+    assert predictor.evaluate_target_prediction("L2", minus_one_one) == pytest.approx(
+        predictor.evaluate_target_prediction("L2", zero_one)
+    )

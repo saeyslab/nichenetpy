@@ -349,7 +349,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         ligand : gene_t
             the ligand of interest
         response : dict[gene_t, int]
-            a dictionary indicating whether a target is a true target of the possibly active ligand
+            a dictionary indicating whether a target is a true target (1) of the possibly active ligand or not (0 or -1)
         target_evaluation_metrics : Iterable of string
             the target prediction evaluation metrics to compute
 

@@ -97,10 +97,16 @@ def calculate_aupr(
         raise TypeError(f"response should be a Sequence or numpy.ndarray of floats, had type {type(response)}")
     if not isinstance(prediction, (Sequence, np.ndarray)):
         raise TypeError(f"prediction should be a Sequence or numpy.ndarray of floats, had type {type(prediction)}")
-    if sum(response) == 0:
+    if len(response) == 0 and len(prediction) == 0:
+        # _binary_curve needs at least one prediction
         warnings.warn("There are no true samples in response, AUPR is undefined", stacklevel=2)
         return np.nan
-    return _aupr_from_curve(*_binary_curve(response, prediction))
+    # the curve checks the response (binary, 0/1 or -1/1) and counts the positives (1) of both labelings
+    fps, tps = _binary_curve(response, prediction)
+    if tps[-1] == 0:
+        warnings.warn("There are no true samples in response, AUPR is undefined", stacklevel=2)
+        return np.nan
+    return _aupr_from_curve(fps, tps)
 
 
 def _binary_curve(
@@ -494,7 +500,8 @@ def calculate_evaluation_metrics(
     prediction : list or tuple or numpy.ndarray of float
         vector which contains probability scores for each target gene (for one particular ligand)
     response : list or tuple or numpy.ndarray of float
-        vector indicating whether a target is a True (1) target of the possibly active ligand(s) or a False (0)
+        vector indicating whether a target is a True (1) target of the possibly active ligand(s) or a False (0 or -1;
+        a response of -1/1 gives the same metrics as the same response as 0/1)
     metrics : Iterable of str
         the metrics to compute, must be a subset of ("aupr", "aupr_corrected", "auroc", "pearson", "map", "ndcg")
     allow_nan : bool
@@ -524,10 +531,19 @@ def calculate_evaluation_metrics(
     unknown = [metric for metric in metrics if metric not in _metric_dct]
     if len(unknown) > 0:
         raise ValueError(f"metrics should be a subset of {', '.join(map(repr, _metric_dct))}, contained {unknown}")
-    if np.sum(response) == 0:
-        raise NoTrueSamplesError(
-            "There are no true samples in response. aupr, auroc and pearson correlation coëfficient are undefined."
-        )
+    # the true samples are the 1s (or True) of the response, the false ones 0 or -1; a -1/1 response is computed as 0/1,
+    # so every metric counts only the 1s as true (the prevalence of aupr_corrected and map would count -1 as a weight);
+    # a response that isn't binary is left to the metrics, which raise a ValueError (NaN with allow_nan)
+    y = np.asarray(response)
+    if y.dtype.kind in "biuf":
+        positives = y == 1
+        negatives = y == -1
+        if not positives.any() and (negatives | (y == 0)).all():
+            raise NoTrueSamplesError(
+                "There are no true samples in response. aupr, auroc and pearson correlation coëfficient are undefined."
+            )
+        if negatives.any() and (positives | negatives).all():
+            response = positives.astype(np.float64)
     output: dict[EvalMetric, float] = {}
     # the curve of AUPR, corrected AUPR and AUROC is computed once for the three (the error it raises, if any, is raised
     # by each of them, as when they were computed separately)

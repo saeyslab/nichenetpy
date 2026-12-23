@@ -349,7 +349,8 @@ class EvaluationData(Generic[GeneSymbol]):
                 try:
                     while not is_app:
                         gene, val = next(res)
-                        is_app = gene in pred_genes and val
+                        # a true target is 1 (or True), not -1 of a -1/1 response
+                        is_app = gene in pred_genes and val == 1
                 except StopIteration:
                     pass
                 if is_app:
@@ -380,8 +381,8 @@ def get_single_ligand_importances(
 
             from:  the ligand which is known to be active in the setting
 
-            response:   the observed target response, indicates for a gene whether it was a target
-                        or not in the setting of interest
+            response:   the observed target response, indicates for a gene whether it was a target (1)
+                        or not (0 or -1) in the setting of interest
     all_ligands : Iterable of gene_t
         the possible ligands that will be considered for the ligand activity state prediction (the rows of each setting
         are in this order, a set is sorted)

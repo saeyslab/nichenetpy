@@ -15,6 +15,7 @@ from scipy.sparse import csc_array, csc_matrix, csr_array, csr_matrix
 from sklearn.exceptions import UndefinedMetricWarning
 from sklearn.metrics import precision_recall_curve, roc_curve
 
+from nichenetpy.exception import NoTrueSamplesError
 from nichenetpy.metrics import (
     _auc_reverse,
     calculate_aupr,
@@ -144,6 +145,45 @@ def test_auroc_empty_nan(empty):
         assert np.isnan(calculate_auroc(empty, empty))
     with pytest.warns(UserWarning, match="There are no true samples in response, AUPR is undefined"):
         assert np.isnan(calculate_aupr(empty, empty))
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_minus_one_one_same_as_zero_one(seed):
+    # a -1/1 response (and a bool one) gives the same metrics as the same response as 0/1
+    rng = np.random.default_rng(seed)
+    prediction = rng.random(50)
+    response = (rng.random(50) < 0.3).astype(int)
+    response[0] = 1
+    minus_one_one = np.where(response == 1, 1, -1)
+    metrics = ("aupr", "aupr_corrected", "auroc", "pearson", "map", "ndcg")
+    expected = calculate_evaluation_metrics(prediction, response, metrics)
+    for other in (minus_one_one, minus_one_one.tolist(), response.astype(bool)):
+        assert calculate_evaluation_metrics(prediction, other, metrics) == pytest.approx(expected)
+        assert calculate_aupr(other, prediction) == calculate_aupr(response, prediction)
+        assert calculate_auroc(other, prediction) == calculate_auroc(response, prediction)
+
+
+def test_minus_one_one_balanced_and_without_positives():
+    # the true samples are the 1s: the sum of a balanced -1/1 response is 0 and that of a -1/1 response without 1s is
+    # negative, neither decides whether there are true samples
+    assert calculate_aupr([1, -1], [0.9, 0.1]) == 1.0
+    assert calculate_evaluation_metrics([0.9, 0.1], [1, -1], ("aupr", "aupr_corrected")) == {
+        "aupr": 1.0,
+        "aupr_corrected": 0.5,
+    }
+    with pytest.warns(UserWarning, match="There are no true samples in response, AUPR is undefined"):
+        assert np.isnan(calculate_aupr([-1, -1], [0.9, 0.1]))
+    with pytest.raises(NoTrueSamplesError):
+        calculate_evaluation_metrics([0.9, 0.1], [-1, -1], ("aupr",), allow_nan=True)
+
+
+def test_not_binary_without_positive_label():
+    # a response that isn't binary is rejected, also when it has no 1 (it isn't a response without true samples)
+    with pytest.raises(ValueError, match="should be binary"):
+        calculate_aupr([0, 2, 0], [0.1, 0.2, 0.3])
+    assert np.isnan(calculate_evaluation_metrics([0.1, 0.2, 0.3], [0, 2, 0], ("aupr",), allow_nan=True)["aupr"])
+    with pytest.raises(ValueError, match="should be binary"):
+        calculate_evaluation_metrics([0.1, 0.2, 0.3], [0, 2, 0], ("aupr",))
 
 
 def _group_metrics(mat, groups, **kwargs):
