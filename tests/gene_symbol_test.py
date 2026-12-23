@@ -176,3 +176,41 @@ def test_gene_alias_info_add_keeps_caller_dict():
     alias_info.add([("B1", ("OTHER", None))])
     assert mapping == {"A1": ("SYM", 1)}
     assert alias_info["B1"] == ("OTHER", None)
+
+
+def test_gene_alias_info_file_missing_values(tmp_path):
+    # an unquoted NA is a missing value (R's write.csv): a row without symbol or alias is left out, a missing entrez id
+    # is None; a quoted "NA" is a name; blank lines are skipped
+    filename = tmp_path / "alias.csv"
+    filename.write_text(
+        '"symbol","entrez","alias"\n'
+        '"S0",7,"A0"\n'
+        '"S1",NA,"A1"\n'
+        '"S2",,"A2"\n'
+        'NA,5,"A3"\n'
+        '"S4",6,NA\n'
+        '"NA",8,"A5"\n'
+        '"S6",9,"NA"\n'
+        "\n"
+    )
+    alias_info = GeneAliasInfo(filename)
+    assert dict(alias_info._mapping) == {
+        "A0": ("S0", 7),
+        "A1": ("S1", None),
+        "A2": ("S2", None),
+        "A5": ("NA", 8),
+        "NA": ("S6", 9),
+    }
+
+
+def test_gene_alias_info_file_invalid_line(tmp_path):
+    filename = tmp_path / "alias.csv"
+    filename.write_text('"symbol","entrez","alias"\n"S0",7,"A0"\n"S1",x,"A1"\n')
+    with pytest.raises(ValueError, match="line 3 of .* isn't a row of symbol, entrez and alias"):
+        GeneAliasInfo(filename)
+
+
+def test_gene_alias_info_human_missing_alias():
+    # NicheNet's human table has a row "XK",7504,NA: the missing alias isn't the name "NA" (as in NicheNetR)
+    assert "NA" not in human_alias_info
+    assert human_alias_info.alias_to_symbol(["NA", "CD4"]) == ["NA", "CD4"]

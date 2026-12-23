@@ -493,6 +493,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `model_construction.construct_ligand_target_matrix` and `model_construction.construct_ligand_tf_matrix` raise a `ValueError` when `weighted_networks` doesn't contain "lr_sig" and "gr", e.g. for the three networks of `model_construction.construct_weighted_networks` with `n_output_networks=3` (a bare `KeyError`). Their docstrings said they accept the output of `construct_weighted_networks`; they say now that they need the two networks it returns with `n_output_networks=2` (the default).
 
+- `gene_symbol.GeneAliasInfo` reads a missing value in an alias file as missing. A missing entrez id (NA or empty, as NicheNetR writes it for unknown aliases) raised an `IndexError`; it's now None, as the docstring of `GeneAliasInfo.__getitem__` says. A missing symbol or alias (an unquoted NA, as R's `write.csv` writes it) was read as the name "NA"; the row is now left out, as `gene_symbol.GeneInfo` does. NicheNet's human alias table has one such row ("XK",7504,NA), so a gene named "NA" was converted to XK; NicheNetR leaves it unchanged. Blank lines are skipped, and any other line that isn't a row of symbol, entrez and alias raises a `ValueError` naming the line (an `IndexError`). NicheNet's mouse alias table gives the same results as before.
+
 [Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.1.0...HEAD
 [2.1.0]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3

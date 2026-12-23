@@ -8,7 +8,9 @@ from anndata import AnnData
 from nichenetpy.network import Network
 from nichenetpy.typing import _check_iterable
 
-_pat_gene_alias_info = re.compile(r"^((?:(?:\"|').+(?:\"|'))|NA),(?:\"|')?(\d+)(?:\"|')?,((?:(?:\"|').+(?:\"|'))|NA)$")
+_pat_gene_alias_info = re.compile(
+    r"^((?:(?:\"|').+(?:\"|'))|NA),(?:\"|')?(\d*|NA)(?:\"|')?,((?:(?:\"|').+(?:\"|'))|NA)$"
+)
 _pat_gene_info = re.compile(
     r"^((?:(?:\"|').+(?:\"|'))|NA),(?:\"|')?(\d+|NA)(?:\"|')?,(?:\"|')?(\d+|NA)(?:\"|')?,((?:(?:\"|').+(?:\"|'))|NA)$"
 )
@@ -21,25 +23,40 @@ class GeneAliasInfo:
     Parameters
     ----------
     arg : str or os.PathLike or dict
-        name of the file to read gene alias information from or a dict which contains the alias mappings: alias -> (symbol, entrez)
+        name of the file to read gene alias information from or a dict which contains the alias mappings: alias -> (symbol, entrez).
+        The file is a csv file with a header and the columns symbol, entrez and alias, as NicheNet's geneinfo_alias
+        files: a missing (unquoted NA) symbol or alias leaves the row out, a missing (NA or empty) entrez id is None,
+        blank lines are skipped
 
     Raises
     ------
     TypeError
         if arg is not of the correct type
+    ValueError
+        if a line of the file isn't a row of symbol, entrez and alias
     """
 
     def __init__(self, arg: str | os.PathLike[str] | dict[str, tuple[str, int | None]]) -> None:
         if isinstance(arg, (str, os.PathLike)):
             with open(arg) as file:
                 lines = file.readlines()
-            symbol, entrez, alias = zip(
-                *([word.strip("\"'") for word in _pat_gene_alias_info.findall(line.rstrip())[0]] for line in lines[1:]),
-                strict=True,
-            )
-            self._mapping = dict(
-                zip(alias, zip(symbol, (None if e == "" else int(e) for e in entrez), strict=True), strict=True)
-            )
+            self._mapping = {}
+            # the first line is the header; an unquoted NA is a missing value (as R's write.csv writes it), a quoted
+            # "NA" is a name; a later row of the same alias replaces an earlier one
+            for number, line in enumerate(lines[1:], start=2):
+                line = line.rstrip()
+                if len(line) == 0:
+                    continue
+                match = _pat_gene_alias_info.match(line)
+                if match is None:
+                    raise ValueError(f"line {number} of {arg} isn't a row of symbol, entrez and alias: {line!r}")
+                symbol, entrez, alias = match.groups()
+                if symbol == "NA" or alias == "NA":
+                    continue
+                self._mapping[alias.strip("\"'")] = (
+                    symbol.strip("\"'"),
+                    None if entrez in ("", "NA") else int(entrez),
+                )
         elif isinstance(arg, dict):
             # a copy, so add doesn't change the caller's dict
             self._mapping = dict(arg)
