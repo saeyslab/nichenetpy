@@ -219,8 +219,8 @@ def prepare_ligand_receptor_visualization(
     clustering : str
         how the ligands and receptors are ordered by hierarchical clustering (Ward):
         "correlation": on the correlation of their weights, as `reorder_labels`;
-        "binary": on the binary distance (whether there is a link, the weights aren't used), as NicheNetR's
-        prepare_ligand_receptor_visualization.
+        "binary": on the binary distance (whether there is a link with a non-zero weight, the weights aren't used
+        otherwise), as NicheNetR's prepare_ligand_receptor_visualization.
         With a single ligand or receptor the ligands and receptors aren't clustered.
         Default: "correlation"
     order_hclust : str
