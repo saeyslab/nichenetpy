@@ -389,6 +389,80 @@ def test_read_matrix_from_csv_wrong_number_of_values(tmp_path, content, extracto
         read_matrix_from_csv(filename, **extractors)
 
 
+def _split_row_name(line):
+    # as the docstring describes: the row name and the rest of the line, split at the first comma
+    name, rest = line.split(",", 1)
+    return name, rest
+
+
+@pytest.mark.parametrize(
+    "extract_row_name",
+    [
+        _split_row_name,
+        # the comma at the end of the row name
+        lambda line: (line[: line.index(",") + 1], line[line.index(",") + 1 :]),
+        re.compile(r"^[^,]+,"),
+        re.compile(r"^[^,]+"),
+    ],
+)
+@pytest.mark.parametrize("quote", ["", '"'])
+def test_read_matrix_from_csv_custom_row_name(tmp_path, extract_row_name, quote):
+    # every character of the row name is kept, quoted or unquoted, whichever side of the comma the extraction ends
+    filename = str(tmp_path / "mat.csv")
+    with open(filename, "w") as file:
+        file.write(f"gene,a,b\n{quote}g1{quote},1,2\n{quote}g22{quote},3,4\n")
+    mat, rows, cols = read_matrix_from_csv(filename, extract_row_name=extract_row_name)
+    assert_array_equal(mat, [[1, 2], [3, 4]])
+    assert rows == ["g1", "g22"]
+    assert cols == ["a", "b"]
+
+
+@pytest.mark.parametrize(
+    "extractors",
+    [{"extract_row_name": _split_row_name}, {"extract_col_name": re.compile(r",([^,]+)")}],
+)
+def test_read_matrix_from_csv_custom_missing_values_blank_lines(tmp_path, extractors):
+    # as the default path: "NA" and empty values become NaN, blank lines (also at the end) are skipped
+    filename = str(tmp_path / "mat.csv")
+    with open(filename, "w") as file:
+        file.write("gene,a,b\ng1,NA,1\n\ng2,4,\n\n")
+    for result in (read_matrix_from_csv(filename, **extractors), read_matrix_from_csv(filename)):
+        assert_array_equal(result[0], [[np.nan, 1], [4, np.nan]])
+        assert result[1] == ["g1", "g2"]
+        assert result[2] == ["a", "b"]
+
+
+@pytest.mark.parametrize(
+    "extractors", [{"extract_row_name": re.compile(r"^[^,]+,")}, {"extract_col_name": re.compile(r",([^,]+)")}]
+)
+def test_read_matrix_from_csv_custom_empty_first_value(tmp_path, extractors):
+    # a row name extracted with its comma: a comma at the start of the rest is an empty first value
+    filename = str(tmp_path / "mat.csv")
+    with open(filename, "w") as file:
+        file.write("gene,a,b\ng1,,5\n")
+    mat, rows, _ = read_matrix_from_csv(filename, **extractors)
+    assert_array_equal(mat, [[np.nan, 5]])
+    assert rows == ["g1"]
+
+
+def test_read_matrix_from_csv_custom_header_only_and_errors(tmp_path):
+    filename = str(tmp_path / "mat.csv")
+    with open(filename, "w") as file:
+        file.write("gene,a,b\n")
+    mat, rows, cols = read_matrix_from_csv(filename, extract_row_name=_split_row_name)
+    assert mat.shape == (0, 2)
+    assert rows == []
+    assert cols == ["a", "b"]
+    with open(filename, "w") as file:
+        file.write("gene,a,b\ng1,1,2\n3,4\n")
+    with pytest.raises(ValueError, match="the line '3,4' of .* doesn't match extract_row_name"):
+        read_matrix_from_csv(filename, extract_row_name=re.compile(r"^g\d+,"))
+    with open(filename, "w") as file:
+        file.write("\n")
+    with pytest.raises(ValueError, match="has no header"):
+        read_matrix_from_csv(filename, extract_row_name=_split_row_name)
+
+
 # _count_nonzero: ground truth np.count_nonzero of the dense matrix
 
 
