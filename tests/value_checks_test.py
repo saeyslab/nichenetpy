@@ -393,6 +393,22 @@ def _ligand_tf_kwargs():
             "none of the ligands are present in the weighted networks",
             id="empty_networks",
         ),
+        pytest.param(
+            {
+                "weighted_networks": {
+                    "lr": _weighted_networks()["lr_sig"],
+                    "sig": _weighted_networks()["lr_sig"],
+                    "gr": _weighted_networks()["gr"],
+                }
+            },
+            "weighted_networks should contain 'lr_sig' and 'gr' (as construct_weighted_networks returns with n_output_networks=2), has ['gr', 'lr', 'sig']",
+            id="three_networks",
+        ),
+        pytest.param(
+            {"weighted_networks": {"lr_sig": _weighted_networks()["lr_sig"]}},
+            "weighted_networks should contain 'lr_sig' and 'gr' (as construct_weighted_networks returns with n_output_networks=2), has ['lr_sig']",
+            id="no_gr",
+        ),
         pytest.param({"algorithm": "BFS"}, "algorithm should be 'PPR', 'SPL' or 'direct', was BFS", id="algorithm"),
     ],
 )
@@ -456,6 +472,22 @@ def _ligand_target_kwargs():
             id="ppr_implementation",
         ),
         pytest.param({"ligands": ["Z"]}, "none of the ligands are present in the weighted networks", id="no_ligands"),
+        pytest.param(
+            {
+                "weighted_networks": {
+                    "lr": _weighted_networks()["lr_sig"],
+                    "sig": _weighted_networks()["lr_sig"],
+                    "gr": _weighted_networks()["gr"],
+                }
+            },
+            "weighted_networks should contain 'lr_sig' and 'gr' (as construct_weighted_networks returns with n_output_networks=2), has ['gr', 'lr', 'sig']",
+            id="three_networks",
+        ),
+        pytest.param(
+            {"weighted_networks": {"lr_sig": _weighted_networks()["lr_sig"]}},
+            "weighted_networks should contain 'lr_sig' and 'gr' (as construct_weighted_networks returns with n_output_networks=2), has ['lr_sig']",
+            id="no_gr",
+        ),
         pytest.param({"algorithm": "BFS"}, "algorithm should be 'PPR', 'SPL' or 'direct', was BFS", id="algorithm"),
     ],
 )

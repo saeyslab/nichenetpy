@@ -165,6 +165,20 @@ def apply_hub_correction(df: pd.DataFrame, hub: float) -> pd.DataFrame:
     return df
 
 
+def _check_weighted_networks(weighted_networks: dict[str, pd.DataFrame]) -> None:
+    # the ligand-signaling network and the gene regulatory network, as construct_weighted_networks returns them with
+    # n_output_networks=2 (with 3 the ligand-receptor and signaling networks are separate)
+    if not isinstance(weighted_networks, dict):
+        raise TypeError(
+            f"weighted_networks should have type dict[str, pandas.DataFrame], was {type(weighted_networks)}"
+        )
+    if "lr_sig" not in weighted_networks or "gr" not in weighted_networks:
+        raise ValueError(
+            "weighted_networks should contain 'lr_sig' and 'gr' (as construct_weighted_networks returns with "
+            f"n_output_networks=2), has {sorted(weighted_networks, key=str)}"
+        )
+
+
 def _check_ppr_implementation(ppr_implementation: str) -> None:
     if not isinstance(ppr_implementation, str):
         raise TypeError(f"ppr_implementation should have type str, was {type(ppr_implementation)}")
@@ -371,7 +385,8 @@ def construct_ligand_tf_matrix(
     Parameters
     ----------
     weighted_networks : dict
-        the weighted networks as returned by nichenetpy.model_construction.construct_weighted_networks
+        the weighted networks "lr_sig" and "gr", as returned by nichenetpy.model_construction.construct_weighted_networks
+        with n_output_networks=2 (the default)
     ligands : Iterable of Iterable of gene_t
         all ligands and ligand-combinations of which target gene probability scores should be calculated; a combination is named after its members joined with "-" (only for gene symbols, str) and uses the
         members that are in the weighted networks
@@ -426,6 +441,7 @@ def construct_ligand_tf_matrix(
         if two ligands (combinations) get the same name
         if algorithm is not "PPR", "SPL" or "direct"
         if ppr_implementation is not "nichenetr" or "scikit-network"
+        if weighted_networks doesn't contain "lr_sig" and "gr"
         if none of the ligands are present in the weighted networks
 
     Notes
@@ -462,10 +478,7 @@ def construct_ligand_tf_matrix(
 
     `direct` time complexity `O(l * c)` with `l` the amount of ligands and `c` the amount of columns in lr_sig weighted matrix
     """
-    if not isinstance(weighted_networks, dict):
-        raise TypeError(
-            f"weighted_networks should have type dict[str, pandas.DataFrame], was {type(weighted_networks)}"
-        )
+    _check_weighted_networks(weighted_networks)
     _check_iterable(ligands, "ligands", "ligands (Iterables of genes)")
     if not _is_float(ltf_cutoff):
         raise TypeError(f"ltf_cutoff should have type float, was {type(ltf_cutoff)}")
@@ -902,7 +915,8 @@ def construct_ligand_target_matrix(
     Parameters
     ----------
     weighted_networks : dict
-        the weighted networks as returned by nichenetpy.model_construction.construct_weighted_networks
+        the weighted networks "lr_sig" and "gr", as returned by nichenetpy.model_construction.construct_weighted_networks
+        with n_output_networks=2 (the default)
     lr_network : pandas.DataFrame
         the ligand-receptor network
     ligands : Iterable[gene_t|Iterable[gene_t]]
@@ -974,16 +988,14 @@ def construct_ligand_target_matrix(
         if the arguments have the wrong type
     ValueError
         if the arguments are invalid
+        if weighted_networks doesn't contain "lr_sig" and "gr"
         if none of the ligands are present in the weighted networks
 
     Notes
     -----
     if return_all_matrices is True, three matrices with row en column labels are returned (ligand-target, ligand-tf and tf-target)
     """
-    if not isinstance(weighted_networks, dict):
-        raise TypeError(
-            f"weighted_networks should have type dict[str, pandas.DataFrame], was {type(weighted_networks)}"
-        )
+    _check_weighted_networks(weighted_networks)
     if type(lr_network) is not pd.DataFrame:
         raise TypeError(f"lr_network should have type pandas.DataFrame, was {type(lr_network)}")
     _check_iterable(ligands, "ligands", "ligands and combinations of ligands")

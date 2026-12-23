@@ -491,6 +491,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `extraction.average_expression` and `prioritization.get_avg_exp` leave out cells without a group (NaN in the `groupby` or `celltype_col` column). The missing value was taken as a group without cells: `average_expression` returned a column of NaN for it (with numpy's "Mean of empty slice" warning) and `get_avg_exp` rows of NaN, which also ended up in `sender_receiver_info` of `wrappers.generate_info_tables` as a NaN sender and receiver. The prioritization table of `prioritization.generate_prioritization_table` doesn't change: the NaN rows didn't change the scaled expression of the other cell types and were dropped by its merges.
 
+- `model_construction.construct_ligand_target_matrix` and `model_construction.construct_ligand_tf_matrix` raise a `ValueError` when `weighted_networks` doesn't contain "lr_sig" and "gr", e.g. for the three networks of `model_construction.construct_weighted_networks` with `n_output_networks=3` (a bare `KeyError`). Their docstrings said they accept the output of `construct_weighted_networks`; they say now that they need the two networks it returns with `n_output_networks=2` (the default).
+
 [Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.1.0...HEAD
 [2.1.0]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3
