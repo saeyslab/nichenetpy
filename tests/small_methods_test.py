@@ -463,6 +463,30 @@ def test_read_matrix_from_csv_custom_header_only_and_errors(tmp_path):
         read_matrix_from_csv(filename, extract_row_name=_split_row_name)
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        '"","a","b","a","a.1"\n"g1",1,2,3,4\n"g1",5,6,7,8\n',
+        "gene,a,b,a,a.1\ng1,1,2,3,4\ng1,5,6,7,8\n",
+        # a header without a cell above the row names
+        '"a","b","a","a.1"\n"g1",1,2,3,4\n"g1",5,6,7,8\n',
+    ],
+)
+def test_read_matrix_from_csv_duplicate_names(tmp_path, content):
+    # duplicate column and row names are kept as written, on the default path as with a pattern (pandas renamed a
+    # duplicate column "a" to "a.2", as "a.1" exists)
+    filename = str(tmp_path / "mat.csv")
+    with open(filename, "w") as file:
+        file.write(content)
+    results = [read_matrix_from_csv(filename)]
+    if content.startswith(('""', "gene")):
+        results.append(read_matrix_from_csv(filename, extract_row_name=re.compile(r"^[^,]+,")))
+    for mat, rows, cols in results:
+        assert_array_equal(mat, [[1, 2, 3, 4], [5, 6, 7, 8]])
+        assert rows == ["g1", "g1"]
+        assert cols == ["a", "b", "a", "a.1"]
+
+
 # _count_nonzero: ground truth np.count_nonzero of the dense matrix
 
 

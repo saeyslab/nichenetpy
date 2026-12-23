@@ -501,6 +501,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `utils.read_matrix_from_csv` with a function as `extract_row_name` keeps every character of the row name. The last character was removed (it was taken to be the comma before the values, which a function that returns the row name and the rest of the line, as the docstring says, leaves out): unquoted row names lost their last character. Patterns and functions that include the comma give the same row names as before. With `extract_row_name` or `extract_col_name`, "NA" and empty values become NaN and blank lines are skipped, as without them (a `ValueError` of `float` and an `AttributeError`), a line that doesn't match the `extract_row_name` pattern raises a `ValueError` naming it (an `AttributeError`), and a file with only a header gives a matrix without rows.
 
+- `utils.read_matrix_from_csv` returns the column names as written: with the default arguments a column name that occurs more than once was renamed by `pandas.read_csv` (the second "a" became "a.1", or "a.2" when the file has an "a.1"), since 2.0.0. Duplicate names are kept, as with `extract_row_name` or `extract_col_name`, as before 2.0.0 and as the row names; functions that need unique names check them.
+
 [Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.1.0...HEAD
 [2.1.0]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3

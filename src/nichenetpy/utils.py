@@ -90,7 +90,7 @@ def read_matrix_from_csv(
     list
         the row labels
     list
-        the column labels
+        the column labels, as written (duplicate names are kept, as the row labels)
 
     Raises
     ------
@@ -109,7 +109,11 @@ def read_matrix_from_csv(
         values = df.to_numpy()
         # missing values (NA in R, empty cells) become NaN
         values = np.where(np.isin(values, ("NA", "")), "nan", values).astype(np.float64)
-        return (values, df.index.tolist(), df.columns.tolist())
+        # the column names as written: pandas makes duplicate names unique (a, a.1), so they're read from the header,
+        # whose last fields are the column names (with or without a cell above the row names)
+        header = pd.read_csv(filename, header=None, nrows=1, dtype=str, keep_default_na=False).iloc[0].tolist()
+        col_names = header[len(header) - values.shape[1] :]
+        return (values, df.index.tolist(), col_names)
     if extract_row_name is None:
         extract_row_name = _default_row_name_pattern
     if isinstance(extract_row_name, Pattern):
