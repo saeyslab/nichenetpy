@@ -169,7 +169,7 @@ def get_avg_exp(
     ann : AnnData
         the AnnData object
     celltype_col : str
-        the column in ann.obs which contains the celltypes
+        the column in ann.obs which contains the celltypes; cells without a celltype (NaN) are left out
     condition_oi : str or None
         The condition of interest, given together with condition_col; None uses the cells of all conditions
     condition_col : str or None
@@ -218,8 +218,9 @@ def get_avg_exp(
         )
     if condition_oi is not None and condition_col is not None:
         ann = subset_ann(ann, condition_oi, layers=[layer], val_col=condition_col)
-    # in the order of first appearance (the order of a set changes between Python processes)
-    celltypes = list(dict.fromkeys(ann.obs[celltype_col].tolist()))
+    # in the order of first appearance (the order of a set changes between Python processes), without a missing value
+    # (NaN): average_expression leaves out cells without a celltype
+    celltypes = list(dict.fromkeys(ann.obs[celltype_col].dropna().tolist()))
     # normalize on all genes (library sizes must include every gene), select features afterwards
     norm_f = _expm1 if log_normalized else relative_counts
     avg_celltype: pd.DataFrame = average_expression(

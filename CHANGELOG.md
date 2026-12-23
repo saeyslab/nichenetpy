@@ -489,6 +489,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `evaluation.get_single_ligand_importances` and `parameter_optimization.evaluate_model` list all the errors they raise: the `ValueError` for an unknown metric name and the `NotInModelError` for a ligand that isn't in the ligand-target matrix (both), and the `NoTrueSamplesError` for a setting without true targets in the ligand-target matrix (`get_single_ligand_importances`).
 
+- `extraction.average_expression` and `prioritization.get_avg_exp` leave out cells without a group (NaN in the `groupby` or `celltype_col` column). The missing value was taken as a group without cells: `average_expression` returned a column of NaN for it (with numpy's "Mean of empty slice" warning) and `get_avg_exp` rows of NaN, which also ended up in `sender_receiver_info` of `wrappers.generate_info_tables` as a NaN sender and receiver. The prioritization table of `prioritization.generate_prioritization_table` doesn't change: the NaN rows didn't change the scaled expression of the other cell types and were dropped by its merges.
+
 [Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.1.0...HEAD
 [2.1.0]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3

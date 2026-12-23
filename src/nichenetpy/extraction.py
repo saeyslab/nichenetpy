@@ -286,7 +286,7 @@ def average_expression(
     ann : AnnData
         the AnnData object for which to compute averaged expression values
     groupby : str
-        the column in ann.obs to group by
+        the column in ann.obs to group by; cells without a value (NaN) are left out
     keys : Iterable of str or None
         the values to group by, all values in the groupby column by default; keys that aren't values of the groupby
         column are left out
@@ -333,8 +333,9 @@ def average_expression(
     except KeyError as error:
         raise ValueError(f"There is no column '{groupby}' in the AnnData object") from error
     # the keys that are values of the groupby column (all values by default), in the order of first appearance in the
-    # column or in the order of keys (the order of a set changes between Python processes)
-    values = dict.fromkeys(groups.tolist())
+    # column or in the order of keys (the order of a set changes between Python processes); a missing value (NaN) isn't
+    # a group: no cell is equal to it, so its average would be NaN
+    values = dict.fromkeys(groups[~pd.isna(groups)].tolist())
     keys = list(values) if keys is None else [key for key in dict.fromkeys(keys) if key in values]
     if len(keys) == 0:
         raise ValueError(f"none of the keys are values of the column '{groupby}' of the AnnData object")
