@@ -121,21 +121,35 @@ class GeneAliasInfo:
         -----
         if obj is of type Iterable[str], this function returns a list of gene symbols
         if obj is of type AnnData, this function returns None
+
+        Genes whose gene symbols would be the same keep their original names, so the result only contains a name more
+        than once if obj does (for AnnData, the var_names stay unique).
         """
         if type(obj) is list or type(obj) is tuple:
-            output = []
-            mapped_genes: dict[str, set[str]] = {}
-            for gene in obj:
-                ngene = self[gene][0] if gene in self else gene
-                output.append(ngene)
-                if ngene in mapped_genes:
-                    mapped_genes[ngene].add(gene)
+            output = [self[gene][0] if gene in self else gene for gene in obj]
+            # genes that would get the same symbol keep their original names. A kept name can be the new symbol of
+            # other genes (an alias that is another gene's symbol), which then keep their original names as well, and
+            # so on. Per symbol: the positions that have it as a new name (pending) and whether a gene keeps it as its
+            # own name (kept); a symbol clashes when it comes from more than one input name. Every position is
+            # restored at most once and a symbol's pending positions are restored together, so this is linear in the
+            # number of genes, also for long chains of aliases.
+            pending: dict[str, list[int]] = {}
+            kept: set[str] = set()
+            for i, (gene, ngene) in enumerate(zip(obj, output, strict=True)):
+                if ngene == gene:
+                    kept.add(gene)
                 else:
-                    mapped_genes[ngene] = {gene}
-            # revert duplicate symbols back to the original symbols
-            doubles = [i for i, ngene in enumerate(output) if len(mapped_genes[ngene]) > 1]
-            for i in doubles:
-                output[i] = obj[i]
+                    pending.setdefault(ngene, []).append(i)
+            clashes = [
+                ngene for ngene, positions in pending.items() if ngene in kept or len({obj[i] for i in positions}) > 1
+            ]
+            while len(clashes) > 0:
+                for i in pending.pop(clashes.pop(), []):
+                    output[i] = obj[i]
+                    kept.add(obj[i])
+                    # the restored name is now kept, so it clashes with the positions that have it as a new name
+                    if obj[i] in pending:
+                        clashes.append(obj[i])
             return output
         elif type(obj) is AnnData:
             obj.var_names = self.alias_to_symbol(obj.var_names)

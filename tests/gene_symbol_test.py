@@ -94,6 +94,27 @@ def test_alias_to_symbol_no_list():
     )
 
 
+def test_alias_to_symbol_chained_aliases_unique():
+    # B and D both map to C, so they keep their names; B is then also A's new symbol, so A keeps its name as well
+    info = GeneAliasInfo({"A": ("B", 1), "B": ("C", 2), "D": ("C", 2)})
+    assert info.alias_to_symbol(["A", "B", "D"]) == ["A", "B", "D"]
+    # a longer chain needs a round per link; genes that don't clash are still converted
+    info = GeneAliasInfo({"A": ("B", 1), "B": ("C", 2), "C": ("D", 3), "E": ("D", 3), "F": ("G", 4)})
+    assert info.alias_to_symbol(["A", "B", "C", "E", "F"]) == ["A", "B", "C", "E", "G"]
+    # a name that occurs twice in the input stays twice
+    assert info.alias_to_symbol(["F", "F", "X"]) == ["G", "G", "X"]
+    # aliases that are each other's symbol are swapped, as there is no clash
+    assert GeneAliasInfo({"A": ("B", 1), "B": ("A", 2)}).alias_to_symbol(["A", "B"]) == ["B", "A"]
+
+
+def test_alias_to_symbol_long_chain():
+    # a_i -> a_(i+1) and a_k -> c, z -> c: the clash at c makes every gene of the chain keep its name
+    k = 5000
+    mapping = {f"a{i}": (f"a{i + 1}", i) for i in range(1, k)} | {f"a{k}": ("c", k), "z": ("c", k + 1)}
+    genes = [f"a{i}" for i in range(1, k + 1)] + ["z"]
+    assert GeneAliasInfo(mapping).alias_to_symbol(genes) == genes
+
+
 def test_alias_to_symbol_not_iterable():
     with pytest.raises(TypeError):
         mouse_alias_info.alias_to_symbol(72)
