@@ -947,7 +947,8 @@ def create_prior_interaction_potential_heatmap(
     Parameters
     ----------
     ligand_receptor_links : WeightedNetwork
-        the weighted ligand-receptor links in the sender-agnostic approach
+        the weighted ligand-receptor links in the sender-agnostic approach; a link that occurs more than once gets its
+        last weight, see `visualization.prepare_ligand_receptor_visualization`
     xtitle : str
         the title of the x-axis
     ytitle : str

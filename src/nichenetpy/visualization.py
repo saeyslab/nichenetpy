@@ -213,8 +213,9 @@ def prepare_ligand_receptor_visualization(
 
     Parameters
     ----------
-    ligand_receptor_links : WeigthedNetwork
-        the weighted ligand-receptor links between a possible ligand and its receptors
+    ligand_receptor_links : WeightedNetwork
+        the weighted ligand-receptor links between a possible ligand and its receptors; a link that occurs more than
+        once gets its last weight, as in `WeightedNetwork.to_dataframe` (NicheNetR raises an error)
     clustering : str
         how the ligands and receptors are ordered by hierarchical clustering (Ward):
         "correlation": on the correlation of their weights, as `reorder_labels`;
