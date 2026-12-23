@@ -23,7 +23,13 @@ from nichenetpy.normalization import scaling_modified_zscore
 from nichenetpy.prediction import LigandActivityPredictor
 from nichenetpy.prioritization import calculate_de, generate_prioritization_table, get_avg_exp, process_table_to_ic
 from nichenetpy.typing import GeneSymbol, _check_iterable, _is_float, _is_int, nichenet_matrix, target_eval_metric_t
-from nichenetpy.utils import combine_by_key, combine_dicts, df_grouped_apply, rank_genes_groups_to_dataframe
+from nichenetpy.utils import (
+    _descending_nan_last,
+    combine_by_key,
+    combine_dicts,
+    df_grouped_apply,
+    rank_genes_groups_to_dataframe,
+)
 from nichenetpy.visualization import (
     heatmap_1d,
     heatmap_2d,
@@ -455,7 +461,10 @@ def run_nichenet(
         potential_ligands=potential_ligands,
         target_evaluation_metrics=(target_evaluation_metric,),
     )
-    ligand_activities_sorted = sorted(ligand_activities.items(), key=lambda x: (-x[1][target_evaluation_metric], x[0]))
+    # from the highest to the lowest activity, NaN last (e.g. pearson of a ligand without targets among the genes)
+    ligand_activities_sorted = sorted(
+        ligand_activities.items(), key=lambda x: (_descending_nan_last(x[1][target_evaluation_metric]), x[0])
+    )
     output["ligand_activities_sorted"] = ligand_activities_sorted
     best_upstream_ligands = [e[0] for e in ligand_activities_sorted[:ligands_top_n]]
     output["best_upstream_ligands"] = best_upstream_ligands
@@ -485,7 +494,8 @@ def run_nichenet(
             key: val for key, val in ligand_activities.items() if key in potential_ligands_focused
         }
         ligand_activities_sorted_focused = sorted(
-            ligand_activities_focused.items(), key=lambda x: (-x[1][target_evaluation_metric], x[0])
+            ligand_activities_focused.items(),
+            key=lambda x: (_descending_nan_last(x[1][target_evaluation_metric]), x[0]),
         )
         output["ligand_activities_sorted_focused"] = ligand_activities_sorted_focused
         best_upstream_ligands_focused = [e[0] for e in ligand_activities_sorted_focused[:ligands_top_n]]
@@ -719,7 +729,10 @@ def run_nichenet_cluster_de(
         potential_ligands=potential_ligands,
         target_evaluation_metrics=(target_evaluation_metric,),
     )
-    ligand_activities = sorted(ligand_activities_dct.items(), key=lambda x: (-x[1][target_evaluation_metric], x[0]))
+    # from the highest to the lowest activity, NaN last
+    ligand_activities = sorted(
+        ligand_activities_dct.items(), key=lambda x: (_descending_nan_last(x[1][target_evaluation_metric]), x[0])
+    )
     best_upstream_ligands = [
         e[0] for e in (ligand_activities if ligands_top_n is None else ligand_activities[:ligands_top_n])
     ]
@@ -1019,14 +1032,13 @@ def create_lfc_heatmap(
         the axes
     """
     lfcs_dct = combine_by_key(*lfcs)
-    # sort by ligand activity
+    # sort by ligand activity, from the highest to the lowest, NaN last
     ligands, vals = zip(
         *(
             (ligand, metrics_vals[1])
             for ligand, metrics_vals in sorted(
                 combine_dicts(ligand_activities, lfcs_dct).items(),
-                key=lambda x: x[1][0][target_evaluation_metric],
-                reverse=True,
+                key=lambda x: _descending_nan_last(x[1][0][target_evaluation_metric]),
             )
         ),
         strict=True,

@@ -513,6 +513,15 @@ def combine_dicts(dict1: dict, dict2: dict, func: Callable | None = None) -> dic
     return {key: func(dict1[key], dict2[key]) for key in dict1 if key in dict2}
 
 
+def _descending_nan_last(value: float) -> float:
+    # sort key for sorting from the highest to the lowest value with NaN last (as NicheNetR's arrange(-value)): NaN can't
+    # be compared, so a NaN in the key itself would leave the values around it out of order; it gets infinity, which
+    # sorts after every finite value (the activity metrics are never -infinity, which would tie with NaN)
+    if np.isnan(value):
+        return np.inf
+    return -value
+
+
 def _ligand_sort_key(ligand: GeneSymbol | Sequence[GeneSymbol]) -> tuple[GeneSymbol, ...]:
     # a single ligand as a 1-tuple, a combination as the tuple of its members; tuples of gene symbols (or of int ids)
     # compare member by member, so the ligands are sorted by their members and a combination comes right after its

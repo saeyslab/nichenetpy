@@ -46,7 +46,7 @@ from nichenetpy.typing import (
     target_eval_metric_t,
     validate_matrix_type,
 )
-from nichenetpy.utils import get_ties, linked_iter, subset_matrix
+from nichenetpy.utils import _descending_nan_last, get_ties, linked_iter, subset_matrix
 
 
 def _cluster_order(mat: np.ndarray[Any, np.dtype[np.floating]], rowvar: bool) -> np.ndarray[Any, np.dtype[np.integer]]:
@@ -1004,11 +1004,13 @@ def create_barcode_plot(
     max_ligands = int(max_ligands)
     columns = ("rank", "ligand")
     scores1 = sorted(
-        ((e[0], e[1][target_evaluation_metric]) for e in ligand_activities_agnostic), key=lambda x: (-x[1], x[0])
+        ((e[0], e[1][target_evaluation_metric]) for e in ligand_activities_agnostic),
+        key=lambda x: (_descending_nan_last(x[1]), x[0]),
     )
     ranking1 = pd.DataFrame(zip(range(1, len(scores1) + 1), (e[0] for e in scores1), strict=True), columns=columns)
     scores2 = sorted(
-        ((e[0], e[1][target_evaluation_metric]) for e in ligand_activities_focused), key=lambda x: (-x[1], x[0])
+        ((e[0], e[1][target_evaluation_metric]) for e in ligand_activities_focused),
+        key=lambda x: (_descending_nan_last(x[1]), x[0]),
     )
     agnostic_ligands = {ligand for ligand, _ in scores1}
     only_focused = sorted(ligand for ligand, _ in scores2 if ligand not in agnostic_ligands)
