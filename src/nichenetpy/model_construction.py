@@ -167,11 +167,8 @@ def apply_hub_correction(df: pd.DataFrame, hub: float) -> pd.DataFrame:
 
 def _check_weighted_networks(weighted_networks: dict[str, pd.DataFrame]) -> None:
     # the ligand-signaling network and the gene regulatory network, as construct_weighted_networks returns them with
-    # n_output_networks=2 (with 3 the ligand-receptor and signaling networks are separate)
-    if not isinstance(weighted_networks, dict):
-        raise TypeError(
-            f"weighted_networks should have type dict[str, pandas.DataFrame], was {type(weighted_networks)}"
-        )
+    # n_output_networks=2 (with 3 the ligand-receptor and signaling networks are separate); a value check, after the
+    # type checks of the arguments
     if "lr_sig" not in weighted_networks or "gr" not in weighted_networks:
         raise ValueError(
             "weighted_networks should contain 'lr_sig' and 'gr' (as construct_weighted_networks returns with "
@@ -478,7 +475,10 @@ def construct_ligand_tf_matrix(
 
     `direct` time complexity `O(l * c)` with `l` the amount of ligands and `c` the amount of columns in lr_sig weighted matrix
     """
-    _check_weighted_networks(weighted_networks)
+    if not isinstance(weighted_networks, dict):
+        raise TypeError(
+            f"weighted_networks should have type dict[str, pandas.DataFrame], was {type(weighted_networks)}"
+        )
     _check_iterable(ligands, "ligands", "ligands (Iterables of genes)")
     if not _is_float(ltf_cutoff):
         raise TypeError(f"ltf_cutoff should have type float, was {type(ltf_cutoff)}")
@@ -496,6 +496,7 @@ def construct_ligand_tf_matrix(
     if type(split_ppr) is not bool:
         raise TypeError(f"split_ppr should have type bool, was {type(split_ppr)}")
     _check_ppr_implementation(ppr_implementation)
+    _check_weighted_networks(weighted_networks)
     lr_sig = weighted_networks["lr_sig"]
     gr = weighted_networks["gr"]
     all_genes: list[GeneSymbol] = _network_genes(lr_sig, gr)  # type: ignore[assignment] # correct, the genes of networks of GeneSymbol (mypy infers the union of the constraints)
@@ -995,7 +996,10 @@ def construct_ligand_target_matrix(
     -----
     if return_all_matrices is True, three matrices with row en column labels are returned (ligand-target, ligand-tf and tf-target)
     """
-    _check_weighted_networks(weighted_networks)
+    if not isinstance(weighted_networks, dict):
+        raise TypeError(
+            f"weighted_networks should have type dict[str, pandas.DataFrame], was {type(weighted_networks)}"
+        )
     if type(lr_network) is not pd.DataFrame:
         raise TypeError(f"lr_network should have type pandas.DataFrame, was {type(lr_network)}")
     _check_iterable(ligands, "ligands", "ligands and combinations of ligands")
@@ -1016,6 +1020,7 @@ def construct_ligand_target_matrix(
         raise ValueError(f"ltf_cutoff should be at least 0 and smaller than 1, was {ltf_cutoff}")
     if not 0 <= damping_factor < 1:
         raise ValueError(f"damping_factor should be at least 0 and smaller than 1, was {damping_factor}")
+    _check_weighted_networks(weighted_networks)
     if remove_direct_links == "ligand":
         weighted_networks = {k: v.copy() for k, v in weighted_networks.items()}
         rm_set = set(lr_network["from"].tolist())
