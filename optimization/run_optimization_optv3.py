@@ -545,6 +545,17 @@ class Scorer:
     ranking: per dataset the expected NDCG of a random ranking of its candidates (all scores tied), and 0 for the
     AUPR (corrected).
 
+    A candidate ligand that isn't in the model (e.g. its only database has weight 0) is a random predictor: its AUPR
+    (corrected) is 0, the score of a random ranking, and it keeps its place in the candidate list. Every dataset is
+    therefore scored in every trial, over the same candidates, so that the objectives are means over the same
+    ligands and dropping a ligand from the model can't raise them by leaving it out of the average or out of the
+    rankings of the others (get_applicable_evaluation_datasets, which evaluates one model, leaves such datasets out;
+    here models with different ligands are compared). Removing a ligand whose prediction was worse than random does
+    raise them, as it should: no prediction is better than a misleading one. A dataset of which no regulated gene is
+    in the model has no gradable response: all its candidates are tied, which gives the expected NDCG of a random
+    ranking. Only a trial without any model at all (no ligand of a unit in the weighted networks, or an all-zero
+    matrix) scores 0 on both objectives, as construct_and_evaluate does.
+
     The noise in the all-zero columns of the ligand-target matrix has the fixed seed `random_state`; score can take
     another one, to measure that noise (select).
     """
@@ -618,6 +629,8 @@ class Scorer:
                 rng = np.random.default_rng([config["candidate_seed"], zlib.crc32(name.encode())])
                 k = min(config["n_candidates"] - 1, len(pool))
                 decoys = [pool[i] for i in sorted(rng.choice(len(pool), size=k, replace=False).tolist())]
+                active = np.zeros(k + 1)
+                active[0] = 1  # the true ligand is the first candidate
                 entries.append(
                     {
                         "name": name,
@@ -625,6 +638,10 @@ class Scorer:
                         "origin": d["origin"],
                         "true": true_key,
                         "candidates": [true_key, *decoys],
+                        "active": active,
+                        # a random ranking: all candidates tied, ndcg_at_k then gives the expected value over all
+                        # orders (the same in every trial: the candidates are)
+                        "random_ndcg": float(ndcg_at_k(active, np.zeros(k + 1))),
                         "background": d["background"],
                         "positives": data_to_id[d["positives"]],
                     }
@@ -704,8 +721,6 @@ class Scorer:
         background_rows = {}
         records = []
         for d in unit["datasets"]:
-            if d["true"] not in model_ligands:
-                continue  # as get_applicable_evaluation_datasets: the ligand isn't in the model
             b = d["background"]
             if b not in background_rows:
                 rows = gene_rows[self.backgrounds[b]]
@@ -714,22 +729,23 @@ class Scorer:
             genes, rows = background_rows[b]
             response = np.isin(genes, d["positives"]).astype(np.float64)
             if response.sum() == 0:
-                continue  # no regulated gene in the model
-            candidates = [c for c in d["candidates"] if c in model_ligands]
+                # no regulated gene of the dataset is in the model: all candidates tie, a random ranking
+                records.append((d["ligand"], d["origin"], 0.0, d["random_ndcg"], d["random_ndcg"]))
+                continue
+            # a candidate that isn't in the model predicts at random: the AUPR (corrected) of a random ranking is 0
+            candidates = d["candidates"]
             scores = np.array(
                 [
                     calculate_evaluation_metrics(
                         predictor.get_col(c, is_index=False)[rows], response, ("aupr_corrected",), allow_nan=True
                     )["aupr_corrected"]
+                    if c in model_ligands
+                    else 0.0
                     for c in candidates
                 ]
             )
-            active = np.zeros(len(candidates))
-            active[0] = 1  # the true ligand is the first candidate
-            ndcg = ndcg_at_k(active, np.nan_to_num(scores, nan=-np.inf))
-            # a random ranking: all candidates tied, ndcg_at_k then gives the expected value over all orders
-            random_ndcg = ndcg_at_k(active, np.zeros(len(candidates)))
-            records.append((d["ligand"], d["origin"], float(scores[0]), float(ndcg), float(random_ndcg)))
+            ndcg = ndcg_at_k(d["active"], np.nan_to_num(scores, nan=-np.inf))
+            records.append((d["ligand"], d["origin"], float(scores[0]), float(ndcg), d["random_ndcg"]))
         return records
 
 
