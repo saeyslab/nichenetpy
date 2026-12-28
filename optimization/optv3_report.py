@@ -44,7 +44,6 @@ compared.
 
 import argparse
 import contextlib
-import hashlib
 import io
 import json
 import os
@@ -190,14 +189,6 @@ def read_json(path):
         return json.load(file)
 
 
-def file_digest(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as file:
-        for block in iter(lambda: file.read(2**20), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def is_inside(path, folder):
     folder = os.path.abspath(folder)
     try:
@@ -206,29 +197,18 @@ def is_inside(path, folder):
         return False
 
 
-def code_digest():
-    """A hash of the code that computes the results: run_optimization_optv3.py and the nichenetpy package it imports
-    (the steps run with this Python, so with this package).
-    """
-    package = os.path.dirname(os.path.abspath(sys.modules["nichenetpy"].__file__))
-    digest = hashlib.sha256()
-    for path in [OPTV3, *sorted(glob(os.path.join(package, "**", "*.py"), recursive=True))]:
-        digest.update(f"{os.path.basename(path)}:{file_digest(path)};".encode())
-    return digest.hexdigest()
-
-
 class Steps:
     """
     The steps of the report, each a call of run_optimization_optv3.py with its output in results/. An existing output
     is reused if it was made from the same inputs, otherwise the step runs again and overwrites it. The inputs are the
-    step's arguments (without --n_process, which doesn't change the result), the code (code_digest), the networks and
-    the data file of the search, and every file among the arguments: a log by its search and number of completed
+    step's arguments (without --n_process, which doesn't change the result), the code (opt.code_digest), the networks
+    and the data file of the search, and every file among the arguments: a log by its search and number of completed
     trials (only by its search if the step reads only its first --max_trials trials, which don't change when the
     search goes on), an output of another step by its contents (so whatever was made from an output that changed runs
-    again too), other files by their contents, or size and time if larger than HASH_LIMIT. results/manifest.json keeps
-    what every output was made from. A report that was interrupted continues where it stopped; one after a change (the
-    code, an option, more trials, another reference model) redoes what the change affects. Outputs that aren't in the
-    manifest (written before it existed) are made again.
+    again too), other files by their contents, or size and time if larger than HASH_LIMIT. results/manifest.json
+    keeps what every output was made from. A report that was interrupted continues where it stopped; one after a
+    change (the code, an option, more trials, another reference model) redoes what the change affects. Outputs that
+    aren't in the manifest (written before it existed) are made again.
     """
 
     def __init__(self, run, results_dir, n_process):
@@ -239,7 +219,7 @@ class Steps:
         self.networks, self.options = scoring_options(first)
         self.inputs = [*self.networks, self.options[self.options.index("--data_file") + 1]]
         self.logs = {os.path.abspath(s.path): s for searches in run.values() for s in searches}
-        self.code = code_digest()
+        self.code = opt.code_digest()  # the steps run with this Python, so with this nichenetpy
         manifest = self.path(MANIFEST)
         self.manifest = read_json(manifest) if os.path.exists(manifest) else {}
         self.used = set()
@@ -263,10 +243,10 @@ class Steps:
                 log["completed_trials"] = len(search.trials)
             return log
         if is_inside(path, self.results):
-            return {"output": self.name_of(path), "sha256": file_digest(path)}
+            return {"output": self.name_of(path), "sha256": opt.file_digest(path)}
         stat = os.stat(path)
         if stat.st_size <= HASH_LIMIT:
-            return {"file": os.path.basename(path), "sha256": file_digest(path)}
+            return {"file": os.path.basename(path), "sha256": opt.file_digest(path)}
         return {"file": os.path.basename(path), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
 
     def fingerprint(self, args):

@@ -21,7 +21,10 @@ search
     dataset is scored once per trial. Two objectives: target AUPR (corrected) and ligand NDCG, each the median per
     ligand and then the mean over the ligands. One weight per database and the 4 hyperparameters, GPSampler with a
     seed, the baseline model (all weights 1, NicheNet v2's hyperparameters) as the first trial, one coordinator
-    (ask-and-tell, one GP) with worker processes, and the stopping rule on the hypervolume.
+    (ask-and-tell, one GP) with worker processes, and the stopping rule on the hypervolume. The log records the setup
+    the scores depend on (setup_fingerprint: the code, the contents of the network and data files, the datasets of
+    the scoring units, the scoring settings); a search continued with -c stops if its setup has changed since, rather
+    than mix trials scored differently in one log.
 select
     Choose the solution of a pooled search from the logs of its seeds (a trial's score doesn't depend on the seed;
     the logs are checked to have the same setup and the same baseline model scores):
@@ -87,14 +90,17 @@ Example (held-out fold 0; every seed of every held-out fold is a separate search
 """
 
 import argparse
+import hashlib
 import json
 import math
 import os
 import pickle
+import sys
 import time
 import zlib
 from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from glob import glob
 from itertools import chain
 from multiprocessing import get_context
 from statistics import NormalDist
@@ -840,6 +846,88 @@ def scorer_config(args, units):
     }
 
 
+def file_digest(path):
+    """The SHA-256 of a file's contents."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as file:
+        for block in iter(lambda: file.read(2**20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def code_digest():
+    """A hash of the code that computes the scores: this script and the nichenetpy package it imports."""
+    package = os.path.dirname(os.path.abspath(sys.modules["nichenetpy"].__file__))
+    digest = hashlib.sha256()
+    for path in [os.path.abspath(__file__), *sorted(glob(os.path.join(package, "**", "*.py"), recursive=True))]:
+        digest.update(f"{os.path.basename(path)}:{file_digest(path)};".encode())
+    return digest.hexdigest()
+
+
+def setup_fingerprint(config, databases):
+    """
+    What the scores of a search depend on besides the parameters of a trial: the code, the network and data files
+    (by their contents, so a file moved elsewhere is still the same file), the datasets of the scoring units, the
+    scoring settings, the databases and the hyperparameter ranges. Recorded in the log when a search starts, and
+    compared when it is continued (-c) and when the logs of its seeds are pooled (select), so that trials scored with
+    different setups are never mixed.
+    """
+    units = [[label, sorted(names)] for label, names in config["units"]]
+    files = ("gr_network_file", "lr_network_file", "sig_network_file", "data_file")
+    fingerprint = {
+        "code": code_digest(),
+        **{key: {"file": os.path.basename(config[key]), "sha256": file_digest(config[key])} for key in files},
+        "scoring_units": {
+            "datasets": [[label, len(names)] for label, names in units],
+            "sha256": hashlib.sha256(json.dumps(units).encode()).hexdigest(),
+        },
+        **{key: config[key] for key in ("direct_databases", "n_candidates", "candidate_seed", "random_state")},
+        "databases": list(databases),
+        "hyperparameter_ranges": HYPERPARAMETER_RANGES,
+    }
+    return json.loads(json.dumps(fingerprint))  # as the log stores it (tuples become lists)
+
+
+def setup_differences(recorded, current):
+    """The differences between two setups (setup_fingerprint), as text."""
+    out = []
+    for key in sorted(set(recorded) | set(current)):
+        old, new = recorded.get(key), current.get(key)
+        if old == new:
+            continue
+        if key == "code":
+            out.append("the code (run_optimization_optv3.py or nichenetpy)")
+        elif key == "scoring_units" and isinstance(old, dict) and isinstance(new, dict):
+            sizes = f": {old['datasets']} -> {new['datasets']}" if old["datasets"] != new["datasets"] else ""
+            out.append(f"the datasets of the scoring units{sizes}")
+        elif isinstance(old, dict) and isinstance(new, dict) and "file" in old and "file" in new:
+            out.append(
+                f"{key}: {old['file']} -> {new['file']}"
+                if old["file"] != new["file"]
+                else f"{key}: {new['file']} has other contents"
+            )
+        else:
+            out.append(f"{key}: {old} -> {new}")
+    return out
+
+
+def check_continued_setup(study, fingerprint, log_file):
+    """A continued search (-c) must have the setup its log was started with: else its trials aren't comparable."""
+    advice = "start a new search instead (another --name, or remove the log first)"
+    recorded = study.user_attrs.get("setup")
+    if recorded is None:
+        raise ValueError(
+            f"{log_file} doesn't record its setup: it was started by an older version of this script (which also "
+            f"scored differently); {advice}"
+        )
+    differences = setup_differences(recorded, fingerprint)
+    if len(differences) > 0:
+        raise ValueError(
+            f"{log_file} was started with another setup ({'; '.join(differences)}); continuing would mix trials "
+            f"scored differently in one log: {advice}"
+        )
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # search
 # ---------------------------------------------------------------------------------------------------------------------
@@ -957,7 +1045,9 @@ def run_search(args):
                 raise ValueError(f"a database is called {hp}, like a hyperparameter")
             distributions[hp] = FloatDistribution(low, high)
         baseline_params = {**dict.fromkeys(databases, 1.0), **NNV2_HYPERPARAMETERS}
+        fingerprint = setup_fingerprint(config, databases)
         if len(study.trials) == 0:
+            study.set_user_attr("setup", fingerprint)
             # the arguments of the run, so the log is enough to rebuild and score its models
             study.set_user_attr("args", {k: v for k, v in vars(args).items() if k != "func"})
             study.set_user_attr("scorer_config", {k: v for k, v in config.items() if k != "units"})
@@ -968,6 +1058,7 @@ def run_search(args):
             # the baseline model is the first trial
             study.enqueue_trial(baseline_params, user_attrs={"baseline": True})
         else:
+            check_continued_setup(study, fingerprint, log_file)  # before anything in the log is changed
             # trials that were running when an earlier run stopped are lost
             for t in study.get_trials(deepcopy=False, states=(TrialState.RUNNING,)):
                 study.tell(t.number, state=TrialState.FAIL)
@@ -1041,8 +1132,9 @@ def load_log(path, name, max_trials):
 def check_poolable(logs):
     """
     The logs of the seeds of one search can be pooled if a trial's score doesn't depend on the log: the same scoring
-    setup (split, networks, data, scoring settings, scoring units, databases), and the same scores for the baseline
-    model, which every log scores as its first trial.
+    setup (split, networks, data, scoring settings, scoring units, databases, and the setup fingerprint with the code
+    and the contents of the files), and the same scores for the baseline model, which every log scores as its first
+    trial.
     """
     (path0, study0, trials0), *rest = logs
     ref0 = baseline_trial(trials0).values
@@ -1050,6 +1142,14 @@ def check_poolable(logs):
         for key in ("scorer_config", "scoring", "units", "databases"):
             if study.user_attrs[key] != study0.user_attrs[key]:
                 raise ValueError(f"{path} and {path0} can't be pooled: their {key} differ")
+        setup, setup0 = study.user_attrs.get("setup"), study0.user_attrs.get("setup")
+        if setup != setup0:
+            what = (
+                "; ".join(setup_differences(setup0, setup))
+                if setup is not None and setup0 is not None
+                else "one of them doesn't record its setup (started by an older version of this script)"
+            )
+            raise ValueError(f"{path} and {path0} can't be pooled: they were scored with different setups ({what})")
         if study.user_attrs["args"]["split"] != study0.user_attrs["args"]["split"]:
             raise ValueError(f"{path} and {path0} can't be pooled: their splits differ")
         if baseline_trial(trials).values != ref0:

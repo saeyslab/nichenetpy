@@ -96,6 +96,10 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
    converged (at least 500 trials, then less than 1% growth of the hypervolume over the last 100); searches that hit
    the walltime continue from their logs when the script is submitted again (searches that have finished stop at
    once), or one of them alone with `qsub -t <task>` (task = 3 × held-out fold + seed, the final run is 15 to 17).
+   A search only continues with the setup its log was started with (the code, the contents of the networks and the
+   data file, the split, the scoring settings): after a change it stops with the differences, and needs a new log
+   (another name in the PBS script, or the old log removed). `select` likewise refuses to pool seeds scored with
+   different setups.
    A search whose hypervolume stays 0 (no trial better than the baseline model on both objectives)
    stops after 500 trials ("the hypervolume stayed 0"): it has finished and isn't submitted again; `select` then
    usually gives the baseline model as its solution.
