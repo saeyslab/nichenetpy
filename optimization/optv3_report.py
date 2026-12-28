@@ -505,22 +505,25 @@ def legend_marker(marker, color, size):
 
 def special_solutions(trials, labels, selection, procedure, objectives, reference_label):
     """The special solutions: (legend label, values, marker, colour, size, in the near-optimal band); drawn in this
-    order, so the chosen solution is on top. The reference model is not a trial, so not in the band."""
-    band = {t["trial"] for t in selection["near_optimal_trials"]}
+    order, so the chosen solution is on top. The reference model is not a trial, so not in the band. Without a band
+    (the plain compromise solution or the baseline model was chosen) none is in the band, and without the compromises
+    (the baseline model was chosen because no trial dominates it) they are left out."""
+    band = {t["trial"] for t in selection.get("near_optimal_trials", [])}
     baseline = [label for trial, label in zip(trials, labels, strict=True) if trial.user_attrs.get("baseline", False)]
     weights = " / ".join(f"{w:g}" for w in selection["wsf_weights"])
     special = [("baseline model", selection["baseline_model"], "^", "black", 8, len(baseline) > 0 and baseline[0] in band)]
     if "reference_training" in procedure:
         special.append((f"reference model ({reference_label})", procedure["reference_training"]["values"], "*",
                         "tab:orange", 14, False))  # fmt: skip
-    special += [
-        (f"compromise (stress function {weights})", selection["compromise_solution"]["values"], "D", "tab:green", 8,
-         selection["compromise_solution"]["trial"] in band),
-        ("compromise (equal weights)", selection["equal_weights_compromise"]["values"], "s", "tab:purple", 7,
-         selection["equal_weights_compromise"]["trial"] in band),
-        (f"chosen: {selection['final']['choice']}", selection["final"]["values"], "X", "red", 11,
-         trial_of(selection["final"]["choice"]) in band),
-    ]  # fmt: skip
+    if "compromise_solution" in selection:
+        special += [
+            (f"compromise (stress function {weights})", selection["compromise_solution"]["values"], "D", "tab:green",
+             8, selection["compromise_solution"]["trial"] in band),
+            ("compromise (equal weights)", selection["equal_weights_compromise"]["values"], "s", "tab:purple", 7,
+             selection["equal_weights_compromise"]["trial"] in band),
+        ]  # fmt: skip
+    special.append((f"chosen: {selection['final']['choice']}", selection["final"]["values"], "X", "red", 11,
+                    trial_of(selection["final"]["choice"]) in band))  # fmt: skip
     return special
 
 
@@ -528,12 +531,14 @@ def pareto_set_figures(final_searches, procedure, objectives, reference_label, i
     """The Pareto set of the final run, per pair of objectives: all trials (seeds pooled), the Pareto front, the trials
     of the near-optimal band in blue, and the special solutions (the compromises, the chosen solution, the baseline
     and reference models), each with its own symbol and with a blue border if it is in the band; left all trials,
-    right zoomed in on the front."""
+    right zoomed in on the front. No band if the plain compromise solution or the baseline model was chosen (select
+    then stops before it)."""
     selection = procedure["final"]
     trials, labels = labelled_trials(final_searches, selection)
     values = np.array([trial.values for trial in trials], dtype=np.float64)
     front = np.asarray(opt.pareto_front(values), dtype=np.intp)
-    band_labels = {t["trial"] for t in selection["near_optimal_trials"]}
+    has_band = "near_optimal_trials" in selection
+    band_labels = {t["trial"] for t in selection.get("near_optimal_trials", [])}
     band = np.array([label in band_labels for label in labels])
     on_front = np.zeros(len(trials), dtype=bool)
     on_front[front] = True
@@ -567,10 +572,10 @@ def pareto_set_figures(final_searches, procedure, objectives, reference_label, i
         handles = [
             legend_marker("o", "lightgray", 3),
             Line2D([], [], marker="o", color="black", markersize=3, linewidth=0.8),
-            legend_marker("o", NEAR_OPTIMAL_COLOR, 3),
+            *([legend_marker("o", NEAR_OPTIMAL_COLOR, 3)] if has_band else []),
             *(legend_marker(marker, color, size) for _, _, marker, color, size, _ in special),
         ]
-        names = ["all trials (seeds pooled)", "Pareto front", near_optimal_name(selection),
+        names = ["all trials (seeds pooled)", "Pareto front", *([near_optimal_name(selection)] if has_band else []),
                  *(label for label, *_ in special)]  # fmt: skip
         fig.legend(handles, names, loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=4)
         fig.suptitle("Pareto set of the final run")
@@ -1017,10 +1022,12 @@ def per_fold_slide(pres, procedure, objectives, reference_label):
         baseline = np.array(fold["baseline"]["values"], dtype=np.float64)
         reference = np.array(fold["reference"]["values"], dtype=np.float64) if with_reference else None
         numbers.append([training, held_out, training - held_out, baseline, *([reference] if with_reference else [])])
-        # the trial of the solution, e.g. "log 2 trial 84" of "medoid (log 2 trial 84)"
-        trial = sel["final"]["choice"].split("(")[-1].rstrip(")")
+        # the trial of the solution, e.g. "log 2 trial 84" of "medoid (log 2 trial 84)"; the baseline model if no
+        # trial dominates it. No band if the plain compromise solution or the baseline model was chosen.
+        trial = trial_of(sel["final"]["choice"]) or "baseline model"
+        band = sel["band_size"] if "band_size" in sel else "–"
         rows.append([fold["scoring"].split(":")[1], *(pair(v) for v in numbers[-1]), trial,
-                     f"{sel['band_size']} / {sel['front_size']}"])  # fmt: skip
+                     f"{band} / {sel['front_size']}"])  # fmt: skip
     rows.append(["mean", *(pair(np.mean(column, axis=0)) for column in zip(*numbers, strict=True)), "", ""])
     widths = [1.4, 2, 2, 2.2, 2, *([2] if with_reference else []), 2, 1.4]
     note = (
@@ -1028,7 +1035,9 @@ def per_fold_slide(pres, procedure, objectives, reference_label):
         "of its search; held-out: on the held-out fold; optimism: training minus held-out (how much the training "
         "scores of the final run overestimate the scores on new data)"
         + (f"; reference: the reference model ({reference_label})" if with_reference else "")
-        + ". The mean is over the folds (slide 'objective scores over time' pools the ligands of the folds instead)."
+        + ". The mean is over the folds (slide 'objective scores over time' pools the ligands of the folds instead). "
+        "Band: – if select has no near-optimal band (the plain compromise solution was chosen, or the baseline model "
+        "because no trial dominates it)."
     )
     table_slide(pres, "held-out folds: the solution with the chosen settings per fold", header, rows, widths, note=note)
 
