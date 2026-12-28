@@ -161,7 +161,9 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
 
 Steps 4 to 7 can also be done in one job, once the searches have finished: `qsub run_optv3_report.pbs` runs
 `optv3_report.py` on the run's directory. It reads everything from the logs, does steps 4 to 7 with fixed file names
-in `$RUN/results` (a step whose output exists is skipped, so the job can be resubmitted), chooses and scores the
+in `$RUN/results` (an output is reused if it was made from the same code, options, trials and input files, and made
+again otherwise, as `results/manifest.json` records: a resubmitted job continues, and a job after a change redoes
+what the change affects), chooses and scores the
 solutions at every 100 trials of each search as well, and makes a PowerPoint presentation with the figures of the
 check_log notebooks of NicheNetPy-notebooks in `$RUN/report` (the only file to copy back). The timesteps are absolute
 numbers of trials, so the presentations of different runs can be compared. nichenetr's model is scored on the

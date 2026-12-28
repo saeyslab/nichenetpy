@@ -18,8 +18,10 @@ The input is the directory of a run, $VSC_SCRATCH_VO_USER/nichenetpy/optv3/runs/
 in log/ (run_optv3.pbs). Everything else is read from the logs: the scoring units, the seeds, the split, the networks,
 the datasets and the scoring options. The output goes to the same directory:
 
-results/   the output of select, score and compare (each step is skipped if its output exists, so the report can be
-           run again after an interruption, and it only redoes what is missing):
+results/   the output of select, score and compare. An output is reused if it was made from the same inputs (code,
+           options, trials of the logs, input files; manifest.json keeps them, see Steps), otherwise its step runs
+           again and overwrites it: the report can be run again after an interruption (it continues) or after a
+           change (it redoes what the change affects):
            - timesteps/: per pooled search and timestep (every --step trials of each search, and the end) the solution
              chosen with the chosen settings from the first trials of its searches (select --max_trials), and for a
              held-out fold its scores on that fold (validation data);
@@ -42,6 +44,7 @@ compared.
 
 import argparse
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -174,8 +177,12 @@ def scoring_options(search):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# the steps (run_optimization_optv3.py), each skipped if its output exists
+# the steps (run_optimization_optv3.py), each run again only if what its output was made from changed
 # ---------------------------------------------------------------------------------------------------------------------
+
+MANIFEST = "manifest.json"
+# input files up to this size are identified by their contents, larger ones (networks, the data file) by size and time
+HASH_LIMIT = 50 * 2**20
 
 
 def read_json(path):
@@ -183,21 +190,112 @@ def read_json(path):
         return json.load(file)
 
 
+def file_digest(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as file:
+        for block in iter(lambda: file.read(2**20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def is_inside(path, folder):
+    folder = os.path.abspath(folder)
+    try:
+        return os.path.commonpath([os.path.abspath(path), folder]) == folder
+    except ValueError:  # on another drive (Windows)
+        return False
+
+
+def code_digest():
+    """A hash of the code that computes the results: run_optimization_optv3.py and the nichenetpy package it imports
+    (the steps run with this Python, so with this package).
+    """
+    package = os.path.dirname(os.path.abspath(sys.modules["nichenetpy"].__file__))
+    digest = hashlib.sha256()
+    for path in [OPTV3, *sorted(glob(os.path.join(package, "**", "*.py"), recursive=True))]:
+        digest.update(f"{os.path.basename(path)}:{file_digest(path)};".encode())
+    return digest.hexdigest()
+
+
 class Steps:
+    """
+    The steps of the report, each a call of run_optimization_optv3.py with its output in results/. An existing output
+    is reused if it was made from the same inputs, otherwise the step runs again and overwrites it. The inputs are the
+    step's arguments (without --n_process, which doesn't change the result), the code (code_digest), the networks and
+    the data file of the search, and every file among the arguments: a log by its search and number of completed
+    trials (only by its search if the step reads only its first --max_trials trials, which don't change when the
+    search goes on), an output of another step by its contents (so whatever was made from an output that changed runs
+    again too), other files by their contents, or size and time if larger than HASH_LIMIT. results/manifest.json keeps
+    what every output was made from. A report that was interrupted continues where it stopped; one after a change (the
+    code, an option, more trials, another reference model) redoes what the change affects. Outputs that aren't in the
+    manifest (written before it existed) are made again.
+    """
+
     def __init__(self, run, results_dir, n_process):
         self.run = run
         self.results = results_dir
         self.n_process = n_process
         first = next(iter(run.values()))[0]
         self.networks, self.options = scoring_options(first)
+        self.inputs = [*self.networks, self.options[self.options.index("--data_file") + 1]]
+        self.logs = {os.path.abspath(s.path): s for searches in run.values() for s in searches}
+        self.code = code_digest()
+        manifest = self.path(MANIFEST)
+        self.manifest = read_json(manifest) if os.path.exists(manifest) else {}
+        self.used = set()
 
     def path(self, *parts):
         return os.path.join(self.results, *parts)
 
+    def name_of(self, path):
+        return os.path.relpath(path, self.results).replace(os.sep, "/")
+
+    def describe(self, arg, whole_logs):
+        """An argument as it enters the fingerprint of a step: a file by what identifies its contents."""
+        if not os.path.isfile(arg):
+            return arg
+        path = os.path.abspath(arg)
+        if path in self.logs:
+            search = self.logs[path]
+            trials = search.study.get_trials(deepcopy=False)
+            log = {"log": os.path.basename(path), "started": str(trials[0].datetime_start) if trials else None}
+            if whole_logs:
+                log["completed_trials"] = len(search.trials)
+            return log
+        if is_inside(path, self.results):
+            return {"output": self.name_of(path), "sha256": file_digest(path)}
+        stat = os.stat(path)
+        if stat.st_size <= HASH_LIMIT:
+            return {"file": os.path.basename(path), "sha256": file_digest(path)}
+        return {"file": os.path.basename(path), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+
+    def fingerprint(self, args):
+        whole_logs = "--max_trials" not in args
+        kept = [a for i, a in enumerate(args) if a != "--n_process" and (i == 0 or args[i - 1] != "--n_process")]
+        return {
+            "code": self.code,
+            "inputs": [self.describe(f, whole_logs) for f in self.inputs],
+            "args": [self.describe(a, whole_logs) for a in kept],
+        }
+
     def call(self, out, *args):
-        if not os.path.exists(out):
-            subprocess.run([sys.executable, OPTV3, *args, "--out", out], check=True)
+        name = self.name_of(out)
+        self.used.add(name)
+        fingerprint = self.fingerprint(args)
+        if os.path.exists(out):
+            if self.manifest.get(name) == fingerprint:
+                return read_json(out)
+            reason = "made from other inputs" if name in self.manifest else "not in the manifest"
+            print(f"{name}: {reason} (code, options, trials or input files), run again", flush=True)
+        subprocess.run([sys.executable, OPTV3, *args, "--out", out], check=True)
+        self.manifest[name] = fingerprint
+        opt.write_json(self.manifest, self.path(MANIFEST))
         return read_json(out)
+
+    def unused(self):
+        """The outputs in results/ that this report didn't use: left from an earlier report (e.g. of other settings)."""
+        names = {self.name_of(p) for p in glob(self.path("**", "*.json"), recursive=True)}
+        return sorted(names - self.used - {MANIFEST})
 
     def select(self, out, scoring, *options):
         logs = [s.path for s in self.run[scoring]]
@@ -1226,6 +1324,13 @@ def main():
     )
     timesteps = timesteps_of(run, args.step)
     chosen = run_timesteps(steps, run, timesteps, procedure["settings"])
+    unused = steps.unused()
+    if len(unused) > 0:
+        print(
+            f"note: {len(unused)} files in results/ aren't part of this report (left from an earlier one, e.g. with "
+            f"other settings): {', '.join(unused[:5])}{', ...' if len(unused) > 5 else ''}",
+            flush=True,
+        )
     database_of, groups = database_info(first)
     reference_params = (
         reference_parameters(args.reference_weights, database_of, groups) if args.reference_weights else None
