@@ -537,7 +537,7 @@ def test_assign_ligands_to_celltype_denormalize():
 
 
 def test_assign_ligands_to_celltype_duplicate_ligand():
-    # a ligand listed twice is assigned once, as if it was listed once (it was assigned twice and so general)
+    # a ligand listed twice is assigned once, as if it was listed once
     ann = _assign_ann(include_ctrl=False)
     expected = assign_ligands_to_celltype(ann, ["L1", "L2", "L3"])
     out = assign_ligands_to_celltype(ann, ["L1", "L2", "L1", "L3", "L2"])
@@ -553,7 +553,7 @@ def test_assign_ligands_to_celltype_duplicate_ligand():
     ],
 )
 def test_assign_ligands_to_celltype_one_condition_argument(kwargs):
-    # only one of condition_oi and condition_col was ignored, which used the cells of all conditions
+    # condition_oi and condition_col only make sense together: giving only one of them raises a ValueError
     with pytest.raises(ValueError, match="condition_oi and condition_col should be given together"):
         assign_ligands_to_celltype(_assign_ann(include_ctrl=True), ["L1", "L2", "L3"], **kwargs)
 
