@@ -43,6 +43,7 @@ from nichenetpy.typing import (
     _is_float,
     _is_int,
     _reiterable,
+    nichenet_matrix,
     target_eval_metric_t,
     validate_matrix_type,
 )
@@ -800,6 +801,7 @@ def assign_ligands_to_celltype(
     condition_oi: str | None = None,
     condition_col: str | None = None,
     layer: str = "data",
+    denormalize: Callable[[nichenet_matrix], nichenet_matrix] | Literal["auto"] | None = "auto",
 ) -> pd.DataFrame:
     """
     Assign ligands to a sender cell type, based on the strongest expressing cell type of that ligand.
@@ -811,20 +813,26 @@ def assign_ligands_to_celltype(
     ann : anndata.AnnData
         the AnnData object
     ligands : Collection of str
-        the ligands to assign to cell types
+        the ligands to assign to cell types; a ligand that occurs more than once is assigned once
     celltype_col : str
         the name of the column in ann.obs which contains the cell types
     condition_oi : str or None
-        the condition of interest
+        the condition of interest, given together with condition_col; None uses the cells of all conditions
     condition_col : str or None
-        the name of the column in ann.obs which contains the conditions
+        the name of the column in ann.obs which contains the conditions, given together with condition_oi
     layer : str
         the layer in ann to use
+    denormalize : Callable, "auto" or None
+        the function that undoes the log of the layer before the expression is averaged, None to average the layer as
+        it is. "auto" (the default) uses expm1 if layer is "data" and None otherwise, as NicheNetR does (Seurat's data
+        slot is log-normalized); for another layer with natural-log data, pass numpy.expm1.
 
     Raises
     ------
     TypeError
-        if the arguments have the wrong type
+        if the arguments have the wrong type or denormalize doesn't return a nichenet_matrix
+    ValueError
+        if only one of condition_oi and condition_col is given, or denormalize is a str other than "auto"
 
     Returns
     -------
@@ -844,6 +852,21 @@ def assign_ligands_to_celltype(
         raise TypeError(f"condition_col should have type str, was {type(condition_col)}")
     if not isinstance(layer, str):
         raise TypeError(f"layer should have type str, was {type(layer)}")
+    if isinstance(denormalize, str):
+        if denormalize != "auto":
+            raise ValueError(f'denormalize should be a Callable, "auto" or None, was {denormalize!r}')
+    elif denormalize is not None and not callable(denormalize):
+        raise TypeError(f'denormalize should be a Callable, "auto" or None, was {type(denormalize)}')
+    if (condition_oi is None) != (condition_col is None):
+        raise ValueError(
+            "condition_oi and condition_col should be given together (or both be None), "
+            f"got condition_oi={condition_oi!r} and condition_col={condition_col!r}"
+        )
+    if isinstance(denormalize, str):
+        denormalize = np.expm1 if layer == "data" else None  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
+    # each ligand once, in the order of ligands: a ligand that occurs twice would be assigned to its cell type twice,
+    # which makes it a general ligand
+    ligands = list(dict.fromkeys(ligands))
     if condition_col is None:
         ann_sub = subset_ann(ann, genes=ligands, layers=[layer])
     else:
@@ -853,8 +876,11 @@ def assign_ligands_to_celltype(
     for celltype in celltypes:
         ann_celltype = subset_ann(ann_sub, val_col=celltype_col, val=celltype, layers=[layer])
         mat = ann_celltype.layers[layer]
-        if layer == "data":
-            mat = np.expm1(mat) if isinstance(mat, np.ndarray) else mat.expm1()
+        if denormalize is not None:
+            mat = denormalize(mat)
+            validate_matrix_type(
+                mat, f"denormalize should return a nichenet_matrix, returned {type(mat)}", "the result of denormalize"
+            )
         # np.asarray(...).ravel() works for dense layers, sparse matrices (mean returns a numpy.matrix) and sparse arrays
         avg_expression_rows.append(np.asarray(mat.mean(axis=0)).ravel())
     # cell types x ligands

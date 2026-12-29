@@ -205,6 +205,7 @@ def test_visualize_ligand_signaling_graph(arg, value):
         pytest.param("condition_oi", 5, id="condition_oi"),
         pytest.param("condition_col", 5, id="condition_col"),
         pytest.param("layer", 5, id="layer"),
+        pytest.param("denormalize", 5, id="denormalize"),
     ],
 )
 def test_assign_ligands_to_celltype(arg, value):

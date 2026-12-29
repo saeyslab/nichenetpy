@@ -503,6 +503,61 @@ def test_assign_ligands_to_celltype_single_celltype():
     assert out["ligand"].tolist() == ["L3", "L1", "L2"]
 
 
+def _assignment(out):
+    return dict(zip(out["ligand"].tolist(), out["ligand_type"].tolist(), strict=True))
+
+
+def test_assign_ligands_to_celltype_denormalize():
+    # mean expression of L1 per cell type 0, 10, 10, 30: only D is above mean + sd of the expression, none of the cell
+    # types is above mean + sd of its log
+    counts = np.array([[0.0], [10.0], [10.0], [30.0]])
+    log = np.log1p(counts)
+    ann = AnnData(
+        X=log.copy(),
+        obs=pd.DataFrame({"celltype": ["A", "B", "C", "D"]}, index=["c0", "c1", "c2", "c3"]),
+        var=pd.DataFrame(index=["L1"]),
+        layers={"data": log.copy(), "logcounts": log.copy(), "counts": counts},
+    )
+    # "auto", as NicheNetR: expm1 for the layer "data", the values as they are for another layer
+    assert _assignment(assign_ligands_to_celltype(ann, ["L1"])) == {"L1": "D"}
+    assert _assignment(assign_ligands_to_celltype(ann, ["L1"], layer="logcounts")) == {"L1": "General"}
+    assert _assignment(assign_ligands_to_celltype(ann, ["L1"], layer="counts")) == {"L1": "D"}
+    # the log of another layer is undone with the given function
+    assert _assignment(assign_ligands_to_celltype(ann, ["L1"], layer="logcounts", denormalize=np.expm1)) == {"L1": "D"}
+    ann.layers["log2"] = np.log2(1 + counts)
+    assert _assignment(assign_ligands_to_celltype(ann, ["L1"], layer="log2", denormalize=lambda x: 2**x - 1)) == {
+        "L1": "D"
+    }
+    # None: the layer "data" as it is
+    assert _assignment(assign_ligands_to_celltype(ann, ["L1"], denormalize=None)) == {"L1": "General"}
+    with pytest.raises(ValueError, match='denormalize should be a Callable, "auto" or None'):
+        assign_ligands_to_celltype(ann, ["L1"], denormalize="expm1")
+    with pytest.raises(TypeError, match="denormalize should return a nichenet_matrix"):
+        assign_ligands_to_celltype(ann, ["L1"], denormalize=lambda x: "not a matrix")
+
+
+def test_assign_ligands_to_celltype_duplicate_ligand():
+    # a ligand listed twice is assigned once, as if it was listed once (it was assigned twice and so general)
+    ann = _assign_ann(include_ctrl=False)
+    expected = assign_ligands_to_celltype(ann, ["L1", "L2", "L3"])
+    out = assign_ligands_to_celltype(ann, ["L1", "L2", "L1", "L3", "L2"])
+    pd.testing.assert_frame_equal(out, expected)
+    assert _assignment(out) == {"L1": "A", "L2": "General", "L3": "C"}
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        pytest.param({"condition_oi": "stim"}, id="condition_oi"),
+        pytest.param({"condition_col": "condition"}, id="condition_col"),
+    ],
+)
+def test_assign_ligands_to_celltype_one_condition_argument(kwargs):
+    # only one of condition_oi and condition_col was ignored, which used the cells of all conditions
+    with pytest.raises(ValueError, match="condition_oi and condition_col should be given together"):
+        assign_ligands_to_celltype(_assign_ann(include_ctrl=True), ["L1", "L2", "L3"], **kwargs)
+
+
 def test_create_mushroom_plot_more_rows_than_max_rows():
     df = pd.DataFrame(
         {
