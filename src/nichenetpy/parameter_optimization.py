@@ -560,11 +560,12 @@ def construct_and_evaluate(
         direct_coef=direct_coef,
         ppr_implementation=ppr_implementation,
     )
-    # make sure the ligand-target matrix is column-major, this will speed up the nichenet analysis which heavily relies on column indexing
-    # the optimization as a whole is also faster despite the copy each trial
+    # a column-major copy of the ligand-target matrix: column-major speeds up the nichenet analysis, which heavily
+    # relies on column indexing (the optimization as a whole is also faster despite the copy each trial), and the copy
+    # keeps the noise that replace_zero_col_by_noisy_scores puts in the all-zero columns (in place) out of the
+    # returned model, as in nichenetr, which only adds it to the matrix it evaluates
     ligand2target, row_names, col_names = model["ligand-target matrix"]
-    if ligand2target.flags.c_contiguous:
-        ligand2target = np.array(ligand2target, order="F")
+    ligand2target = np.array(ligand2target, order="F")
     # an all-zero ligand-target matrix (e.g. all gene regulatory sources weighted 0) predicts nothing, it is scored as
     # an empty model as well
     if np.sum(ligand2target) == 0:

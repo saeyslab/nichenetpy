@@ -278,6 +278,27 @@ def test_construct_and_evaluate_empty_model(source_weights, objective_fs):
     }
 
 
+def test_construct_and_evaluate_returns_model_without_noise():
+    # the noise that replaces the all-zero columns for the evaluation stays out of the returned model: L2 has no path
+    # to a target, so its column stays 0 (and the scores are those of the noisy matrix: the same with the same seed)
+    lr = pd.DataFrame({"from": ["L1", "L2"], "to": ["R1", "R2"], "source": ["lr_src", "lr_src"]})
+    sig = pd.DataFrame({"from": ["R1", "R2"], "to": ["T1", "X"], "source": ["sig_src", "sig_src"]})
+    gr = pd.DataFrame({"from": ["T1", "T1"], "to": ["g0", "g1"], "source": ["gr_src", "gr_src"]})
+    evaluation_data = EvaluationData(
+        [
+            {"name": "s1", "from": "L1", "response": {"g0": 1, "g1": 0, "X": 0, "T1": 0}},
+            {"name": "s2", "from": "L2", "response": {"g1": 1, "g0": 0, "X": 0, "T1": 0}},
+        ]
+    )
+    weights = {"lr_src": 1, "sig_src": 1, "gr_src": 1}
+    args = (weights, 0, 0, 0, 0.5, lr, gr, sig, evaluation_data)
+    model, scores = construct_and_evaluate(*args, random_state=0)
+    matrix, _, col_names = model["ligand-target matrix"]
+    assert np.all(matrix[:, col_names.index("L2")] == 0)
+    assert np.any(matrix[:, col_names.index("L1")] > 0)
+    assert construct_and_evaluate(*args, random_state=0)[1] == scores
+
+
 @pytest.mark.parametrize(
     "settings",
     [
