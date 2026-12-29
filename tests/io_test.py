@@ -126,8 +126,8 @@ _TRUNCATION_CASES = {
 @pytest.mark.parametrize("kind", list(_TRUNCATION_CASES))
 def test_read_file_truncated_anywhere(tmp_path, kind):
     # a file cut off at any byte (in the header, a length, the names, the values or the links) raises a ValueError;
-    # file.read returns fewer bytes at the end of a file, which gave an empty or partial matrix, a network without its
-    # last links or with a wrong last link, or another error
+    # file.read returns fewer bytes at the end of a file, so without a check that would give an empty or partial matrix,
+    # a network without its last links or with a wrong last link, or another error
     write, read = _TRUNCATION_CASES[kind]
     filename = str(tmp_path / "full.bin")
     write(filename)

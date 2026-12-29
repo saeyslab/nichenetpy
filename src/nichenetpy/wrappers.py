@@ -237,7 +237,7 @@ def _ligands_in_model(
     potential_ligands: set[GeneSymbol], predictor: LigandActivityPredictor[GeneSymbol]
 ) -> set[GeneSymbol]:
     # ligands of the ligand-receptor network that aren't in the ligand-target matrix can't be scored (predicting their
-    # activity raised a ValueError), they're left out with a warning
+    # activity raises a ValueError), they're left out with a warning
     in_model = potential_ligands & predictor.get_ligands()
     missing = potential_ligands - in_model
     if len(missing) > 0:

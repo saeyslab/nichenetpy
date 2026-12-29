@@ -24,8 +24,8 @@ def _ann(mat, groups):
 @pytest.mark.parametrize("missing_value", [None, np.nan])
 @pytest.mark.parametrize("zero_row", [False, True])
 def test_wilcoxon_rank_sum_test_cells_without_group(missing_value, zero_row):
-    # a cell without a group is left out (with a warning): the same p-values as without that cell; it gave a KeyError
-    # (non-zero values) or wrong p-values (only zeros)
+    # a cell without a group is left out (with a warning): the same p-values as without that cell, also when the cell
+    # has non-zero values or only zeros
     mat = np.array([[1.0, 0.0], [2.0, 1.0], [0.0, 3.0], [4.0, 0.0], [5.0, 2.0], [0.0, 1.0]])
     if zero_row:
         mat[4] = 0

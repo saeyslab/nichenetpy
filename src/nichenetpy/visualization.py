@@ -1779,7 +1779,7 @@ def _radar_factory(num_vars: int) -> np.ndarray[Any, np.dtype[np.floating]]:
             self, *args: Any, scalex: bool = True, scaley: bool = True, data: Any = None, **kwargs: Any
         ) -> list[Line2D]:
             """Override plot so that line is closed by default"""
-            # same signature and return value as Axes.plot (the lines were not returned)
+            # same signature and return value as Axes.plot
             lines = super().plot(*args, scalex=scalex, scaley=scaley, data=data, **kwargs)
             for line in lines:
                 self._close_line(line)

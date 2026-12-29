@@ -198,7 +198,7 @@ def test_get_lfc_celltype_value_checks(overrides, message):
     ("condition_oi", "condition_ref", "name"), [("A", "B", "condition_ref"), ("B", "A", "condition_oi")]
 )
 def test_get_lfc_celltype_condition_without_cells_of_celltype(condition_oi, condition_ref, name):
-    # B is a condition of the AnnData object, but S has no cells of B: the log fold changes were infinite
+    # B is a condition of the AnnData object, but S has no cells of B: the log fold changes would be infinite
     message = f"{name} should be a condition of the cells of 'S' (in obs['group']), was 'B'"
     with pytest.raises(ValueError, match=_match(message)):
         get_lfc_celltype(_ann_sender_one_condition(), "S", "group", condition_oi, condition_ref, "data")
@@ -808,8 +808,7 @@ def test_run_nichenet_prioritization_table_without_senders():
             "target_evaluation_metric should be 'aupr', 'aupr_corrected', 'auroc' or 'pearson', was 'pearsonr'",
             id="target_evaluation_metric",
         ),
-        # a negative top n sliced from the end of the ranking (ligands) or was only rejected by an inner function
-        # (targets), with the name n
+        # a negative top n is rejected up front, with the argument's own name
         pytest.param({"ligands_top_n": -1}, "ligands_top_n should be at least 0, was -1", id="ligands_top_n"),
         pytest.param({"targets_top_n": -1}, "targets_top_n should be at least 0, was -1", id="targets_top_n"),
     ],
@@ -825,7 +824,7 @@ def test_run_nichenet_arguments(wrapper, overrides, message):
 
 
 def test_run_nichenet_lfc_sender_without_condition():
-    # the sender S has no cells of B: with get_lfc its log fold changes were -inf, it's rejected before the analysis
+    # the sender S has no cells of B: with get_lfc its log fold changes would be -inf, so it's rejected before the analysis
     message = "condition_ref should be a condition of the cells of 'S' (in obs['group']), was 'B'"
     with pytest.raises(ValueError, match=_match(message)):
         run_nichenet(

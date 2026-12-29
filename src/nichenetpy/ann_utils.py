@@ -154,7 +154,7 @@ def subset_ann(
             raise ValueError(f"There is no column '{val_col}' in the AnnData object") from error
         if len(row_ids) == 0:
             raise ValueError(f"'{val}' not present in the column '{val_col}' of the AnnData object")
-        # copy, the categories of val_col are changed below (on a view this changed ann.obs or gave a warning)
+        # copy, the categories of val_col are changed below (on a view this would change ann.obs or give a warning)
         cells_oi = ann.obs.iloc[row_ids].copy()
     if genes is None:
         col_ids = None
