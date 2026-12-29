@@ -260,9 +260,9 @@ def _count_nonzero(mat: nichenet_matrix, axis: int | None = None) -> int | np.nd
         raise TypeError(f"mat should have type nichenet_matrix, was {type(mat)}")
     nonzero = mat != 0
     if axis is None:
-        return int(nonzero.sum())  # type: ignore[attr-defined] # mat != 0 is a sparse boolean matrix (the stubs say bool)
+        return int(nonzero.sum())
     # the sums are 2-D (1 x n or n x 1) for sparse matrices and 1-D for sparse arrays
-    return np.ravel(nonzero.sum(axis=axis))  # type: ignore[attr-defined] # mat != 0 is a sparse boolean matrix (the stubs say bool)
+    return np.ravel(nonzero.sum(axis=axis))
 
 
 @overload

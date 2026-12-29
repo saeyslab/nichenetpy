@@ -237,7 +237,7 @@ def scaling_zscore(
         return [(x - avg) / sd for x in data] if sd > 0 else [x - avg for x in data]
     elif isinstance(data, (np.ndarray, pd.Series)):
         if len(data) == 1:
-            return np.array([0])
+            return np.array([0.0])
         avg, sd = _nan_mean_sd(np.asarray(data, dtype=np.float64))
         return (data - avg) / sd if sd > 0 else data - avg
     else:
@@ -284,9 +284,9 @@ def scaling_modified_zscore(
     elif isinstance(data, (np.ndarray, pd.Series)):
         md = np.median(data)
         if median_abs_deviation(data, nan_policy="omit", scale=scale_factor) == 0:
-            return scale_factor * (data - md)  # type: ignore[operator] # correct, pandas' stubs don't take a numpy float for a Series
+            return scale_factor * (data - md)
         else:
             mad = median_abs_deviation(data, scale=scale_factor)
-            return scale_factor * (data - md) / mad  # type: ignore[operator] # correct, pandas' stubs don't take a numpy float for a Series
+            return scale_factor * (data - md) / mad
     else:
         raise TypeError(f"data should have type Sequence[float] or numpy.ndarray or pandas.Series, was {type(data)}")

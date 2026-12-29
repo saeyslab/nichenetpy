@@ -382,7 +382,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         if not isinstance(response, dict):
             raise TypeError(f"response should have type dict, was {type(response)}")
         genes, rows = self._shared_genes(response.keys())
-        resp = np.array([response[gene] for gene in genes])
+        resp = np.array([response[gene] for gene in genes], dtype=np.float64)
         rows = np.asarray(rows, dtype=np.intp)
         return [
             calculate_evaluation_metrics(
@@ -461,7 +461,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
             response[gene] = 1
         # the genes are matched once (the same for every ligand), then the metrics are computed for each ligand
         genes, rows = self._shared_genes(response.keys())
-        resp = np.array([response[gene] for gene in genes])
+        resp = np.array([response[gene] for gene in genes], dtype=np.float64)
         # a set is sorted: its order changes between Python processes, and the order of the output decides the order of
         # tied ligands when they're sorted by activity
         if isinstance(potential_ligands, (set, frozenset)):
