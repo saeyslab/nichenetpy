@@ -11,6 +11,14 @@ qsub nichenetpy/install_venv.pbs -v cluster=doduo
 qsub nichenetpy/run_optimization.pbs -v cluster=doduo
 ```
 
+## run_optimization.py (v1, legacy)
+
+`run_optimization.py` is the first version of the optimization, superseded by `run_optimization_v2.py` and
+`run_optimization_optv3.py`; it is kept for reference and doesn't run with the current package (it stops before the
+first trial with `TypeError: isinstance() arg 2 must be a type, a tuple of types, or a union`). The last commit where it
+still runs is `06eb16c` (2026-10-13): check out that commit to rerun it. Even there, `--source_path` only works as
+`./source_files`, because the files are read from that folder whatever the option says.
+
 # optv3: nested cross-validation
 
 `run_optimization_optv3.py` implements the optv3 plan (version 3.4, §9.1 of the optv2 document in the handover
