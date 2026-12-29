@@ -18,7 +18,7 @@ from nichenetpy.utils import subset_matrix
 
 def _rank_cells(
     mat: nichenet_matrix, cell_groups: Sequence[str] | pd.Series[str], tie_correction: bool = True
-) -> tuple[list[list[float]], Sequence[Sequence[str]], np.ndarray[Any, np.dtype[np.floating]]]:
+) -> tuple[list[list[float]], Sequence[Sequence[str]], list[int]]:
     if type(cell_groups) is pd.Series:
         # indexing series is slow and deprecated (warning is thrown)
         cell_groups = cell_groups.tolist()
@@ -37,7 +37,9 @@ def _rank_cells(
     output = []
     group_mat = []
     nrows, ncols = mat.shape
-    tie_stat = np.zeros(shape=(ncols,))
+    # the sum of t^3 - t over the groups of t tied values, per gene; Python ints, so it is exact at any number of cells
+    # (a float can't represent n^3 exactly from about 208,000 cells on)
+    tie_stat = [0] * ncols
     # for each gene
     for ci in range(ncols):
         ranks = []
@@ -57,9 +59,9 @@ def _rank_cells(
         else:
             non_zero = []
             groups_sorted = []
-        n_zero = nrows - (mat.indptr[ci + 1] - mat.indptr[ci])
+        n_zero = int(nrows - (mat.indptr[ci + 1] - mat.indptr[ci]))
         if tie_correction:
-            tie_stat[ci] += (float(n_zero) ** 2 - 1) * float(n_zero)
+            tie_stat[ci] += (n_zero**2 - 1) * n_zero
         n_neg = 0
         while n_neg < len(non_zero) and non_zero[n_neg] < 0:
             n_neg += 1
@@ -250,7 +252,13 @@ def wilcoxon_rank_sum_test(
             u_other = total_rank - rank_sums[group] + n_other * (rank_offset - (n_other + 1) / 2)
             u = max(u_group, u_other)
             u_mean = n_group * n_other / 2
-            u_std = sqrt(u_mean / 6 * (n_total + 1 - tie_stat / (n_total * (n_total - 1))))
+            # (n + 1 - tie_stat / (n (n - 1))) computed exactly in integers before dividing, so it is exactly 0 for a
+            # gene with the same value in every cell
+            # (a single cell: the group contains every cell, the variance is 0)
+            tie_term = (
+                ((n_total + 1) * n_total * (n_total - 1) - tie_stat) / (n_total * (n_total - 1)) if n_total > 1 else 0.0
+            )
+            u_std = sqrt(u_mean / 6 * tie_term)
             continuity_correction = 0.5 if u > u_mean else 0
             # variance 0: every cell has the same value, or the group contains every cell (there are no other cells)
             if u_std == 0:

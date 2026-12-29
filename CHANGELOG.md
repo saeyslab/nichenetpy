@@ -517,6 +517,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `visualization.assign_ligands_to_celltype` assigns a ligand that occurs more than once in `ligands` once, as if it occurred once. Each copy was assigned to its cell type, and a ligand assigned more than once is a general ligand, so a repeated ligand always became "General". It raises a `ValueError` when only one of `condition_oi` and `condition_col` is given, as `prioritization.get_avg_exp` does; the one given was ignored, so the cells of all conditions were used.
 
+- Fixed `wilcoxon.wilcoxon_rank_sum_test` (and so `metrics.group_metrics` with its default settings) raising a `ValueError` on large datasets for a gene with the same value in every cell (e.g. 0 everywhere), with tie correction. The tie term of the variance was computed in floats, and from about 208,000 cells on n³ can't be represented exactly, so for such a gene the variance came out slightly negative instead of 0 for some numbers of cells (the first at 330,292 cells, about 6% of the numbers between 200,000 and 500,000). It is now computed exactly, so such a gene gets p-value 1 at any number of cells. With a single cell the p-values are now 1 (the group contains every cell, as documented) instead of NaN.
+
 [Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.1.0...HEAD
 [2.1.0]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3

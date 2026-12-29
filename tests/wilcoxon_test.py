@@ -56,6 +56,28 @@ def test_wilcoxon_rank_sum_test_constant_gene(matrix_type, tie_correction):
 
 
 @pytest.mark.parametrize("tie_correction", [True, False])
+def test_wilcoxon_rank_sum_test_constant_gene_many_cells(tie_correction):
+    # with 330,292 cells n^3 can't be represented exactly as a float, and the variance of a gene with the same value in
+    # every cell computed in floats is slightly negative; it is 0, so the p-value is 1
+    n = 330_292
+    # gene0 is 0 in every cell, gene1 is 2 in every cell
+    mat = csc_matrix((np.full(n, 2.0), (np.arange(n), np.ones(n, dtype=int))), shape=(n, 2))
+    obs = pd.DataFrame({"g": ["A"] * 10 + ["B"] * (n - 10)}, index=[f"c{i}" for i in range(n)])
+    ann = AnnData(X=mat, obs=obs, var=pd.DataFrame(index=["g0", "g1"]))
+    assert wilcoxon_rank_sum_test(ann, "g", layer=None, tie_correction=tie_correction) == {
+        "A": [1.0, 1.0],
+        "B": [1.0, 1.0],
+    }
+
+
+@pytest.mark.parametrize("tie_correction", [True, False])
+def test_wilcoxon_rank_sum_test_single_cell(tie_correction):
+    # a single cell: its group contains every cell, so the p-value is 1
+    result = wilcoxon_rank_sum_test(_ann(CONSTANT_MAT[:1], ["A"]), "g", tie_correction=tie_correction)
+    assert result == {"A": [1.0, 1.0, 1.0]}
+
+
+@pytest.mark.parametrize("tie_correction", [True, False])
 def test_wilcoxon_rank_sum_test_single_group(tie_correction):
     # a group that contains every cell has no other cells to compare with: the variance is 0 and the p-value 1
     result = wilcoxon_rank_sum_test(_ann(CONSTANT_MAT, ["A"] * 6), "g", tie_correction=tie_correction)
