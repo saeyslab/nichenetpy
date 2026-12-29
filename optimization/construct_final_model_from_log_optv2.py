@@ -89,6 +89,12 @@ if __name__ == "__main__":
     parser.add_argument("--excluded_database", help="as in run_optimization_v2.py", action="append", default=[])
     parser.add_argument("--included_database", help="as in run_optimization_v2.py", action="append", default=[])
     args = parser.parse_args()
+    # the folders of the models are made before the (slow) construction, so a folder that can't be made fails at once;
+    # a bare file name (no folder) is written in the working directory
+    for out in args.model_path:
+        out_dir = os.path.dirname(out)
+        if out_dir != "":
+            os.makedirs(out_dir, exist_ok=True)
     lock_obj = JournalFileOpenLock(args.log_path)
     storage = JournalStorage(JournalFileBackend(args.log_path, lock_obj))
     study = storage.get_all_studies()[0]
@@ -160,9 +166,6 @@ if __name__ == "__main__":
         # convert to column-major memory layout
         predictor = LigandActivityPredictor(np.array(mat, order="F"), row_names, col_names)
         ltf_matrix = (csr_matrix(ltf_matrix[0]), ltf_matrix[1], ltf_matrix[2])
-        out_dir = os.path.split(out)[0]
-        if not os.path.exists(out_dir):
-            os.makedirs(out_dir)
         with open(out, "wb") as file:
             file.write(
                 pickle.dumps(

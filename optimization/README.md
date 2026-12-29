@@ -198,6 +198,10 @@ ligand-receptor network; datasets of the other ligands are not scored.
 
 # Construct model after optimization
 
+These scripts belong with the old optimizations: `construct_final_model_from_logs.py` with `run_optimization.py` (v1)
+and `construct_final_model_from_log_optv2.py` with `run_optimization_v2.py`. optv3 builds and evaluates its final model
+in `optv3_report.py` and uses neither.
+
 The optimization will have one log per fold as a result. `construct_final_model_from_logs.py` processes these log files into a nichenet model. A shell script is provided as an example of how to use this script, see `construct_model_from_logs/construct_v2.sh`. You can build a mouse model using the same source weights if you convert the networks using `../scripts/networks_human2mouse.py`. Note that the substring "human" will be replaced by "mouse" in the filename.
 Illustrative example:
 
