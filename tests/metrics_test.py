@@ -196,7 +196,7 @@ def _group_metrics(mat, groups, **kwargs):
 
 @pytest.mark.parametrize("kwargs", [{}, {"group_oi": "A"}, {"wilcoxon_limma": True}, {"group_ref": "B"}])
 def test_group_metrics_cells_without_group(kwargs):
-    # a cell without a group is left out: the same result as without that cell (it raised a TypeError), with a warning
+    # a cell without a group is left out: the same result as without that cell, with a warning
     # unless group_ref is given (then it isn't used anyway)
     mat = np.log1p(np.array([[1.0, 0.0], [2.0, 1.0], [0.0, 3.0], [4.0, 0.0], [5.0, 2.0], [0.0, 1.0], [3.0, 3.0]]))
     groups = ["A", "A", "B", "B", None, "B", "C"]
@@ -209,6 +209,25 @@ def test_group_metrics_cells_without_group(kwargs):
         with pytest.warns(UserWarning, match="1 cells without a value in the column 'g' are left out"):
             result = _group_metrics(mat, groups, **kwargs)
     pd.testing.assert_frame_equal(result.reset_index(drop=True), expected.reset_index(drop=True))
+
+
+@pytest.mark.parametrize("wilcoxon_limma", [False, True])
+@pytest.mark.parametrize("extra", ["str_layer", "complex_X"])
+def test_group_metrics_group_ref_ignores_other_layers_and_x(extra, wilcoxon_limma):
+    # only the selected layer is read: another layer or X of an unsupported type doesn't matter, as one-vs-rest
+    mat = np.log1p(np.array([[1.0, 0.0], [2.0, 1.0], [0.0, 3.0], [4.0, 0.0], [5.0, 2.0], [0.0, 1.0], [3.0, 3.0]]))
+    groups = ["A", "A", "B", "B", "B", "C", "C"]
+    kwargs = {"group_ref": "B", "wilcoxon_limma": wilcoxon_limma, "min_pct": 0, "min_abs_lfc": 0}
+    expected = _group_metrics(mat, groups, **kwargs)
+    obs = pd.DataFrame({"g": groups}, index=[f"c{i}" for i in range(len(groups))])
+    ann = AnnData(obs=obs, var=pd.DataFrame(index=["g0", "g1"]), layers={"data": mat.copy()})
+    if extra == "str_layer":
+        ann.layers["notes"] = np.full(mat.shape, "x")
+    else:
+        ann.X = mat.astype(complex)
+    group_metrics(ann, "g", **kwargs)
+    assert len(expected) > 0
+    pd.testing.assert_frame_equal(ann.uns["group_metrics"], expected)
 
 
 def test_log_fold_change_denormalize():

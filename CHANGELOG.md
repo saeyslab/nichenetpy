@@ -519,6 +519,8 @@ and this project adheres to [Semantic Versioning][].
 
 - Fixed `wilcoxon.wilcoxon_rank_sum_test` (and so `metrics.group_metrics` with its default settings) raising a `ValueError` on large datasets for a gene with the same value in every cell (e.g. 0 everywhere), with tie correction. The tie term of the variance was computed in floats, and from about 208,000 cells on n³ can't be represented exactly, so for such a gene the variance came out slightly negative instead of 0 for some numbers of cells (the first at 330,292 cells, about 6% of the numbers between 200,000 and 500,000). It is now computed exactly, so such a gene gets p-value 1 at any number of cells. With a single cell the p-values are now 1 (the group contains every cell, as documented) instead of NaN.
 
+- Fixed `metrics.group_metrics` with `group_ref` raising a `TypeError` when `X` or a layer other than `layer` had an unsupported type (e.g. a layer of strings), and copying `X` and every layer for each compared group. Only `layer` and the tested genes are used now, as without `group_ref`.
+
 [Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.1.0...HEAD
 [2.1.0]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3

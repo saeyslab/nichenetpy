@@ -917,7 +917,10 @@ def group_metrics(
             test_genes = output.loc[output[groupby] == group, "gene"].tolist()
             if len(test_genes) == 0:
                 continue
-            ann_sub = subset_ann(ann, val=(group, group_ref), val_col=groupby)
+            # only the tested layer and genes: X and the other layers aren't used (and may have any type)
+            ann_sub = subset_ann(
+                ann, val=(group, group_ref), val_col=groupby, layers=[layer], subset_X=False, genes=test_genes
+            )
             group_pvals.append(
                 _group_pvals(ann_sub, groupby, layer, test_genes, tie_correction, wilcoxon_limma)[[group]]
             )
