@@ -326,7 +326,10 @@ def run_nichenet(
     use_scanpy : bool
         if true, use scanpy.tl.rank_genes_groups to compute the metrics (lfc, p-values, pct)
     lfc_denormalize : Callable or None
-        a denormalization function to apply prior to the calculation of the log fold changes
+        the function that undoes the log of the layer, None if the layer isn't log-transformed. It is applied before
+        the log fold changes are computed (of the gene set of interest, of lfcs and of the prioritization table) and
+        before the average expression of the prioritization table is computed. The default, expm1, is for natural-log
+        data and gives nichenetr's results (see generate_info_tables).
     target_evaluation_metric : string
         the target prediction evaluation metric to compute (ligands are ranked based on this metric)
 
@@ -536,6 +539,7 @@ def run_nichenet(
                     layer=layer,
                     celltype_col=celltype_col,
                     features=best_upstream_ligands_focused,
+                    denormalize=lfc_denormalize,
                 )
                 for celltype in sender_celltypes
             ]
@@ -553,6 +557,7 @@ def run_nichenet(
                 case_control,
                 use_scanpy=use_scanpy,
                 layer=layer,
+                denormalize=lfc_denormalize,
             )
             # the sender-focused activities, as in NicheNetR (the activities of the ligands expressed by the senders)
             output["prioritization_table"] = generate_prioritization_table(
@@ -1344,6 +1349,7 @@ def generate_info_tables(
     case_control: bool = False,
     use_scanpy: bool = False,
     layer: str = "data",
+    denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
 ) -> dict[str, pd.DataFrame]:
     """
     Calculate differential expression, average expression, and condition specificity of ligands and receptors.
@@ -1372,7 +1378,13 @@ def generate_info_tables(
         if true, use scanpy.rank_genes_groups to compute the metrics
     layer : str
         the layer with the log-normalized data (as Seurat's data slot), used for the differential expression, the
-        condition specificity and the average expression (averaged after expm1, as Seurat's AverageExpression)
+        condition specificity and the average expression (averaged after denormalize, as Seurat's AverageExpression)
+    denormalize : Callable or None
+        the function that undoes the log of the layer, before the log fold changes of the differential expression and
+        the condition specificity are computed and before the expression is averaged; None if the layer isn't
+        log-transformed. The default, expm1, is for natural-log data and gives nichenetr's results (Seurat assumes
+        natural log; nichenetr can change it for the log fold changes, but not for the average expression). Not used
+        for the differential expression if use_scanpy is True (scanpy computes its own log fold changes).
 
     Returns
     -------
@@ -1397,6 +1409,7 @@ def generate_info_tables(
                 layer=layer,
                 features=lr_genes,
                 use_scanpy=use_scanpy,
+                lfc_denormalize=denormalize,
             ),
             "celltype_DE",
             lr_network_filtered,
@@ -1405,7 +1418,15 @@ def generate_info_tables(
             celltype_col=celltype_col,
         ),
         "sender_receiver_info": process_table_to_ic(
-            get_avg_exp(ann, celltype_col, condition_oi, condition_col, layer=layer, log_normalized=True),
+            get_avg_exp(
+                ann,
+                celltype_col,
+                condition_oi,
+                condition_col,
+                layer=layer,
+                log_normalized=True,
+                denormalize=denormalize,
+            ),
             "expression",
             lr_network_filtered,
             celltype_col=celltype_col,
@@ -1424,6 +1445,7 @@ def generate_info_tables(
                 group_ref=condition_ref,
                 layer=layer,
                 features=lr_genes,
+                lfc_denormalize=denormalize,
             )
             res = ann.uns["group_metrics"]
         finally:

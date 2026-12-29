@@ -179,6 +179,7 @@ def get_lfc_celltype(
     celltype_col: str = "celltype",
     features: Iterable[GeneSymbol] | None = None,
     scanpy_lfc: bool = False,
+    denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
 ) -> tuple[list[GeneSymbol], list[float]]:
     """
     Get log fold change of genes between two conditions in cell type of interest from an AnnData object.
@@ -203,6 +204,10 @@ def get_lfc_celltype(
         the genes to consider, consider all genes if None
     scanpy_lfc : bool
         if true, use scanpy.rank_genes_groups to compute the logfoldchanges
+    denormalize : Callable or None
+        the function that undoes the log of the layer before the log fold changes are computed (see
+        `metrics.log_fold_change`); the default, expm1, is for natural-log data (as Seurat's FindMarkers, which
+        nichenetr uses), None if the layer isn't log-transformed. Not used if scanpy_lfc is True.
 
     Returns
     -------
@@ -239,6 +244,8 @@ def get_lfc_celltype(
         raise TypeError(f"features should be an Iterable of gene_t (not a str), was {type(features)}")
     if type(scanpy_lfc) is not bool:
         raise TypeError(f"scanpy_lfc should have type bool, was {type(scanpy_lfc)}")
+    if denormalize is not None and not callable(denormalize):
+        raise TypeError(f"denormalize should be a Callable or None, was {type(denormalize)}")
     _check_lfc_conditions(ann, celltype, celltype_col, condition_col, condition_oi, condition_ref)
     # select celltype of interest
     ann_sender = subset_ann(ann, celltype, layers=[layer], val_col=celltype_col, genes=features)
@@ -267,6 +274,7 @@ def get_lfc_celltype(
         lfc = log_fold_change(
             subset_matrix(mat, rows=np.flatnonzero(conditions == condition_oi)),  # type: ignore[arg-type] # mat is type checked
             subset_matrix(mat, rows=np.flatnonzero(conditions == condition_ref)),  # type: ignore[arg-type] # mat is type checked
+            denormalize,
         )
         return (genes, lfc.tolist())
 
