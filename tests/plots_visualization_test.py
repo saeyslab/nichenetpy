@@ -558,6 +558,28 @@ def test_assign_ligands_to_celltype_one_condition_argument(kwargs):
         assign_ligands_to_celltype(_assign_ann(include_ctrl=True), ["L1", "L2", "L3"], **kwargs)
 
 
+def test_assign_ligands_to_celltype_cells_without_celltype():
+    # cells without a cell type are left out, with a warning: the same result as without those cells
+    ann = _assign_ann(include_ctrl=True)
+    expected = assign_ligands_to_celltype(ann[ann.obs["condition"] == "stim"].copy(), ["L1", "L2", "L3"])
+    ann.obs["celltype"] = ann.obs["celltype"].where(ann.obs["condition"] == "stim")
+    with pytest.warns(UserWarning, match="2 cells without a value in the column 'celltype' are left out"):
+        result = assign_ligands_to_celltype(ann, ["L1", "L2", "L3"])
+    pd.testing.assert_frame_equal(result, expected)
+
+
+def test_assign_ligands_to_celltype_no_celltypes():
+    ann = _assign_ann(include_ctrl=False)
+    ann.obs["celltype"] = np.nan
+    with pytest.raises(ValueError, match="no cell has a cell type in the column 'celltype'"):
+        assign_ligands_to_celltype(ann, ["L1", "L2", "L3"])
+
+
+def test_assign_ligands_to_celltype_missing_column():
+    with pytest.raises(ValueError, match="There is no column 'cell_type' in the AnnData object"):
+        assign_ligands_to_celltype(_assign_ann(include_ctrl=False), ["L1", "L2", "L3"], celltype_col="cell_type")
+
+
 def test_create_mushroom_plot_more_rows_than_max_rows():
     df = pd.DataFrame(
         {

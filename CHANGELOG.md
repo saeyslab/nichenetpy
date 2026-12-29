@@ -521,6 +521,14 @@ and this project adheres to [Semantic Versioning][].
 
 - Fixed `metrics.group_metrics` with `group_ref` raising a `TypeError` when `X` or a layer other than `layer` had an unsupported type (e.g. a layer of strings), and copying `X` and every layer for each compared group. Only `layer` and the tested genes are used now, as without `group_ref`.
 
+- Fixed `gene_symbol.GeneInfo` failing with an `IndexError` on a blank line or a line that isn't a row of quoted symbols and entrez ids (e.g. unquoted symbols). Blank lines are skipped, as in `gene_symbol.GeneAliasInfo`, and an invalid line raises a `ValueError` with its line number. `GeneInfo` and `GeneAliasInfo` raise a `ValueError` for a file without rows (only a header); `GeneAliasInfo` returned an empty mapping.
+
+- `utils.df_grouped_apply` raises a `ValueError` for an empty dataframe (was "No objects to concatenate") and for a `groupby` that isn't a column (was a `KeyError`); `wrappers.normalize_single_cell_ligand_activities` raises a `ValueError` for empty `ligand_activities`.
+
+- Fixed `visualization.assign_ligands_to_celltype` failing with a `TypeError` when cells have no cell type (NaN in `celltype_col`): they're left out with a warning, as in `metrics.group_metrics`. It raises a `ValueError` when `celltype_col` isn't a column of `ann.obs` (was a `KeyError`) or no cell has a cell type.
+
+- `prediction.LigandActivityPredictor.replace_zero_col_by_noisy_scores` raises a clear `ValueError` for a ligand-target matrix without a positive score, from which no noise range can be taken (was "zero-size array to reduction operation minimum").
+
 [Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.1.0...HEAD
 [2.1.0]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3

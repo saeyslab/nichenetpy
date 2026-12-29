@@ -1,6 +1,7 @@
 from __future__ import annotations  # Index[T] typehint can throw an Error at runtime
 
 import os
+import warnings
 from collections.abc import Callable, Collection, Iterable, Sequence
 from contextlib import redirect_stdout
 from itertools import chain, groupby, repeat
@@ -833,6 +834,12 @@ def assign_ligands_to_celltype(
         if the arguments have the wrong type or denormalize doesn't return a nichenet_matrix
     ValueError
         if only one of condition_oi and condition_col is given, or denormalize is a str other than "auto"
+        if there is no column celltype_col in ann.obs, or no cell has a cell type
+
+    Warns
+    -----
+    UserWarning
+        if cells have no cell type (NaN in celltype_col): they're left out
 
     Returns
     -------
@@ -871,7 +878,17 @@ def assign_ligands_to_celltype(
         ann_sub = subset_ann(ann, genes=ligands, layers=[layer])
     else:
         ann_sub = subset_ann(ann, genes=ligands, val_col=condition_col, val=condition_oi, layers=[layer])
-    celltypes = sorted(set(ann_sub.obs[celltype_col]))
+    if celltype_col not in ann_sub.obs.columns:
+        raise ValueError(f"There is no column '{celltype_col}' in the AnnData object")
+    # cells without a cell type (NaN) belong to no cell type: they're left out, with a warning
+    missing = ann_sub.obs[celltype_col].isna().to_numpy()
+    if missing.all():
+        raise ValueError(f"no cell has a cell type in the column '{celltype_col}'")
+    if missing.any():
+        warnings.warn(
+            f"{int(missing.sum())} cells without a value in the column '{celltype_col}' are left out", stacklevel=2
+        )
+    celltypes = sorted(set(ann_sub.obs[celltype_col][~missing]))
     avg_expression_rows = []
     for celltype in celltypes:
         ann_celltype = subset_ann(ann_sub, val_col=celltype_col, val=celltype, layers=[layer])

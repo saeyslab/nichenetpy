@@ -34,6 +34,7 @@ class GeneAliasInfo:
         if arg is not of the correct type
     ValueError
         if a line of the file isn't a row of symbol, entrez and alias
+        if the file has no rows (only a header, or nothing)
     """
 
     def __init__(self, arg: str | os.PathLike[str] | dict[str, tuple[str, int | None]]) -> None:
@@ -41,12 +42,14 @@ class GeneAliasInfo:
             with open(arg) as file:
                 lines = file.readlines()
             self._mapping = {}
+            n_rows = 0
             # the first line is the header; an unquoted NA is a missing value (as R's write.csv writes it), a quoted
             # "NA" is a name; a later row of the same alias replaces an earlier one
             for number, line in enumerate(lines[1:], start=2):
                 line = line.rstrip()
                 if len(line) == 0:
                     continue
+                n_rows += 1
                 match = _pat_gene_alias_info.match(line)
                 if match is None:
                     raise ValueError(f"line {number} of {arg} isn't a row of symbol, entrez and alias: {line!r}")
@@ -57,6 +60,8 @@ class GeneAliasInfo:
                     symbol.strip("\"'"),
                     None if entrez in ("", "NA") else int(entrez),
                 )
+            if n_rows == 0:
+                raise ValueError(f"{arg} has no rows of symbol, entrez and alias")
         elif isinstance(arg, dict):
             # a copy, so add doesn't change the caller's dict
             self._mapping = dict(arg)
@@ -187,23 +192,39 @@ class GeneInfo:
     Parameters
     ----------
     arg : str or os.PathLike or Iterable
-        name of the file to read gene alias information from or an Iterable of (human_symbol, mouse_symbol) tuples
+        name of the file to read gene alias information from or an Iterable of (human_symbol, mouse_symbol) tuples.
+        The file is a csv file with a header and the columns symbol, entrez, entrez_mouse and symbol_mouse, as
+        NicheNet's geneinfo files: the symbols are quoted (an unquoted NA is a missing value), blank lines are skipped
 
     Raises
     ------
     TypeError
         if arg is not of the correct type
+    ValueError
+        if a line of the file isn't a row of symbol, entrez, entrez_mouse and symbol_mouse
+        if the file has no rows (only a header, or nothing)
     """
 
     def __init__(self, arg: str | os.PathLike[str] | Iterable[tuple[str, str]]) -> None:
         if isinstance(arg, (str, os.PathLike)):
             with open(arg) as file:
                 lines = file.readlines()
-            symbol, _, _, symbol_mouse = zip(
-                *([word.strip("\"'") for word in _pat_gene_info.findall(line.rstrip())[0]] for line in lines[1:]),
-                strict=True,
-            )
-            self.__init__(list(zip(symbol, symbol_mouse, strict=True)))  # type: ignore[misc]
+            pairs = []
+            # the first line is the header
+            for number, line in enumerate(lines[1:], start=2):
+                line = line.rstrip()
+                if len(line) == 0:
+                    continue
+                match = _pat_gene_info.match(line)
+                if match is None:
+                    raise ValueError(
+                        f"line {number} of {arg} isn't a row of symbol, entrez, entrez_mouse and symbol_mouse: {line!r}"
+                    )
+                symbol, _, _, symbol_mouse = (word.strip("\"'") for word in match.groups())
+                pairs.append((symbol, symbol_mouse))
+            if len(pairs) == 0:
+                raise ValueError(f"{arg} has no rows of symbol, entrez, entrez_mouse and symbol_mouse")
+            self.__init__(pairs)  # type: ignore[misc]
         elif isinstance(arg, Iterable):
             # a list, so a generator is not exhausted after the first mapping; missing symbols ("NA") are left out in
             # both directions

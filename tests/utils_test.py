@@ -372,6 +372,19 @@ def test_df_grouped_apply_missing_group(group):
     assert result["centered"].tolist() == [-1.5, 1.5, 0.0, 0.0]
 
 
+def test_df_grouped_apply_empty():
+    # an empty table has no groups to apply func to
+    df = pd.DataFrame({"group": [], "value": []})
+    with pytest.raises(ValueError, match="df has no rows, there are no groups to apply func to"):
+        df_grouped_apply(df, "group", lambda g: g["value"], "out")
+
+
+def test_df_grouped_apply_missing_column():
+    df = pd.DataFrame({"group": ["a"], "value": [1.0]})
+    with pytest.raises(ValueError, match="There is no column 'grp' in the dataframe"):
+        df_grouped_apply(df, "grp", lambda g: g["value"], "out")
+
+
 def test_ligand_activities_df_metric_order():
     # every value in its own column, whatever the order of a ligand's metrics
     df = ligand_activities_df({"A": {"x": 1, "y": 2}, "B": {"y": 3, "x": 4}})

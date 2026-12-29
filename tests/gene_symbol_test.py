@@ -214,3 +214,39 @@ def test_gene_alias_info_human_missing_alias():
     # NicheNet's human table has a row "XK",7504,NA: the missing alias isn't the name "NA" (as in NicheNetR)
     assert "NA" not in human_alias_info
     assert human_alias_info.alias_to_symbol(["NA", "CD4"]) == ["NA", "CD4"]
+
+
+_GENE_INFO_HEADER = '"symbol","entrez","entrez_mouse","symbol_mouse"\n'
+
+
+def test_gene_info_file_blank_lines(tmp_path):
+    # blank lines are skipped, anywhere in the file
+    filename = tmp_path / "geneinfo.csv"
+    filename.write_text(_GENE_INFO_HEADER + '\n"TNF",7124,21926,"Tnf"\n\n"IL6",3569,16193,"Il6"\n\n')
+    gene_info = GeneInfo(filename)
+    assert gene_info["TNF"] == {"Tnf"}
+    assert gene_info["IL6"] == {"Il6"}
+
+
+def test_gene_info_file_invalid_line(tmp_path):
+    # the symbols are quoted (an unquoted NA is a missing value), a line with unquoted symbols isn't a row
+    filename = tmp_path / "geneinfo.csv"
+    filename.write_text(_GENE_INFO_HEADER + '"TNF",7124,21926,"Tnf"\nIL6,3569,16193,Il6\n')
+    with pytest.raises(ValueError, match="line 3 of .* isn't a row of symbol, entrez, entrez_mouse and symbol_mouse"):
+        GeneInfo(filename)
+
+
+@pytest.mark.parametrize("body", ["", "\n\n"], ids=["header-only", "blank-lines"])
+def test_gene_info_file_without_rows(tmp_path, body):
+    filename = tmp_path / "geneinfo.csv"
+    filename.write_text(_GENE_INFO_HEADER + body)
+    with pytest.raises(ValueError, match="has no rows of symbol, entrez, entrez_mouse and symbol_mouse"):
+        GeneInfo(filename)
+
+
+@pytest.mark.parametrize("body", ["", "\n\n"], ids=["header-only", "blank-lines"])
+def test_gene_alias_info_file_without_rows(tmp_path, body):
+    filename = tmp_path / "alias.csv"
+    filename.write_text('"symbol","entrez","alias"\n' + body)
+    with pytest.raises(ValueError, match="has no rows of symbol, entrez and alias"):
+        GeneAliasInfo(filename)

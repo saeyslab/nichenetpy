@@ -439,3 +439,11 @@ def test_gene_and_ligand_presence_wrong_type(method, names):
     predictor = _predictor(_matrix())
     with pytest.raises(TypeError, match="should be a Collection"):
         getattr(predictor, method)(names)
+
+
+@pytest.mark.parametrize("matrix_type", [np.asarray, csc_matrix, csc_array])
+def test_replace_zero_col_by_noisy_scores_all_zero(matrix_type):
+    # without a positive score there is no range for the noise
+    predictor = _predictor(matrix_type(np.zeros((len(GENES), len(LIGANDS)))))
+    with pytest.raises(ValueError, match="the ligand-target matrix has no positive score"):
+        predictor.replace_zero_col_by_noisy_scores(random_state=0)

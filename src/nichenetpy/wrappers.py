@@ -1678,9 +1678,13 @@ def normalize_single_cell_ligand_activities(ligand_activities: pd.DataFrame) -> 
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if ligand_activities has no rows
     """
     if type(ligand_activities) is not pd.DataFrame:
         raise TypeError(f"ligand_activities should have type pandas.DataFrame, was {type(ligand_activities)}")
+    if len(ligand_activities) == 0:
+        raise ValueError("ligand_activities has no rows: there are no cells or no ligands to normalize")
     single_ligand_activities_aupr_norm = df_grouped_apply(
         ligand_activities[["cell", "ligand", "aupr"]],
         groupby="cell",

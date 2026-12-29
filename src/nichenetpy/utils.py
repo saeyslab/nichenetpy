@@ -652,6 +652,9 @@ def df_grouped_apply(df: pd.DataFrame, groupby: str, func: Callable, dest: str) 
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if df has no column groupby
+        if df has no rows
     """
     if type(df) is not pd.DataFrame:
         raise TypeError(f"df should have type pandas.DataFrame, was {type(df)}")
@@ -661,6 +664,10 @@ def df_grouped_apply(df: pd.DataFrame, groupby: str, func: Callable, dest: str) 
         raise TypeError(f"func should have type Callable, was {type(func)}")
     if not isinstance(dest, str):
         raise TypeError(f"dest should have type str, was {type(dest)}")
+    if groupby not in df.columns:
+        raise ValueError(f"There is no column '{groupby}' in the dataframe")
+    if len(df) == 0:
+        raise ValueError("df has no rows, there are no groups to apply func to")
     groups = []
     # the groups in sorted order, a missing value (NaN) as a group of its own (last)
     for _, group in df.groupby(groupby, sort=True, dropna=False, observed=True):
