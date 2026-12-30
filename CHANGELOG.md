@@ -529,6 +529,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `prediction.LigandActivityPredictor.replace_zero_col_by_noisy_scores` raises a clear `ValueError` for a ligand-target matrix without a positive score, from which no noise range can be taken (was "zero-size array to reduction operation minimum").
 
+- Fixed `utils.read_csv_rows` and `utils.read_csv_cols` splitting some files wrongly. A `str` separator was used as a regular expression, so `sep="|"` split between every character and `sep="."` gave only empty fields; it is now taken literally (a `re.Pattern` is still a regular expression). A comma inside a double-quoted field split the field; a single-character separator is now parsed as csv. Whitespace at the start and end of a line was stripped including tabs, so empty first and last fields of a tab-separated file were lost (and `read_csv_cols` failed); only blank lines are skipped now. Quotes around the fields are still removed. An empty `sep` raises a `ValueError`, a `sep` of the wrong type a `TypeError`.
+
 [Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.1.0...HEAD
 [2.1.0]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3

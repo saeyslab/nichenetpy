@@ -1216,7 +1216,7 @@ def test_read_matrix_from_csv(tmp_path, arg, value, match):
 
 
 @pytest.mark.parametrize("func", [read_csv_rows, read_csv_cols], ids=["rows", "cols"])
-@pytest.mark.parametrize(("arg", "value", "match"), [_case("filename", 5)])
+@pytest.mark.parametrize(("arg", "value", "match"), [_case("filename", 5), _case("sep", 5)])
 def test_read_csv(tmp_path, func, arg, value, match):
     filename = tmp_path / "table.csv"
     filename.write_text("from,to\nL1,R1\n")

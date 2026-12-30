@@ -163,6 +163,27 @@ def read_matrix_from_csv(
     return (np.array(rows, dtype=np.float64).reshape(len(rows), len(col_names)), row_names, col_names)
 
 
+def _read_fields(filename: str | os.PathLike[str], sep: str | Pattern) -> list[list[str]]:
+    # the fields of the non-blank lines of a file, with the quotes around them removed. A str sep is a literal
+    # separator: one character is parsed as csv (a double-quoted field may contain sep), a longer one is split on. A
+    # re.Pattern sep is split on as a regex. The whitespace at the start and end of a line is left out, but not a
+    # separator (e.g. a tab), so empty first and last fields are kept
+    if isinstance(sep, Pattern):
+        return [[word.strip("\"'") for word in split(sep, line)] for line in _read_lines(filename)]
+    if not isinstance(sep, str):
+        raise TypeError(f"sep should have type str or re.Pattern, was {type(sep)}")
+    if len(sep) == 0:
+        raise ValueError("sep should not be empty")
+    whitespace = "".join(c for c in " \t\n\r\f\v" if c not in sep)
+    with open(filename, newline="") as file:
+        lines = [line.strip(whitespace) for line in file.read().splitlines()]
+    # a blank line has nothing but whitespace; a line of separators (e.g. tabs) is a row of empty fields
+    lines = [line for line in lines if line != ""]
+    rows = [line.split(sep) for line in lines] if len(sep) > 1 else csv.reader(lines, delimiter=sep)
+    # single and double quotes around a field are removed (csv only removes the double quotes of a quoted field)
+    return [[word.strip("\"'") for word in row] for row in rows]
+
+
 def read_csv_rows(filename: str | os.PathLike[str], sep: str | Pattern = ",") -> tuple[list[str], list[list[str]]]:
     """
     Reads the rows from a csv file.
@@ -172,7 +193,8 @@ def read_csv_rows(filename: str | os.PathLike[str], sep: str | Pattern = ",") ->
     filename : str or os.PathLike
         the name of the csv file to read from: a header and the rows (blank lines are skipped)
     sep : str or re.Pattern
-        the separator
+        the separator: a str is taken literally (a single character as in a csv file, where a double-quoted field may
+        contain it), a re.Pattern is a regular expression; quotes around the fields are removed
 
     Returns
     -------
@@ -186,11 +208,11 @@ def read_csv_rows(filename: str | os.PathLike[str], sep: str | Pattern = ",") ->
     TypeError
         if the arguments have the wrong type
     ValueError
-        if the file has no header
+        if the file has no header or sep is empty
     """
     if not isinstance(filename, (str, os.PathLike)):
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
-    lines = [[word.strip("\"'") for word in split(sep, line)] for line in _read_lines(filename)]
+    lines = _read_fields(filename, sep)
     if len(lines) == 0:
         raise ValueError(f"{filename} has no header")
     return (lines[0], lines[1:])
@@ -205,7 +227,8 @@ def read_csv_cols(filename: str | os.PathLike[str], sep: str | Pattern = ",") ->
     filename : str or os.PathLike
         the name of the csv file to read from: a header and the rows (blank lines are skipped)
     sep : str or re.Pattern
-        the separator
+        the separator: a str is taken literally (a single character as in a csv file, where a double-quoted field may
+        contain it), a re.Pattern is a regular expression; quotes around the fields are removed
 
     Returns
     -------
@@ -217,11 +240,11 @@ def read_csv_cols(filename: str | os.PathLike[str], sep: str | Pattern = ",") ->
     TypeError
         if the arguments have the wrong type
     ValueError
-        if the file has no header
+        if the file has no header or sep is empty
     """
     if not isinstance(filename, (str, os.PathLike)):
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
-    lines = [[word.strip("\"'") for word in split(sep, line)] for line in _read_lines(filename)]
+    lines = _read_fields(filename, sep)
     if len(lines) == 0:
         raise ValueError(f"{filename} has no header")
     if len(lines) == 1:
