@@ -49,7 +49,8 @@ def _rank_cells(
         if len(values_non_zero) > 0:
             groups_sorted, non_zero = zip(
                 *sorted(
-                    zip((cell_groups[i] for i in indices_non_zero), values_non_zero, strict=True), key=lambda x: x[1]
+                    zip((cell_groups[int(i)] for i in indices_non_zero), values_non_zero, strict=True),
+                    key=lambda x: x[1],
                 ),
                 strict=True,
             )
