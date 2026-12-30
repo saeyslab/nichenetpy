@@ -1303,7 +1303,9 @@ def create_mushroom_plot(
     Parameters
     ----------
     df : pandas.DataFrame
-        the dataframe which contains the required data
+        a prioritization table of one receiver (e.g. ``table[table["receiver"] == receiver]``) with the columns
+        sender, ligand, receptor, prioritization_rank and the size and color columns: one row per sender and
+        ligand-receptor pair, as each of them is drawn as one glyph
     figsize_scale : float
         the size of figure
     top_n : int
@@ -1321,6 +1323,8 @@ def create_mushroom_plot(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if df has more than one row for a sender and ligand-receptor pair (e.g. the rows of several receivers)
 
     Returns
     -------
@@ -1345,6 +1349,20 @@ def create_mushroom_plot(
     if not _is_int(max_rows):
         raise TypeError(f"max_rows should have type int, was {type(max_rows)}")
     max_rows = int(max_rows)
+    # a sender and ligand-receptor pair is one glyph, so rows that share them would be drawn on top of each other
+    if "receiver" in df.columns and df["receiver"].nunique() > 1:
+        receivers = df["receiver"].dropna().unique().tolist()
+        raise ValueError(
+            f"df has {len(receivers)} receivers ({', '.join(map(str, receivers))}), the plot can show one: select the "
+            f"rows of one receiver, e.g. df[df['receiver'] == {receivers[0]!r}]"
+        )
+    repeated = df[df.duplicated(subset=["sender", "ligand", "receptor"], keep=False)]
+    if repeated.shape[0] > 0:
+        pairs = repeated[["sender", "ligand", "receptor"]].drop_duplicates()
+        raise ValueError(
+            "df should have one row per sender and ligand-receptor pair, these have more: "
+            + ", ".join(f"{s} ({lig} - {rec})" for s, lig, rec in pairs.itertuples(index=False))
+        )
     # work on a copy, so the caller's dataframe isn't sorted and doesn't get a "show" column; sorted by rank in both
     # cases, so the rows of the plot are the top-ranked interactions (a stable sort keeps the order of ties)
     df = df.sort_values(by="prioritization_rank", kind="stable")

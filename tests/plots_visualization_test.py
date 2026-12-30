@@ -465,6 +465,45 @@ def test_create_mushroom_plot_fewer_rows_than_max_rows():
     assert "2" not in [text.get_text() for text in ax.texts if text.get_position() == (1, 2)]
 
 
+def _mushroom_df(senders, receivers, ligands, receptors):
+    n = len(senders)
+    return pd.DataFrame(
+        {
+            "sender": senders,
+            "receiver": receivers,
+            "ligand": ligands,
+            "receptor": receptors,
+            "prioritization_rank": np.arange(1.0, n + 1),
+            "scaled_avg_exprs_ligand": [0.5] * n,
+            "scaled_avg_exprs_receptor": [0.5] * n,
+            "scaled_pval_adapted_ligand": [0.5] * n,
+            "scaled_pval_adapted_receptor": [0.5] * n,
+        }
+    )
+
+
+def test_create_mushroom_plot_several_receivers():
+    # a glyph per sender and ligand-receptor pair: the rows of several receivers can't be shown
+    df = _mushroom_df(["S1", "S1", "S1"], ["RA", "RB", "RA"], ["L1", "L1", "L2"], ["R1", "R1", "R2"])
+    with pytest.raises(ValueError, match=r"df has 2 receivers \(RA, RB\).*df\[df\['receiver'\] == 'RA'\]"):
+        create_mushroom_plot(df)
+    # also when the receivers have no pair in common
+    with pytest.raises(ValueError, match="df has 2 receivers"):
+        create_mushroom_plot(df.iloc[1:])
+    # the rows of one receiver
+    _, ax = create_mushroom_plot(df[df["receiver"] == "RA"])
+    assert _tick_labels(ax.get_yticklabels()) == ["L1 - R1", "L2 - R2"]
+
+
+def test_create_mushroom_plot_repeated_pair():
+    # without a receiver column: a sender and ligand-receptor pair that occurs twice
+    df = _mushroom_df(["S1", "S2", "S1"], ["RA"] * 3, ["L1", "L1", "L1"], ["R1", "R1", "R1"]).drop(columns="receiver")
+    with pytest.raises(
+        ValueError, match=r"one row per sender and ligand-receptor pair, these have more: S1 \(L1 - R1\)$"
+    ):
+        create_mushroom_plot(df)
+
+
 # assign_ligands_to_celltype
 
 

@@ -533,6 +533,8 @@ and this project adheres to [Semantic Versioning][].
 
 - Fixed `visualization.heatmap_2d` drawing an empty plot for a matrix with one row (and several columns), and so `wrappers.create_regulatory_potential_heatmap`, `wrappers.create_prior_interaction_potential_heatmap` and `wrappers.create_lfc_heatmap` for a single ligand. The cell centres were passed to matplotlib's `pcolormesh`, which derives the cell edges from the distance between neighbouring centres, so a single row got height 0. The cell edges are passed now; heatmaps with more than one row and column look the same as before.
 
+- `visualization.create_mushroom_plot` raises a `ValueError` for a table with more than one receiver, or with more than one row for a sender and ligand-receptor pair. The plot has one glyph per sender and ligand-receptor pair and ignores the receiver, so the rows of several receivers were drawn on top of each other (with overlapping ranks), and `top_n` and `max_rows` counted the rows of all receivers. The message says to select the rows of one receiver, as NicheNetR's documentation of `make_mushroom_plot` does. The docstring says which table `df` should be. A table of one receiver gives the same plot as before.
+
 [Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.1.0...HEAD
 [2.1.0]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3
