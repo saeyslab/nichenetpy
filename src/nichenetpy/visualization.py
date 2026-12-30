@@ -575,15 +575,17 @@ def get_ligand_signaling_path(
     Parameters
     ----------
     ltf_matrix : csr_matrix
-        a row-major parse matrix of ligand-regulator probability scores
+        a row-major sparse matrix of ligand-regulator probability scores, with the regulators as rows and the ligands as
+        columns (as NicheNetR's default, ligands_position = "cols"); model_construction.construct_ligand_tf_matrix
+        returns the ligands as rows, so its matrix has to be transposed
     ligands_oi : Collection of str
         the ligands of interest
     targets_oi : Collection of str
         the target genes of interest
     all_ligands : Collection of str
-        all ligands (row labels of ltf_matrix)
+        the names of the rows of ltf_matrix (the regulators)
     all_targets : Collection of str
-        all targets (column labels of ltf_matrix)
+        the names of the columns of ltf_matrix (the ligands)
     lr_sig : pandas.DataFrame
         dataframe which contains weighted ligand-receptor and signaling interactions (from, to, weight); a link that
         occurs more than once counts as one link with the summed weight (NicheNetR chooses the path with the largest

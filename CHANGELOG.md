@@ -537,6 +537,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `metrics.group_metrics` considers a gene listed more than once in `features` once, as the result has a row per gene name. The result had a row per pair of copies (e.g. `["g0", "g0", "g1"]` gave four identical rows of `g0` per group), and with `group_ref` it raised a `ValueError` saying that the gene occurs more than once in the `var_names`. Features listed once give the same results as before.
 
+- Docstrings that had the rows and columns of the ligand-regulator matrix the wrong way round: `visualization.get_ligand_signaling_path` said that `ltf_matrix` has the ligands as rows (`all_ligands`) and the targets as columns (`all_targets`); it needs the regulators as rows and the ligands as columns (as NicheNetR's default `ligands_position = "cols"`), so `all_ligands` are the names of the regulators and `all_targets` those of the ligands. `model_construction.construct_ligand_tf_matrix` said it returns ligand-target probability scores; it returns ligand-regulator scores with a row per ligand and a column per gene, so its matrix has to be transposed for `get_ligand_signaling_path`, as both docstrings now say.
+
 [Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.1.0...HEAD
 [2.1.0]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3

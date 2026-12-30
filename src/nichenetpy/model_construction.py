@@ -421,11 +421,13 @@ def construct_ligand_tf_matrix(
     Returns
     -------
     numpy.ndarray or tuple[numpy.ndarray, numpy.ndarray]
-        a matrix (or 2 matrices in case of split) containing ligand-target probability scores
+        a matrix (or 2 matrices in case of split) containing ligand-regulator probability scores, with a row per
+        ligand (or ligand combination) of ligands and a column per gene; visualization.get_ligand_signaling_path needs
+        the transpose (the regulators as rows and the ligands as columns)
     list of gene_t
-        the names of the rows of the matrix
+        the names of the rows of the matrix (the ligands)
     list of gene_t
-        the name of the columns of the matrix
+        the names of the columns of the matrix (all genes of the weighted networks)
 
     Raises
     ------
