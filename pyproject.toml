@@ -111,6 +111,9 @@ envs.hatch-check-types.features = [ "sknetwork" ]
 envs.hatch-check-types.scripts.check = [ "mypy" ]
 envs.hatch-check-types.dependency-groups = [ "typecheck", "test" ]
 envs.hatch-test.features = [ "sknetwork" ]
+# scanpy 1.13.1 imports NDArray from numpy._typing._array_like, which numpy 2.6 no longer has, so `import scanpy`
+# fails on numpy 2.6 (scanpy/preprocessing/_simple.py line 21). Remove once a scanpy release imports it from numpy.typing
+envs.hatch-test.extra-dependencies = [ "numpy<2.6" ]
 envs.hatch-test.matrix = [
   # Test the lowest and highest supported Python versions with normal deps
   { deps = [ "stable" ], python = [ "3.12", "3.14" ] },
