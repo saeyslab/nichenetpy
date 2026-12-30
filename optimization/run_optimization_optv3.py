@@ -701,7 +701,9 @@ class Scorer:
             self.lr_network.iloc[:0], self.sig_network.iloc[:0], self.gr_network[unit["mask"]], source_weights
         )["gr"]
         gr = apply_hub_correction(gr, hub=hp["gr_hub"])
-        network_genes = set(chain(lr_sig["from"].tolist(), lr_sig["to"].tolist(), gr["from"].tolist(), gr["to"].tolist()))
+        network_genes = set(
+            chain(lr_sig["from"].tolist(), lr_sig["to"].tolist(), gr["from"].tolist(), gr["to"].tolist())
+        )
         if not any(ligand in network_genes for ligand in unit["ligands"] if not isinstance(ligand, tuple)):
             # none of the unit's ligands is in the weighted networks (e.g. all ligand-receptor weights 0): there is no
             # model, so all scores are 0 (construct_ligand_target_matrix raises an error for it)

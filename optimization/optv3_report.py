@@ -56,20 +56,19 @@ from itertools import combinations
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
-import pandas as pd  # noqa: E402
-from matplotlib import colormaps as cm  # noqa: E402
-from matplotlib.lines import Line2D  # noqa: E402
-from matplotlib.patches import Patch, Rectangle  # noqa: E402
-from pptx import Presentation  # noqa: E402
-from pptx.dml.color import RGBColor  # noqa: E402
-from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN  # noqa: E402
-from pptx.util import Cm, Pt  # noqa: E402
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from matplotlib import colormaps as cm
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch, Rectangle
+from pptx import Presentation
+from pptx.dml.color import RGBColor
+from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
+from pptx.util import Cm, Pt
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import run_optimization_optv3 as opt  # noqa: E402
-
+import run_optimization_optv3 as opt
 
 OPTV3 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_optimization_optv3.py")
 DEFAULT_WSF = ("0.25", "0.75")
@@ -131,7 +130,8 @@ def read_run(run_dir, allow_unfinished):
 def search_summary(run):
     """Per search: its completed trials, whether it stopped, its trials scored 0 on all objectives (no model), its
     other trials (failed, or running when its job ended), the time from its first start to its last end (with the
-    waits between resubmitted jobs) and the median time of a trial; per pooled search, its searches in order of seed."""
+    waits between resubmitted jobs) and the median time of a trial; per pooled search, its searches in order of seed.
+    """
     summary = {}
     for scoring, searches in run.items():
         rows = summary[label_of(scoring)] = []
@@ -298,7 +298,8 @@ def fold_of(scoring):
 
 def timesteps_of(run, step):
     """The timesteps (numbers of trials) shared by all pooled searches: every `step` trials, up to the shortest
-    search; the end (all trials) is added as None."""
+    search; the end (all trials) is added as None.
+    """
     shortest = min(len(s.trials) for searches in run.values() for s in searches)
     return [*range(step, shortest, step), None]
 
@@ -314,7 +315,8 @@ def settings_tag(settings):
 
 def run_timesteps(steps, run, timesteps, settings):
     """Per pooled search and timestep the solution (with the chosen settings), and per held-out fold its scores
-    there."""
+    there.
+    """
     chosen = {}
     wsf = [str(w) for w in settings["wsf_weights"]]
     for scoring in run:
@@ -380,7 +382,10 @@ def run_procedure(steps, run, reference_weights, gain_fraction, power_target, ev
         s = short_of(scoring)
         steps.select(p(f"{s}_{wsf_tag}_compromise.json"), scoring, "--wsf_weights", *wsf, "--solution", "compromise")
         steps.score(
-            p(f"{s}_{wsf_tag}_compromise_scores.json"), fold_of(scoring), "--params", p(f"{s}_{wsf_tag}_compromise.json")
+            p(f"{s}_{wsf_tag}_compromise_scores.json"),
+            fold_of(scoring),
+            "--params",
+            p(f"{s}_{wsf_tag}_compromise.json"),
         )
     out["compare_solution"] = steps.compare(
         p("compare_solution.json"), files(f"{wsf_tag}_compromise"), files(wsf_tag), "--margin", *margin
@@ -416,7 +421,9 @@ def run_procedure(steps, run, reference_weights, gain_fraction, power_target, ev
             "selection": read_json(p(f"{short_of(sc)}_{chosen_tag}.json")),
             "held_out": read_json(p(f"{short_of(sc)}_{chosen_tag}_scores.json")),
             "baseline": read_json(p(f"baseline_{short_of(sc)}_scores.json")),
-            "reference": read_json(p(f"reference_{short_of(sc)}_scores.json")) if reference_weights is not None else None,
+            "reference": read_json(p(f"reference_{short_of(sc)}_scores.json"))
+            if reference_weights is not None
+            else None,
         }
         for sc in folds
     ]
@@ -430,7 +437,8 @@ def run_procedure(steps, run, reference_weights, gain_fraction, power_target, ev
 
 def read_sources(path):
     """The source and database of the links of a network file (csv or pickle, by its extension, as the search reads
-    it), each pair once."""
+    it), each pair once.
+    """
     ext = os.path.basename(path).split(".")[-1]
     if ext == "csv":
         df = pd.read_csv(path, usecols=["source", "database"], dtype="category")
@@ -473,7 +481,8 @@ NNV2_MEDIAN_HYPERPARAMETERS = {
 def reference_parameters(reference_weights, database_of, groups):
     """The model of --reference_weights (one weight per source) as parameters of the search, for the average and the
     median weight of nichenetr (columns avg_weight and median_weight; a file with one weight column gives both): per
-    database the mean weight of its sources, normalized like the solutions; the hyperparameters of NicheNet v2."""
+    database the mean weight of its sources, normalized like the solutions; the hyperparameters of NicheNet v2.
+    """
     df = pd.read_csv(reference_weights)
     out = {}
     for kind, column, hyperparameters in (
@@ -519,7 +528,8 @@ def savefig(path):
 
 def pooled_front(searches, t):
     """The trials of a pooled search with each search truncated to its first t trials (all if t is None), the
-    baseline model once, and the indices of its Pareto front."""
+    baseline model once, and the indices of its Pareto front.
+    """
     trials = []
     for j, s in enumerate(searches):
         for trial in s.trials if t is None else s.trials[:t]:
@@ -556,7 +566,8 @@ def parameter_grid(title, n):
 
 def labelled_trials(searches, selection):
     """The trials of the pooled search (as pooled_front, all trials) and their labels in select's output, "log k trial
-    n" with k the position of the search's log in the selection's logs."""
+    n" with k the position of the search's log in the selection's logs.
+    """
     log_of = {os.path.basename(path): k for k, path in enumerate(selection["logs"])}
     trials, labels = [], []
     for j, s in enumerate(searches):
@@ -570,7 +581,8 @@ def labelled_trials(searches, selection):
 
 def trial_of(choice):
     """The trial label of a solution of select, e.g. "log 2 trial 84" of "medoid (log 2 trial 84)"; None if the
-    solution is not a trial (the baseline model when no trial dominates it)."""
+    solution is not a trial (the baseline model when no trial dominates it).
+    """
     label = choice.split("(")[-1].rstrip(")")
     return label if label.startswith("log ") else None
 
@@ -582,7 +594,8 @@ NEAR_OPTIMAL_COLOR = "tab:blue"
 
 def special_marker(ax, x, y, marker, color, size, near_optimal):
     """A special solution: its marker; in the near-optimal band with a blue border inside its outline (the marker in
-    blue at full size and in its own colour on top, smaller), so it is exactly as large as without the border."""
+    blue at full size and in its own colour on top, smaller), so it is exactly as large as without the border.
+    """
     if near_optimal:
         ax.plot(x, y, marker, color=NEAR_OPTIMAL_COLOR, markersize=size, markeredgewidth=0, zorder=4)
         ax.plot(x, y, marker, color=color, markersize=size - 2 * RING, markeredgewidth=0, zorder=4)
@@ -598,11 +611,14 @@ def special_solutions(trials, labels, selection, procedure, objectives, referenc
     """The special solutions: (legend label, values, marker, colour, size, in the near-optimal band); drawn in this
     order, so the chosen solution is on top. The reference model is not a trial, so not in the band. Without a band
     (the plain compromise solution or the baseline model was chosen) none is in the band, and without the compromises
-    (the baseline model was chosen because no trial dominates it) they are left out."""
+    (the baseline model was chosen because no trial dominates it) they are left out.
+    """
     band = {t["trial"] for t in selection.get("near_optimal_trials", [])}
     baseline = [label for trial, label in zip(trials, labels, strict=True) if trial.user_attrs.get("baseline", False)]
     weights = " / ".join(f"{w:g}" for w in selection["wsf_weights"])
-    special = [("baseline model", selection["baseline_model"], "^", "black", 8, len(baseline) > 0 and baseline[0] in band)]
+    special = [
+        ("baseline model", selection["baseline_model"], "^", "black", 8, len(baseline) > 0 and baseline[0] in band)
+    ]
     if "reference_training" in procedure:
         special.append((f"reference model ({reference_label})", procedure["reference_training"]["values"], "*",
                         "tab:orange", 14, False))  # fmt: skip
@@ -623,7 +639,8 @@ def pareto_set_figures(final_searches, procedure, objectives, reference_label, i
     of the near-optimal band in blue, and the special solutions (the compromises, the chosen solution, the baseline
     and reference models), each with its own symbol and with a blue border if it is in the band; left all trials,
     right zoomed in on the front. No band if the plain compromise solution or the baseline model was chosen (select
-    then stops before it)."""
+    then stops before it).
+    """
     selection = procedure["final"]
     trials, labels = labelled_trials(final_searches, selection)
     values = np.array([trial.values for trial in trials], dtype=np.float64)
@@ -687,7 +704,8 @@ def band_figures(final_searches, procedure, objectives, reference_label, image_d
     of select (step 3). In these units the band is the area where every objective is at least -1 (exactly for 2
     objectives; with more, a trial must also pass on the objectives not shown); trials that pass but don't dominate
     the baseline model (--near_optimal_rule dominate_baseline) are left out of it. Nothing if select was given sigma
-    (it is then not in its output)."""
+    (it is then not in its output).
+    """
     selection = procedure["final"]
     if "sigma" not in selection:
         print("warning: no sigma in the selection of the final run: no slide of the near-optimal band", flush=True)
@@ -733,7 +751,9 @@ def band_figures(final_searches, procedure, objectives, reference_label, image_d
         ax.set_ylim(lim)
         ax.set_xlabel(f"{title_of(objectives[a])}: (trial - compromise) / tolerance")
         ax.set_ylabel(f"{title_of(objectives[b])}: (trial - compromise) / tolerance")
-        ax.set_title("near-optimal band of the final run\ntolerance = sqrt(SE(d)^2 + 2 sigma^2) per trial and objective")
+        ax.set_title(
+            "near-optimal band of the final run\ntolerance = sqrt(SE(d)^2 + 2 sigma^2) per trial and objective"
+        )
         handles = [
             Patch(color=NEAR_OPTIMAL_COLOR, alpha=0.12),
             legend_marker("o", "lightgray", 4),
@@ -758,7 +778,8 @@ def make_figures(
     run, chosen, procedure, timesteps, objectives, parameter_names, groups, reference_params, reference_label, image_dir
 ):
     """The figures of the notebook. Its single search is the final run here (its seeds pooled), and its validation
-    data are the held-out folds: the solutions of the held-out folds on their folds, pooled over the folds."""
+    data are the held-out folds: the solutions of the held-out folds on their folds, pooled over the folds.
+    """
     images = {}
     final_searches = run["final"]
     final_chosen = chosen["final"]
@@ -867,7 +888,8 @@ REFERENCE_COLOR = "tab:orange"
 
 def reference_kinds(reference_params):
     """The versions of the reference model as (kind in reference_params, line style, label): the average weights (as
-    nichenetr's avg_weight), and the median weights if they differ anywhere (median_weight)."""
+    nichenetr's avg_weight), and the median weights if they differ anywhere (median_weight).
+    """
     if reference_params is None:
         return []
     average, median = reference_params["average"], reference_params["median"]
@@ -878,7 +900,8 @@ def reference_kinds(reference_params):
 
 def parameters_over_time_figure(sws_hist, chosen_params, reference_params, reference_label, image_dir):
     """Per parameter and timestep of the final run: the distribution over the Pareto front (box, thick median), its
-    average (white diamond), the chosen solution (red x), and the reference model (dashed line)."""
+    average (white diamond), the chosen solution (red x), and the reference model (dashed line).
+    """
     kinds = reference_kinds(reference_params)
     axs = parameter_grid("parameters over time (final run)", len(sws_hist))
     for i, (name, hist) in enumerate(sws_hist.items()):
@@ -923,7 +946,8 @@ def parameters_over_time_figure(sws_hist, chosen_params, reference_params, refer
 
 def parameters_per_fold_figure(procedure, parameter_names, reference_params, reference_label, image_dir):
     """A table of the parameters (rows) of the solution of each held-out fold, of the final run and of the reference
-    model (columns), the cells coloured by value: how much the solution changes with the training data."""
+    model (columns), the cells coloured by value: how much the solution changes with the training data.
+    """
     columns = [f"held-out\nfold {k}" for k in range(len(procedure["per_fold"]))]
     values = [[f["selection"]["final"]["normalized_params"][name] for name in parameter_names]
               for f in procedure["per_fold"]]  # fmt: skip
@@ -975,7 +999,8 @@ def add_title(pres, slide, text, font_size=14):
 
 def fit_imgs(pres, imgs, rows, title_textbox=None):
     """The images in a grid of `rows` rows (filled row by row), as large as fits on the slide, centred. In the
-    notebook an image was as wide as the slide, so a 4:3 figure ran off the bottom of the 16:9 slide."""
+    notebook an image was as wide as the slide, so a 4:3 figure ran off the bottom of the 16:9 slide.
+    """
     top = 0 if title_textbox is None else title_textbox.height
     height = pres.slide_height - top
     cols = int(np.ceil(len(imgs) / rows))
@@ -1004,7 +1029,8 @@ HEADING = RGBColor(0x1F, 0x4E, 0x79)
 
 def text_width(text, font_size, bold=False):
     """The width of a line of text, roughly (the default font's character widths in units of the font size: narrow
-    characters, digits, capitals, other characters), with some slack for where the line breaks between words."""
+    characters, digits, capitals, other characters), with some slack for where the line breaks between words.
+    """
     em = sum(
         0.23 if c == " " else 0.25 if c in ".,:;'!|il" else 0.33 if c in "/()[]-" else 0.51 if c.isdigit()
         else 0.6 if c.isupper() else 0.47
@@ -1016,7 +1042,8 @@ def text_width(text, font_size, bold=False):
 def add_table(slide, left, top, width, header, rows, widths, font_size=7, fills=None):
     """A table at (left, top): the header and the rows (lists of strings), the columns as wide as the relative
     `widths`, `fills` a {(row, column): colour} of the body cells. Each row is as high as its cell with the most lines
-    (estimated with text_width), so what follows the table can be placed below it. Returns its height."""
+    (estimated with text_width), so what follows the table can be placed below it. Returns its height.
+    """
     column_widths = [int(width * w / sum(widths)) for w in widths]
     margin = Cm(0.08)
     heights = []
@@ -1101,7 +1128,8 @@ def pair(values):
 def per_fold_slide(pres, procedure, objectives, reference_label):
     """The solution with the chosen settings per held-out fold: its scores on the training data of the fold and on the
     fold, their difference (the optimism of the selection), the baseline and reference models on the fold, and the
-    sizes of the near-optimal band and the Pareto front; and the mean over the folds."""
+    sizes of the near-optimal band and the Pareto front; and the mean over the folds.
+    """
     with_reference = procedure["per_fold"][0]["reference"] is not None
     header = ["held-out fold", "training", "held-out", "optimism", "baseline", *(["reference"] if with_reference else []),
               "solution trial", "band / front"]  # fmt: skip
@@ -1177,7 +1205,8 @@ def interval(bounds):
 def compare_section(flow, heading, res, objectives, verdict):
     """A comparison of compare: per objective the mean of the per-ligand differences, the superiority test (lower
     bound of the 97.5% interval above 0) and the non-inferiority test (lower bound of the 95% interval above -margin),
-    green if passed and red if not; then the verdict, in bold."""
+    green if passed and red if not; then the verdict, in bold.
+    """
     flow.heading(f"{heading} ({res['n_ligands']} ligands)")
     header = ["objective", "mean difference", "97.5% interval", "superior", "95% interval", "margin", "non-inferior"]
     rows, fills = [], {}
@@ -1277,7 +1306,9 @@ def make_presentation(path, images, procedure, objectives, summary, reference_la
 
 
 def main():
-    parser = argparse.ArgumentParser(description="the report of an optv3 run: the steps after the searches and a presentation")
+    parser = argparse.ArgumentParser(
+        description="the report of an optv3 run: the steps after the searches and a presentation"
+    )
     parser.add_argument("run_dir", help="the directory of the run, with the logs of its searches in log/")
     parser.add_argument(
         "--reference_weights",
