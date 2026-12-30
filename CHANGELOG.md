@@ -535,6 +535,8 @@ and this project adheres to [Semantic Versioning][].
 
 - `visualization.create_mushroom_plot` raises a `ValueError` for a table with more than one receiver, or with more than one row for a sender and ligand-receptor pair. The plot has one glyph per sender and ligand-receptor pair and ignores the receiver, so the rows of several receivers were drawn on top of each other (with overlapping ranks), and `top_n` and `max_rows` counted the rows of all receivers. The message says to select the rows of one receiver, as NicheNetR's documentation of `make_mushroom_plot` does. The docstring says which table `df` should be. A table of one receiver gives the same plot as before.
 
+- `metrics.group_metrics` considers a gene listed more than once in `features` once, as the result has a row per gene name. The result had a row per pair of copies (e.g. `["g0", "g0", "g1"]` gave four identical rows of `g0` per group), and with `group_ref` it raised a `ValueError` saying that the gene occurs more than once in the `var_names`. Features listed once give the same results as before.
+
 [Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.1.0...HEAD
 [2.1.0]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3

@@ -9,7 +9,7 @@ from scipy.sparse import csc_array, csc_matrix, csr_array, csr_matrix
 from scipy.stats import pearsonr
 from sklearn.exceptions import UndefinedMetricWarning
 
-from nichenetpy.ann_utils import _gene2index, _subset_layer, subset_ann
+from nichenetpy.ann_utils import _as_gene_sequence, _gene2index, _subset_layer, subset_ann
 from nichenetpy.exception import NicheNetError, NoTrueSamplesError
 from nichenetpy.typing import (
     EvalMetric,
@@ -769,8 +769,8 @@ def group_metrics(
     tie_correction : bool
         if True, tie correction is performed through averaging
     features : Iterable of str or None
-        the genes to consider (all genes by default); the result has a row per gene name, so a gene whose name occurs
-        more than once in the var_names can't be considered
+        the genes to consider (all genes by default); the result has a row per gene name, so a gene listed more than
+        once is considered once, and a gene whose name occurs more than once in the var_names can't be considered
     min_abs_lfc : float
         a gene is only tested (and reported) in a comparison if its absolute log fold change is at least this value
         (as logfc.threshold in Seurat's FindMarkers)
@@ -846,8 +846,8 @@ def group_metrics(
         mat = ann.layers[layer]
         genes = ann.var_names
     else:
-        # select genes
-        mat, genes = _subset_layer(ann, layer, features)
+        # select genes, each once (in the order in which they first occur): the result has a row per gene name
+        mat, genes = _subset_layer(ann, layer, list(dict.fromkeys(_as_gene_sequence(features))))
     validate_matrix_type(
         mat, f"the selected layer should be of type nichenet_matrix, was {type(mat)}", "the selected layer"
     )

@@ -240,3 +240,28 @@ def test_log_fold_change_denormalize():
     # denormalize should return a nichenet_matrix
     with pytest.raises(TypeError, match="denormalize should return a nichenet_matrix"):
         log_fold_change(mat1, mat2, denormalize=pd.DataFrame)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        pytest.param({}, id="one_vs_rest"),
+        pytest.param({"group_ref": "b"}, id="group_ref"),
+        pytest.param({"wilcoxon_limma": True}, id="wilcoxon_limma"),
+    ],
+)
+def test_group_metrics_repeated_feature(kwargs):
+    # a gene listed more than once in features is considered once: the same rows as with each gene listed once
+    rng = np.random.default_rng(0)
+    mat = np.log1p(rng.poisson(2, size=(20, 3)).astype(float))
+    ann = AnnData(
+        X=mat.copy(),
+        obs=pd.DataFrame({"group": ["a"] * 10 + ["b"] * 10}, index=[f"c{i}" for i in range(20)]),
+        var=pd.DataFrame(index=["g0", "g1", "g2"]),
+        layers={"data": mat.copy()},
+    )
+    group_metrics(ann, "group", features=["g1", "g0"], **kwargs)
+    expected = ann.uns["group_metrics"]
+    group_metrics(ann, "group", features=["g1", "g0", "g1", "g1"], **kwargs)
+    pd.testing.assert_frame_equal(ann.uns["group_metrics"], expected)
+    assert not ann.uns["group_metrics"].duplicated(subset=["gene", "group"]).any()
