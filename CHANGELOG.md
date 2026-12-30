@@ -471,7 +471,7 @@ and this project adheres to [Semantic Versioning][].
 
 - `wilcoxon.wilcoxon_rank_sum_test` returns a float p-value of 1 for a gene with the same value in every cell (e.g. 0 everywhere) and for a group that contains every cell. It returned the int 1, so the lists of p-values mixed ints and floats, and with a single group the dataframe had an int column. The docstring documents this p-value of 1 (as limma's `rankSumTestWithCorrelation`; `scipy.stats.mannwhitneyu` gives NaN there).
 
-## [Unreleased]
+## [2.2.0] - 2026-12-30
 
 ### Added
 
@@ -539,7 +539,7 @@ and this project adheres to [Semantic Versioning][].
 
 - Docstrings that had the rows and columns of the ligand-regulator matrix the wrong way round: `visualization.get_ligand_signaling_path` said that `ltf_matrix` has the ligands as rows (`all_ligands`) and the targets as columns (`all_targets`); it needs the regulators as rows and the ligands as columns (as NicheNetR's default `ligands_position = "cols"`), so `all_ligands` are the names of the regulators and `all_targets` those of the ligands. `model_construction.construct_ligand_tf_matrix` said it returns ligand-target probability scores; it returns ligand-regulator scores with a row per ligand and a column per gene, so its matrix has to be transposed for `get_ligand_signaling_path`, as both docstrings now say.
 
-[Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.1.0...HEAD
+[2.2.0]: https://github.com/saeyslab/nichenetpy/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3
 [2.0.2]: https://github.com/saeyslab/nichenetpy/compare/v2.0.1...v2.0.2
