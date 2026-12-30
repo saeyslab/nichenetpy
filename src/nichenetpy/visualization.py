@@ -461,7 +461,8 @@ def heatmap_2d(
     fig, ax = plt.subplots(figsize=figsize)
     xs = range(len(xlabels))
     ys = range(len(ylabels))
-    im = ax.pcolormesh(xs, ys, mat, cmap=cmap)
+    # the edges of the cells, so that the cell of row i and column j is centred at (j, i), also with a single row
+    im = ax.pcolormesh(np.arange(ncols + 1) - 0.5, np.arange(nrows + 1) - 0.5, mat, cmap=cmap)
     xts = np.arange(len(xlabels))
     yts = np.arange(len(ylabels))
     ax.set_xticks(xts, labels=xlabels)

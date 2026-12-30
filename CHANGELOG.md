@@ -531,6 +531,8 @@ and this project adheres to [Semantic Versioning][].
 
 - Fixed `utils.read_csv_rows` and `utils.read_csv_cols` splitting some files wrongly. A `str` separator was used as a regular expression, so `sep="|"` split between every character and `sep="."` gave only empty fields; it is now taken literally (a `re.Pattern` is still a regular expression). A comma inside a double-quoted field split the field; a single-character separator is now parsed as csv. Whitespace at the start and end of a line was stripped including tabs, so empty first and last fields of a tab-separated file were lost (and `read_csv_cols` failed); only blank lines are skipped now. Quotes around the fields are still removed. An empty `sep` raises a `ValueError`, a `sep` of the wrong type a `TypeError`.
 
+- Fixed `visualization.heatmap_2d` drawing an empty plot for a matrix with one row (and several columns), and so `wrappers.create_regulatory_potential_heatmap`, `wrappers.create_prior_interaction_potential_heatmap` and `wrappers.create_lfc_heatmap` for a single ligand. The cell centres were passed to matplotlib's `pcolormesh`, which derives the cell edges from the distance between neighbouring centres, so a single row got height 0. The cell edges are passed now; heatmaps with more than one row and column look the same as before.
+
 [Unreleased]: https://github.com/saeyslab/nichenetpy/compare/v2.1.0...HEAD
 [2.1.0]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3

@@ -115,6 +115,20 @@ def test_heatmap_2d_shows_matrix_and_labels(mat):
     assert fig.axes[1].get_xlabel() == "cbar"
 
 
+def test_heatmap_2d_single_row():
+    # one row has cells of height 1 around y = 0, with the colors it has in a heatmap with more rows
+    _, ax = heatmap_2d([[1.0, 2.0, 3.0]], ["x1", "x2", "x3"], ["y1"])
+    mesh = ax.collections[0]
+    np.testing.assert_array_equal(np.asarray(mesh.get_array()), [[1.0, 2.0, 3.0]])
+    coordinates = mesh.get_coordinates()
+    np.testing.assert_array_equal(coordinates[0, :, 0], [-0.5, 0.5, 1.5, 2.5])
+    np.testing.assert_array_equal(coordinates[:, 0, 1], [-0.5, 0.5])
+    np.testing.assert_array_equal(ax.get_yticks(), [0])
+    assert ax.get_ylim() == (-0.5, 0.5)
+    _, ax2 = heatmap_2d([[1.0, 2.0, 3.0], [1.0, 2.0, 3.0]], ["x1", "x2", "x3"], ["y1", "y2"])
+    np.testing.assert_array_equal(mesh.get_facecolors(), ax2.collections[0].get_facecolors()[:3])
+
+
 def test_heatmap_2d_single_column():
     # a matrix with one column is drawn as a 1d heatmap with the x label
     fig, ax = heatmap_2d([[1.0], [4.0]], ["x1"], ["y1", "y2"], xtitle="X", ytitle="Y")
