@@ -30,7 +30,5 @@ jobs:
       - name: Install the wheel in a fresh environment and import every module
         run: |
           uv venv "$RUNNER_TEMP/wheel-env"
-          # numpy<2.6: scanpy 1.13.1 imports NDArray from numpy._typing._array_like, which numpy 2.6 no longer has, so
-          # `import scanpy` fails on numpy 2.6. Remove together with envs.hatch-test.extra-dependencies in pyproject.toml
-          uv pip install --python "$RUNNER_TEMP/wheel-env" dist/*.whl "numpy<2.6"
+          uv pip install --python "$RUNNER_TEMP/wheel-env" dist/*.whl
           "$RUNNER_TEMP/wheel-env/bin/python" -I -c "import importlib, pkgutil, nichenetpy; [importlib.import_module(f'nichenetpy.{m.name}') for m in pkgutil.iter_modules(nichenetpy.__path__)]; print(nichenetpy.__version__, nichenetpy.__file__)"
