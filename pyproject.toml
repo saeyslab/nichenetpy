@@ -96,6 +96,8 @@ envs.default.path = ".hatch"
 envs.default.installer = "uv"
 envs.default.features = [ "sknetwork" ]
 envs.default.dependency-groups = [ "dev" ]
+# numpy<2.6 for the same scanpy import as envs.hatch-test.extra-dependencies below; remove together with it
+envs.docs.extra-dependencies = [ "numpy<2.6" ]
 envs.docs.scripts.build = "sphinx-build -M html docs docs/_build -W {args}"
 envs.docs.scripts.clean = "git clean -fdX -- {args:docs}"
 envs.docs.scripts.open = "python -m webbrowser -t docs/_build/html/index.html"
@@ -112,7 +114,8 @@ envs.hatch-check-types.scripts.check = [ "mypy" ]
 envs.hatch-check-types.dependency-groups = [ "typecheck", "test" ]
 envs.hatch-test.features = [ "sknetwork" ]
 # scanpy 1.13.1 imports NDArray from numpy._typing._array_like, which numpy 2.6 no longer has, so `import scanpy`
-# fails on numpy 2.6 (scanpy/preprocessing/_simple.py line 21). Remove once a scanpy release imports it from numpy.typing
+# fails on numpy 2.6 (scanpy/preprocessing/_simple.py line 21). Remove once a scanpy release imports it from numpy.typing,
+# together with envs.docs.extra-dependencies above and the numpy pin in .github/workflows/build.yaml
 envs.hatch-test.extra-dependencies = [ "numpy<2.6" ]
 envs.hatch-test.matrix = [
   # Test the lowest and highest supported Python versions with normal deps
