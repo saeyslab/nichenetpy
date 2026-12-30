@@ -21,7 +21,7 @@ still runs is `06eb16c` (2026-10-13): check out that commit to rerun it. Even th
 
 # optv3: nested cross-validation
 
-`run_optimization_optv3.py` implements the optv3 plan (version 3.4, §9.1 of the optv2 document in the handover
+`run_optimization_optv3.py` implements the optv3 plan (version 3.4, §9.1 of nichenetpy_optimization.md in the handover
 documentation of NicheNetPy-notebooks): NicheNet v2 and Lignature pooled, a grouped part set aside as evaluation data,
 nested cross-validation on the rest, one weight per database, two objectives (target AUPR (corrected) and ligand
 NDCG), the GP sampler with one coordinator, and a stopping rule on the hypervolume. `run_optv3.pbs` runs one search
