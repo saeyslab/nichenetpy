@@ -19,7 +19,7 @@ from scipy.sparse import csc_array, csr_array
 from nichenetpy.ann_utils import subset_ann
 from nichenetpy.evaluation import EvaluationData
 from nichenetpy.exception import NicheNetError, NotInModelError, NoTrueSamplesError
-from nichenetpy.extraction import get_expressed_genes
+from nichenetpy.extraction import get_expressed_genes, get_lfc_celltype
 from nichenetpy.gene_symbol import GeneAliasInfo
 from nichenetpy.io import write_ligand_target_matrix, write_network, write_sparse_matrix, write_weighted_network
 from nichenetpy.metrics import (
@@ -148,6 +148,60 @@ def test_evaluation_data_setitem_value_checks(val, message):
 def test_get_expressed_genes_pct(pct):
     with pytest.raises(ValueError, match=_match(f"pct should be between 0 and 1, was {pct}")):
         get_expressed_genes("R", _ann(), pct=pct, celltype_col="celltype", layer="data")
+
+
+# extraction.get_lfc_celltype
+
+
+def _ann_sender_one_condition():
+    # _ann where the sender S only has cells of group A (the receiver R has cells of A and B)
+    ann = _ann()
+    ann.obs["group"] = ["A", "A", "A", "B"]
+    return ann
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        pytest.param(
+            {"condition_ref": "C"},
+            "condition_ref should be a condition of the cells of 'S' (in obs['group']), was 'C'",
+            id="unknown_condition",
+        ),
+        pytest.param(
+            {"condition_ref": "C", "scanpy_lfc": True},
+            "condition_ref should be a condition of the cells of 'S' (in obs['group']), was 'C'",
+            id="unknown_condition_scanpy",
+        ),
+        pytest.param(
+            {"condition_ref": "A"},
+            "condition_ref should be another condition than condition_oi, both were 'A'",
+            id="same_condition",
+        ),
+        pytest.param({"condition_col": "cond"}, "There is no column 'cond' in the AnnData object", id="unknown_column"),
+    ],
+)
+def test_get_lfc_celltype_value_checks(overrides, message):
+    valid = {
+        "ann": _ann(),
+        "celltype": "S",
+        "condition_col": "group",
+        "condition_oi": "A",
+        "condition_ref": "B",
+        "layer": "data",
+    }
+    with pytest.raises(ValueError, match=_match(message)):
+        _call(get_lfc_celltype, valid, overrides)
+
+
+@pytest.mark.parametrize(
+    ("condition_oi", "condition_ref", "name"), [("A", "B", "condition_ref"), ("B", "A", "condition_oi")]
+)
+def test_get_lfc_celltype_condition_without_cells_of_celltype(condition_oi, condition_ref, name):
+    # B is a condition of the AnnData object, but S has no cells of B: the log fold changes would be infinite
+    message = f"{name} should be a condition of the cells of 'S' (in obs['group']), was 'B'"
+    with pytest.raises(ValueError, match=_match(message)):
+        get_lfc_celltype(_ann_sender_one_condition(), "S", "group", condition_oi, condition_ref, "data")
 
 
 # gene_symbol.GeneAliasInfo
@@ -339,6 +393,22 @@ def _ligand_tf_kwargs():
             "none of the ligands are present in the weighted networks",
             id="empty_networks",
         ),
+        pytest.param(
+            {
+                "weighted_networks": {
+                    "lr": _weighted_networks()["lr_sig"],
+                    "sig": _weighted_networks()["lr_sig"],
+                    "gr": _weighted_networks()["gr"],
+                }
+            },
+            "weighted_networks should contain 'lr_sig' and 'gr' (as construct_weighted_networks returns with n_output_networks=2), has ['gr', 'lr', 'sig']",
+            id="three_networks",
+        ),
+        pytest.param(
+            {"weighted_networks": {"lr_sig": _weighted_networks()["lr_sig"]}},
+            "weighted_networks should contain 'lr_sig' and 'gr' (as construct_weighted_networks returns with n_output_networks=2), has ['lr_sig']",
+            id="no_gr",
+        ),
         pytest.param({"algorithm": "BFS"}, "algorithm should be 'PPR', 'SPL' or 'direct', was BFS", id="algorithm"),
     ],
 )
@@ -402,6 +472,22 @@ def _ligand_target_kwargs():
             id="ppr_implementation",
         ),
         pytest.param({"ligands": ["Z"]}, "none of the ligands are present in the weighted networks", id="no_ligands"),
+        pytest.param(
+            {
+                "weighted_networks": {
+                    "lr": _weighted_networks()["lr_sig"],
+                    "sig": _weighted_networks()["lr_sig"],
+                    "gr": _weighted_networks()["gr"],
+                }
+            },
+            "weighted_networks should contain 'lr_sig' and 'gr' (as construct_weighted_networks returns with n_output_networks=2), has ['gr', 'lr', 'sig']",
+            id="three_networks",
+        ),
+        pytest.param(
+            {"weighted_networks": {"lr_sig": _weighted_networks()["lr_sig"]}},
+            "weighted_networks should contain 'lr_sig' and 'gr' (as construct_weighted_networks returns with n_output_networks=2), has ['lr_sig']",
+            id="no_gr",
+        ),
         pytest.param({"algorithm": "BFS"}, "algorithm should be 'PPR', 'SPL' or 'direct', was BFS", id="algorithm"),
     ],
 )
@@ -722,8 +808,7 @@ def test_run_nichenet_prioritization_table_without_senders():
             "target_evaluation_metric should be 'aupr', 'aupr_corrected', 'auroc' or 'pearson', was 'pearsonr'",
             id="target_evaluation_metric",
         ),
-        # a negative top n sliced from the end of the ranking (ligands) or was only rejected by an inner function
-        # (targets), with the name n
+        # a negative top n is rejected up front, with the argument's own name
         pytest.param({"ligands_top_n": -1}, "ligands_top_n should be at least 0, was -1", id="ligands_top_n"),
         pytest.param({"targets_top_n": -1}, "targets_top_n should be at least 0, was -1", id="targets_top_n"),
     ],
@@ -736,6 +821,23 @@ def test_run_nichenet_arguments(wrapper, overrides, message):
             run_nichenet(_ann(), _predictor(), network, "R", "group", "A", "B", **overrides)
         else:
             run_nichenet_cluster_de(_ann(), _predictor(), network, "R", "S", **overrides)
+
+
+def test_run_nichenet_lfc_sender_without_condition():
+    # the sender S has no cells of B: with get_lfc its log fold changes would be -inf, so it's rejected before the analysis
+    message = "condition_ref should be a condition of the cells of 'S' (in obs['group']), was 'B'"
+    with pytest.raises(ValueError, match=_match(message)):
+        run_nichenet(
+            _ann_sender_one_condition(),
+            _predictor(),
+            LigandReceptorNetwork([("L1", "g0"), ("L2", "g1")]),
+            "R",
+            "group",
+            "A",
+            "B",
+            sender_celltypes=["S"],
+            get_lfc=True,
+        )
 
 
 def test_run_nichenet_cluster_de_geneset():

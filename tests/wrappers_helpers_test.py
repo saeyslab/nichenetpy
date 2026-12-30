@@ -18,7 +18,11 @@ from nichenetpy.visualization import (
     prepare_ligand_target_visualization,
     reorder_labels,
 )
-from nichenetpy.wrappers import get_top_predicted_genes, infer_supporting_datasources
+from nichenetpy.wrappers import (
+    get_top_predicted_genes,
+    infer_supporting_datasources,
+    normalize_single_cell_ligand_activities,
+)
 
 
 def _cells(mat, row_labels, col_labels):
@@ -421,3 +425,10 @@ def test_reorder_labels_numpy_and_index_labels():
 def test_reorder_labels_errors(mat, rows, cols, error):
     with pytest.raises(error):
         reorder_labels(mat, rows, cols)
+
+
+def test_normalize_single_cell_ligand_activities_empty():
+    # an empty table: no cells or no ligands
+    activities = pd.DataFrame({"cell": [], "ligand": [], "aupr": []})
+    with pytest.raises(ValueError, match="ligand_activities has no rows: there are no cells or no ligands"):
+        normalize_single_cell_ligand_activities(activities)

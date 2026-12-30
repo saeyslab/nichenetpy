@@ -2,6 +2,7 @@ from collections.abc import ItemsView, Iterable, Iterator, KeysView, Sequence, V
 from itertools import chain
 from typing import Any, Generic, Literal, overload
 
+import numpy as np
 import pandas as pd
 
 from nichenetpy.metrics import calculate_evaluation_metrics
@@ -296,18 +297,22 @@ class EvaluationData(Generic[GeneSymbol]):
         Returns
         -------
         pandas.DataFrame
-            the evaluation data as a dataframe (without rows, with the key, ligand and DE genes columns, if there is
-            no evaluation data)
+            the evaluation data as a dataframe: a row per data element, the key, ligand and DE genes columns first,
+            then a column for every other field of the data elements (NaN for a data element without that field), in
+            the order in which they first occur (without rows if there is no evaluation data)
         """
-        if len(self._data) == 0:
-            return pd.DataFrame(columns=[self.key_name, self.ligand_name, self.de_genes_name])
-        # the columns in the order of the fields of the first entry (the order of a set changes between Python processes)
-        keys = list(next(iter(self._data.values())).keys())
-        columns_dct: dict[str, list[Any]] = {k: [] for k in keys}
-        for v in self._data.values():
-            for k in keys:
-                columns_dct[k].append(v[k])
-        return pd.DataFrame(columns_dct)
+        # the key, ligand and DE genes fields first, then the other fields in the order in which they first occur (the
+        # order of a set changes between Python processes)
+        fields = dict.fromkeys(
+            chain(
+                (self._key_name, self._ligand_name, self._de_genes_name),
+                (field for setting in self._data.values() for field in setting),
+            )
+        )
+        return pd.DataFrame(
+            {field: [setting.get(field, np.nan) for setting in self._data.values()] for field in fields},
+            columns=list(fields),
+        )
 
     def get_applicable_evaluation_datasets(
         self, predictor: LigandActivityPredictor[GeneSymbol], combination: bool = True
@@ -349,7 +354,8 @@ class EvaluationData(Generic[GeneSymbol]):
                 try:
                     while not is_app:
                         gene, val = next(res)
-                        is_app = gene in pred_genes and val
+                        # a true target is 1 (or True), not -1 of a -1/1 response
+                        is_app = gene in pred_genes and val == 1
                 except StopIteration:
                     pass
                 if is_app:
@@ -380,8 +386,8 @@ def get_single_ligand_importances(
 
             from:  the ligand which is known to be active in the setting
 
-            response:   the observed target response, indicates for a gene whether it was a target
-                        or not in the setting of interest
+            response:   the observed target response, indicates for a gene whether it was a target (1)
+                        or not (0 or -1) in the setting of interest
     all_ligands : Iterable of gene_t
         the possible ligands that will be considered for the ligand activity state prediction (the rows of each setting
         are in this order, a set is sorted)
@@ -400,6 +406,12 @@ def get_single_ligand_importances(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if target_evaluation_metrics contains a name that isn't a target prediction evaluation metric
+    nichenetpy.exception.NotInModelError
+        if a ligand of all_ligands is not in the ligand-target matrix
+    nichenetpy.exception.NoTrueSamplesError
+        if the response of a setting has no true target among the genes of the ligand-target matrix (a ValueError)
     """
     _check_iterable(target_evaluation_metrics, "target_evaluation_metrics", "metric names")
     _check_iterable(all_ligands, "all_ligands", "ligands")

@@ -165,6 +165,17 @@ def apply_hub_correction(df: pd.DataFrame, hub: float) -> pd.DataFrame:
     return df
 
 
+def _check_weighted_networks(weighted_networks: dict[str, pd.DataFrame]) -> None:
+    # the ligand-signaling network and the gene regulatory network, as construct_weighted_networks returns them with
+    # n_output_networks=2 (with 3 the ligand-receptor and signaling networks are separate); a value check, after the
+    # type checks of the arguments
+    if "lr_sig" not in weighted_networks or "gr" not in weighted_networks:
+        raise ValueError(
+            "weighted_networks should contain 'lr_sig' and 'gr' (as construct_weighted_networks returns with "
+            f"n_output_networks=2), has {sorted(weighted_networks, key=str)}"
+        )
+
+
 def _check_ppr_implementation(ppr_implementation: str) -> None:
     if not isinstance(ppr_implementation, str):
         raise TypeError(f"ppr_implementation should have type str, was {type(ppr_implementation)}")
@@ -371,7 +382,8 @@ def construct_ligand_tf_matrix(
     Parameters
     ----------
     weighted_networks : dict
-        the weighted networks as returned by nichenetpy.model_construction.construct_weighted_networks
+        the weighted networks "lr_sig" and "gr", as returned by nichenetpy.model_construction.construct_weighted_networks
+        with n_output_networks=2 (the default)
     ligands : Iterable of Iterable of gene_t
         all ligands and ligand-combinations of which target gene probability scores should be calculated; a combination is named after its members joined with "-" (only for gene symbols, str) and uses the
         members that are in the weighted networks
@@ -409,11 +421,13 @@ def construct_ligand_tf_matrix(
     Returns
     -------
     numpy.ndarray or tuple[numpy.ndarray, numpy.ndarray]
-        a matrix (or 2 matrices in case of split) containing ligand-target probability scores
+        a matrix (or 2 matrices in case of split) containing ligand-regulator probability scores, with a row per
+        ligand (or ligand combination) of ligands and a column per gene; visualization.get_ligand_signaling_path needs
+        the transpose (the regulators as rows and the ligands as columns)
     list of gene_t
-        the names of the rows of the matrix
+        the names of the rows of the matrix (the ligands)
     list of gene_t
-        the name of the columns of the matrix
+        the names of the columns of the matrix (all genes of the weighted networks)
 
     Raises
     ------
@@ -426,6 +440,7 @@ def construct_ligand_tf_matrix(
         if two ligands (combinations) get the same name
         if algorithm is not "PPR", "SPL" or "direct"
         if ppr_implementation is not "nichenetr" or "scikit-network"
+        if weighted_networks doesn't contain "lr_sig" and "gr"
         if none of the ligands are present in the weighted networks
 
     Notes
@@ -483,6 +498,7 @@ def construct_ligand_tf_matrix(
     if type(split_ppr) is not bool:
         raise TypeError(f"split_ppr should have type bool, was {type(split_ppr)}")
     _check_ppr_implementation(ppr_implementation)
+    _check_weighted_networks(weighted_networks)
     lr_sig = weighted_networks["lr_sig"]
     gr = weighted_networks["gr"]
     all_genes: list[GeneSymbol] = _network_genes(lr_sig, gr)  # type: ignore[assignment] # correct, the genes of networks of GeneSymbol (mypy infers the union of the constraints)
@@ -902,7 +918,8 @@ def construct_ligand_target_matrix(
     Parameters
     ----------
     weighted_networks : dict
-        the weighted networks as returned by nichenetpy.model_construction.construct_weighted_networks
+        the weighted networks "lr_sig" and "gr", as returned by nichenetpy.model_construction.construct_weighted_networks
+        with n_output_networks=2 (the default)
     lr_network : pandas.DataFrame
         the ligand-receptor network
     ligands : Iterable[gene_t|Iterable[gene_t]]
@@ -974,6 +991,7 @@ def construct_ligand_target_matrix(
         if the arguments have the wrong type
     ValueError
         if the arguments are invalid
+        if weighted_networks doesn't contain "lr_sig" and "gr"
         if none of the ligands are present in the weighted networks
 
     Notes
@@ -1004,6 +1022,7 @@ def construct_ligand_target_matrix(
         raise ValueError(f"ltf_cutoff should be at least 0 and smaller than 1, was {ltf_cutoff}")
     if not 0 <= damping_factor < 1:
         raise ValueError(f"damping_factor should be at least 0 and smaller than 1, was {damping_factor}")
+    _check_weighted_networks(weighted_networks)
     if remove_direct_links == "ligand":
         weighted_networks = {k: v.copy() for k, v in weighted_networks.items()}
         rm_set = set(lr_network["from"].tolist())

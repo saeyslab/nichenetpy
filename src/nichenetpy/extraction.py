@@ -146,6 +146,29 @@ def get_weighted_ligand_receptor_links(
     return lr_sig.subset_sep(best_upstream_ligands.intersection({e[0] for e in lr_network}), best_upstream_receptors)
 
 
+def _check_lfc_conditions(
+    ann: AnnData, celltype: str, celltype_col: str, condition_col: str, condition_oi: str, condition_ref: str
+) -> None:
+    # the log fold changes of a cell type compare its cells of condition_oi with its cells of condition_ref, so both
+    # conditions need cells of the cell type (without, the log fold changes are infinite or NaN) and they must differ;
+    # only obs is read, so the check is cheap enough to run for every sender cell type before an analysis
+    if condition_ref == condition_oi:
+        raise ValueError(f"condition_ref should be another condition than condition_oi, both were {condition_oi!r}")
+    for col in (celltype_col, condition_col):
+        if col not in ann.obs.columns:
+            raise ValueError(f"There is no column '{col}' in the AnnData object")
+    in_celltype = ann.obs[celltype_col].to_numpy() == celltype
+    if not in_celltype.any():
+        raise ValueError(f"'{celltype}' not present in the column '{celltype_col}' of the AnnData object")
+    conditions = set(ann.obs[condition_col].to_numpy()[in_celltype].tolist())
+    for name, condition in (("condition_oi", condition_oi), ("condition_ref", condition_ref)):
+        if condition not in conditions:
+            raise ValueError(
+                f"{name} should be a condition of the cells of {celltype!r} (in obs[{condition_col!r}]), was "
+                f"{condition!r}"
+            )
+
+
 def get_lfc_celltype(
     ann: AnnData,
     celltype: str,
@@ -156,6 +179,7 @@ def get_lfc_celltype(
     celltype_col: str = "celltype",
     features: Iterable[GeneSymbol] | None = None,
     scanpy_lfc: bool = False,
+    denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
 ) -> tuple[list[GeneSymbol], list[float]]:
     """
     Get log fold change of genes between two conditions in cell type of interest from an AnnData object.
@@ -180,6 +204,10 @@ def get_lfc_celltype(
         the genes to consider, consider all genes if None
     scanpy_lfc : bool
         if true, use scanpy.rank_genes_groups to compute the logfoldchanges
+    denormalize : Callable or None
+        the function that undoes the log of the layer before the log fold changes are computed (see
+        `metrics.log_fold_change`); the default, expm1, is for natural-log data (as Seurat's FindMarkers, which
+        nichenetr uses), None if the layer isn't log-transformed. Not used if scanpy_lfc is True.
 
     Returns
     -------
@@ -192,6 +220,9 @@ def get_lfc_celltype(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if celltype_col or condition_col isn't a column of ann.obs, celltype has no cells, condition_oi or
+        condition_ref has no cells of celltype, or condition_ref is condition_oi
     """
     if type(ann) is not AnnData:
         raise TypeError(f"ann should be of type AnnData, was {type(ann)}")
@@ -213,6 +244,9 @@ def get_lfc_celltype(
         raise TypeError(f"features should be an Iterable of gene_t (not a str), was {type(features)}")
     if type(scanpy_lfc) is not bool:
         raise TypeError(f"scanpy_lfc should have type bool, was {type(scanpy_lfc)}")
+    if denormalize is not None and not callable(denormalize):
+        raise TypeError(f"denormalize should be a Callable or None, was {type(denormalize)}")
+    _check_lfc_conditions(ann, celltype, celltype_col, condition_col, condition_oi, condition_ref)
     # select celltype of interest
     ann_sender = subset_ann(ann, celltype, layers=[layer], val_col=celltype_col, genes=features)
     if scanpy_lfc:
@@ -240,6 +274,7 @@ def get_lfc_celltype(
         lfc = log_fold_change(
             subset_matrix(mat, rows=np.flatnonzero(conditions == condition_oi)),  # type: ignore[arg-type] # mat is type checked
             subset_matrix(mat, rows=np.flatnonzero(conditions == condition_ref)),  # type: ignore[arg-type] # mat is type checked
+            denormalize,
         )
         return (genes, lfc.tolist())
 
@@ -259,7 +294,7 @@ def average_expression(
     ann : AnnData
         the AnnData object for which to compute averaged expression values
     groupby : str
-        the column in ann.obs to group by
+        the column in ann.obs to group by; cells without a value (NaN) are left out
     keys : Iterable of str or None
         the values to group by, all values in the groupby column by default; keys that aren't values of the groupby
         column are left out
@@ -306,8 +341,9 @@ def average_expression(
     except KeyError as error:
         raise ValueError(f"There is no column '{groupby}' in the AnnData object") from error
     # the keys that are values of the groupby column (all values by default), in the order of first appearance in the
-    # column or in the order of keys (the order of a set changes between Python processes)
-    values = dict.fromkeys(groups.tolist())
+    # column or in the order of keys (the order of a set changes between Python processes); a missing value (NaN) isn't
+    # a group: no cell is equal to it, so its average would be NaN
+    values = dict.fromkeys(groups[~pd.isna(groups)].tolist())
     keys = list(values) if keys is None else [key for key in dict.fromkeys(keys) if key in values]
     if len(keys) == 0:
         raise ValueError(f"none of the keys are values of the column '{groupby}' of the AnnData object")

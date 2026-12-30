@@ -1,6 +1,7 @@
 from __future__ import annotations  # Index[T] typehint can throw an Error at runtime
 
 import os
+import warnings
 from collections.abc import Callable, Collection, Iterable, Sequence
 from contextlib import redirect_stdout
 from itertools import chain, groupby, repeat
@@ -43,10 +44,11 @@ from nichenetpy.typing import (
     _is_float,
     _is_int,
     _reiterable,
+    nichenet_matrix,
     target_eval_metric_t,
     validate_matrix_type,
 )
-from nichenetpy.utils import get_ties, linked_iter, subset_matrix
+from nichenetpy.utils import _descending_nan_last, get_ties, linked_iter, subset_matrix
 
 
 def _cluster_order(mat: np.ndarray[Any, np.dtype[np.floating]], rowvar: bool) -> np.ndarray[Any, np.dtype[np.integer]]:
@@ -213,13 +215,14 @@ def prepare_ligand_receptor_visualization(
 
     Parameters
     ----------
-    ligand_receptor_links : WeigthedNetwork
-        the weighted ligand-receptor links between a possible ligand and its receptors
+    ligand_receptor_links : WeightedNetwork
+        the weighted ligand-receptor links between a possible ligand and its receptors; a link that occurs more than
+        once gets its last weight, as in `WeightedNetwork.to_dataframe` (NicheNetR raises an error)
     clustering : str
         how the ligands and receptors are ordered by hierarchical clustering (Ward):
         "correlation": on the correlation of their weights, as `reorder_labels`;
-        "binary": on the binary distance (whether there is a link, the weights aren't used), as NicheNetR's
-        prepare_ligand_receptor_visualization.
+        "binary": on the binary distance (whether there is a link with a non-zero weight, the weights aren't used
+        otherwise), as NicheNetR's prepare_ligand_receptor_visualization.
         With a single ligand or receptor the ligands and receptors aren't clustered.
         Default: "correlation"
     order_hclust : str
@@ -458,7 +461,8 @@ def heatmap_2d(
     fig, ax = plt.subplots(figsize=figsize)
     xs = range(len(xlabels))
     ys = range(len(ylabels))
-    im = ax.pcolormesh(xs, ys, mat, cmap=cmap)
+    # the edges of the cells, so that the cell of row i and column j is centred at (j, i), also with a single row
+    im = ax.pcolormesh(np.arange(ncols + 1) - 0.5, np.arange(nrows + 1) - 0.5, mat, cmap=cmap)
     xts = np.arange(len(xlabels))
     yts = np.arange(len(ylabels))
     ax.set_xticks(xts, labels=xlabels)
@@ -571,15 +575,17 @@ def get_ligand_signaling_path(
     Parameters
     ----------
     ltf_matrix : csr_matrix
-        a row-major parse matrix of ligand-regulator probability scores
+        a row-major sparse matrix of ligand-regulator probability scores, with the regulators as rows and the ligands as
+        columns (as NicheNetR's default, ligands_position = "cols"); model_construction.construct_ligand_tf_matrix
+        returns the ligands as rows, so its matrix has to be transposed
     ligands_oi : Collection of str
         the ligands of interest
     targets_oi : Collection of str
         the target genes of interest
     all_ligands : Collection of str
-        all ligands (row labels of ltf_matrix)
+        the names of the rows of ltf_matrix (the regulators)
     all_targets : Collection of str
-        all targets (column labels of ltf_matrix)
+        the names of the columns of ltf_matrix (the ligands)
     lr_sig : pandas.DataFrame
         dataframe which contains weighted ligand-receptor and signaling interactions (from, to, weight); a link that
         occurs more than once counts as one link with the summed weight (NicheNetR chooses the path with the largest
@@ -799,6 +805,7 @@ def assign_ligands_to_celltype(
     condition_oi: str | None = None,
     condition_col: str | None = None,
     layer: str = "data",
+    denormalize: Callable[[nichenet_matrix], nichenet_matrix] | Literal["auto"] | None = "auto",
 ) -> pd.DataFrame:
     """
     Assign ligands to a sender cell type, based on the strongest expressing cell type of that ligand.
@@ -810,20 +817,32 @@ def assign_ligands_to_celltype(
     ann : anndata.AnnData
         the AnnData object
     ligands : Collection of str
-        the ligands to assign to cell types
+        the ligands to assign to cell types; a ligand that occurs more than once is assigned once
     celltype_col : str
         the name of the column in ann.obs which contains the cell types
     condition_oi : str or None
-        the condition of interest
+        the condition of interest, given together with condition_col; None uses the cells of all conditions
     condition_col : str or None
-        the name of the column in ann.obs which contains the conditions
+        the name of the column in ann.obs which contains the conditions, given together with condition_oi
     layer : str
         the layer in ann to use
+    denormalize : Callable, "auto" or None
+        the function that undoes the log of the layer before the expression is averaged, None to average the layer as
+        it is. "auto" (the default) uses expm1 if layer is "data" and None otherwise, as NicheNetR does (Seurat's data
+        slot is log-normalized); for another layer with natural-log data, pass numpy.expm1.
 
     Raises
     ------
     TypeError
-        if the arguments have the wrong type
+        if the arguments have the wrong type or denormalize doesn't return a nichenet_matrix
+    ValueError
+        if only one of condition_oi and condition_col is given, or denormalize is a str other than "auto"
+        if there is no column celltype_col in ann.obs, or no cell has a cell type
+
+    Warns
+    -----
+    UserWarning
+        if cells have no cell type (NaN in celltype_col): they're left out
 
     Returns
     -------
@@ -843,17 +862,45 @@ def assign_ligands_to_celltype(
         raise TypeError(f"condition_col should have type str, was {type(condition_col)}")
     if not isinstance(layer, str):
         raise TypeError(f"layer should have type str, was {type(layer)}")
+    if isinstance(denormalize, str):
+        if denormalize != "auto":
+            raise ValueError(f'denormalize should be a Callable, "auto" or None, was {denormalize!r}')
+    elif denormalize is not None and not callable(denormalize):
+        raise TypeError(f'denormalize should be a Callable, "auto" or None, was {type(denormalize)}')
+    if (condition_oi is None) != (condition_col is None):
+        raise ValueError(
+            "condition_oi and condition_col should be given together (or both be None), "
+            f"got condition_oi={condition_oi!r} and condition_col={condition_col!r}"
+        )
+    if isinstance(denormalize, str):
+        denormalize = np.expm1 if layer == "data" else None  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
+    # each ligand once, in the order of ligands: a ligand that occurs twice would be assigned to its cell type twice,
+    # which makes it a general ligand
+    ligands = list(dict.fromkeys(ligands))
     if condition_col is None:
         ann_sub = subset_ann(ann, genes=ligands, layers=[layer])
     else:
         ann_sub = subset_ann(ann, genes=ligands, val_col=condition_col, val=condition_oi, layers=[layer])
-    celltypes = sorted(set(ann_sub.obs[celltype_col]))
+    if celltype_col not in ann_sub.obs.columns:
+        raise ValueError(f"There is no column '{celltype_col}' in the AnnData object")
+    # cells without a cell type (NaN) belong to no cell type: they're left out, with a warning
+    missing = ann_sub.obs[celltype_col].isna().to_numpy()
+    if missing.all():
+        raise ValueError(f"no cell has a cell type in the column '{celltype_col}'")
+    if missing.any():
+        warnings.warn(
+            f"{int(missing.sum())} cells without a value in the column '{celltype_col}' are left out", stacklevel=2
+        )
+    celltypes = sorted(set(ann_sub.obs[celltype_col][~missing]))
     avg_expression_rows = []
     for celltype in celltypes:
         ann_celltype = subset_ann(ann_sub, val_col=celltype_col, val=celltype, layers=[layer])
         mat = ann_celltype.layers[layer]
-        if layer == "data":
-            mat = np.expm1(mat) if isinstance(mat, np.ndarray) else mat.expm1()
+        if denormalize is not None:
+            mat = denormalize(mat)
+            validate_matrix_type(
+                mat, f"denormalize should return a nichenet_matrix, returned {type(mat)}", "the result of denormalize"
+            )
         # np.asarray(...).ravel() works for dense layers, sparse matrices (mean returns a numpy.matrix) and sparse arrays
         avg_expression_rows.append(np.asarray(mat.mean(axis=0)).ravel())
     # cell types x ligands
@@ -1004,11 +1051,13 @@ def create_barcode_plot(
     max_ligands = int(max_ligands)
     columns = ("rank", "ligand")
     scores1 = sorted(
-        ((e[0], e[1][target_evaluation_metric]) for e in ligand_activities_agnostic), key=lambda x: (-x[1], x[0])
+        ((e[0], e[1][target_evaluation_metric]) for e in ligand_activities_agnostic),
+        key=lambda x: (_descending_nan_last(x[1]), x[0]),
     )
     ranking1 = pd.DataFrame(zip(range(1, len(scores1) + 1), (e[0] for e in scores1), strict=True), columns=columns)
     scores2 = sorted(
-        ((e[0], e[1][target_evaluation_metric]) for e in ligand_activities_focused), key=lambda x: (-x[1], x[0])
+        ((e[0], e[1][target_evaluation_metric]) for e in ligand_activities_focused),
+        key=lambda x: (_descending_nan_last(x[1]), x[0]),
     )
     agnostic_ligands = {ligand for ligand, _ in scores1}
     only_focused = sorted(ligand for ligand, _ in scores2 if ligand not in agnostic_ligands)
@@ -1256,7 +1305,9 @@ def create_mushroom_plot(
     Parameters
     ----------
     df : pandas.DataFrame
-        the dataframe which contains the required data
+        a prioritization table of one receiver (e.g. ``table[table["receiver"] == receiver]``) with the columns
+        sender, ligand, receptor, prioritization_rank and the size and color columns: one row per sender and
+        ligand-receptor pair, as each of them is drawn as one glyph
     figsize_scale : float
         the size of figure
     top_n : int
@@ -1274,6 +1325,8 @@ def create_mushroom_plot(
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if df has more than one row for a sender and ligand-receptor pair (e.g. the rows of several receivers)
 
     Returns
     -------
@@ -1298,6 +1351,20 @@ def create_mushroom_plot(
     if not _is_int(max_rows):
         raise TypeError(f"max_rows should have type int, was {type(max_rows)}")
     max_rows = int(max_rows)
+    # a sender and ligand-receptor pair is one glyph, so rows that share them would be drawn on top of each other
+    if "receiver" in df.columns and df["receiver"].nunique() > 1:
+        receivers = df["receiver"].dropna().unique().tolist()
+        raise ValueError(
+            f"df has {len(receivers)} receivers ({', '.join(map(str, receivers))}), the plot can show one: select the "
+            f"rows of one receiver, e.g. df[df['receiver'] == {receivers[0]!r}]"
+        )
+    repeated = df[df.duplicated(subset=["sender", "ligand", "receptor"], keep=False)]
+    if repeated.shape[0] > 0:
+        pairs = repeated[["sender", "ligand", "receptor"]].drop_duplicates()
+        raise ValueError(
+            "df should have one row per sender and ligand-receptor pair, these have more: "
+            + ", ".join(f"{s} ({lig} - {rec})" for s, lig, rec in pairs.itertuples(index=False))
+        )
     # work on a copy, so the caller's dataframe isn't sorted and doesn't get a "show" column; sorted by rank in both
     # cases, so the rows of the plot are the top-ranked interactions (a stable sort keeps the order of ties)
     df = df.sort_values(by="prioritization_rank", kind="stable")
@@ -1750,7 +1817,7 @@ def _radar_factory(num_vars: int) -> np.ndarray[Any, np.dtype[np.floating]]:
             self, *args: Any, scalex: bool = True, scaley: bool = True, data: Any = None, **kwargs: Any
         ) -> list[Line2D]:
             """Override plot so that line is closed by default"""
-            # same signature and return value as Axes.plot (the lines were not returned)
+            # same signature and return value as Axes.plot
             lines = super().plot(*args, scalex=scalex, scaley=scaley, data=data, **kwargs)
             for line in lines:
                 self._close_line(line)

@@ -1,4 +1,4 @@
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable
 from typing import overload
 
 import numpy as np
@@ -26,6 +26,7 @@ def calculate_de(
     min_pct: float = 0,
     pval_thresh: float = 1,
     use_scanpy: bool = False,
+    lfc_denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
 ) -> pd.DataFrame:
     """
     Calculate differential expression of one cell type versus all other cell types.
@@ -58,6 +59,10 @@ def calculate_de(
         if True, use scanpy.rank_genes_groups; it tests all genes, features, min_abs_lfc (with scanpy's log fold
         changes), min_pct and pval_thresh are applied to its results. As with group_metrics, the adjusted p-values
         are computed over all genes.
+    lfc_denormalize : Callable or None
+        the function that undoes the log of the layer before the log fold changes are computed (see
+        `metrics.group_metrics`); the default, expm1, is for natural-log data (as Seurat's FindAllMarkers, which
+        nichenetr uses), None if the layer isn't log-transformed. Not used if use_scanpy is True.
 
     Returns
     -------
@@ -91,6 +96,8 @@ def calculate_de(
         raise TypeError(f"pval_thresh should have type float, was {type(pval_thresh)}")
     if type(use_scanpy) is not bool:
         raise TypeError(f"use_scanpy should have type bool, was {type(use_scanpy)}")
+    if lfc_denormalize is not None and not callable(lfc_denormalize):
+        raise TypeError(f"lfc_denormalize should be a Callable or None, was {type(lfc_denormalize)}")
     ann = subset_ann(ann, condition_oi, layers=[layer], val_col=condition_col)
     if use_scanpy:
         sc.tl.rank_genes_groups(ann, groupby=celltype_col, method="wilcoxon", layer=layer, pts=True)
@@ -118,13 +125,9 @@ def calculate_de(
             min_pct=min_pct,
             pval_thresh=pval_thresh,
             features=features,
+            lfc_denormalize=lfc_denormalize,
         )
         return ann.uns["group_metrics"]
-
-
-def _expm1(mat: nichenet_matrix) -> nichenet_matrix:
-    # undo the log1p of log-normalized data (works for dense and sparse matrices)
-    return np.expm1(mat) if isinstance(mat, np.ndarray) else mat.expm1()
 
 
 @overload
@@ -136,6 +139,7 @@ def get_avg_exp(
     layer: str = "counts",
     features: Iterable[GeneSymbol] | None = None,
     log_normalized: bool = False,
+    denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
 ) -> pd.DataFrame: ...
 
 
@@ -148,6 +152,7 @@ def get_avg_exp(
     layer: str = "counts",
     features: Iterable[GeneSymbol] | None = None,
     log_normalized: bool = False,
+    denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
 ) -> pd.DataFrame: ...
 
 
@@ -159,6 +164,7 @@ def get_avg_exp(
     layer: str = "counts",
     features: Iterable[GeneSymbol] | None = None,
     log_normalized: bool = False,
+    denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
 ) -> pd.DataFrame:
     """
     Calculate the average gene expression per cell type.
@@ -169,7 +175,7 @@ def get_avg_exp(
     ann : AnnData
         the AnnData object
     celltype_col : str
-        the column in ann.obs which contains the celltypes
+        the column in ann.obs which contains the celltypes; cells without a celltype (NaN) are left out
     condition_oi : str or None
         The condition of interest, given together with condition_col; None uses the cells of all conditions
     condition_col : str or None
@@ -181,8 +187,12 @@ def get_avg_exp(
     log_normalized : bool
         if False, the layer contains counts, which are normalized per cell (divided by the library size and multiplied
         by 10000) before averaging; if True, the layer contains log-normalized data (log1p of such normalized counts),
-        which is averaged after expm1, as Seurat's AverageExpression does. For log-normalized data computed from the
-        counts this gives the same result.
+        which is averaged after denormalize, expm1 by default, as Seurat's AverageExpression does. For log-normalized
+        data computed from the counts this gives the same result.
+    denormalize : Callable or None
+        if log_normalized is True, the function that undoes the log of the layer before averaging; the default, expm1,
+        is for natural-log data and is what Seurat's AverageExpression (used by nichenetr) always does, None averages
+        the layer as it is. Not used if log_normalized is False.
 
     Returns
     -------
@@ -210,6 +220,8 @@ def get_avg_exp(
         _check_iterable(features, "features", "gene symbols")
     if type(log_normalized) is not bool:
         raise TypeError(f"log_normalized should have type bool, was {type(log_normalized)}")
+    if denormalize is not None and not callable(denormalize):
+        raise TypeError(f"denormalize should be a Callable or None, was {type(denormalize)}")
     # if condition_col is provided, condition_col must also be provided, condition_col is a dead argument if condition_oi is None
     if (condition_oi is None) != (condition_col is None):
         raise ValueError(
@@ -218,10 +230,11 @@ def get_avg_exp(
         )
     if condition_oi is not None and condition_col is not None:
         ann = subset_ann(ann, condition_oi, layers=[layer], val_col=condition_col)
-    # in the order of first appearance (the order of a set changes between Python processes)
-    celltypes = list(dict.fromkeys(ann.obs[celltype_col].tolist()))
+    # in the order of first appearance (the order of a set changes between Python processes), without a missing value
+    # (NaN): average_expression leaves out cells without a celltype
+    celltypes = list(dict.fromkeys(ann.obs[celltype_col].dropna().tolist()))
     # normalize on all genes (library sizes must include every gene), select features afterwards
-    norm_f = _expm1 if log_normalized else relative_counts
+    norm_f = denormalize if log_normalized else relative_counts
     avg_celltype: pd.DataFrame = average_expression(
         ann,
         celltype_col,
@@ -470,15 +483,15 @@ def generate_prioritization_table(
 
             `lfc_pval_*`: product of -log10(pval) and the LFC of the ligand/receptor
 
-            `p_val_adapted_*`: p-value adapted to the sign of the LFC to only consider interactions where the ligand/receptor is upregulated in the sender/receiver
+            `pval_adapted_*`: p-value adapted to the sign of the LFC to only consider interactions where the ligand/receptor is upregulated in the sender/receiver
 
             `activity_zscore`: z-score of the ligand activity
 
             `prioritization_score`: The prioritization score for each interaction, calculated as a weighted sum of the prioritization criteria.
 
             Moreover, `scaled_*` columns are scaled using the corresponding column's ranking or the scale_quantile_adapted function.
-            The columns used for prioritization are `scaled_p_val_adapted_ligand`, `scaled_p_val_adapted_receptor`, `scaled_activity`,
-            `scaled_avg_exprs_ligand`, `scaled_avg_exprs_receptor`, `scaled_p_val_adapted_ligand_group`, `scaled_p_val_adapted_receptor_group`
+            The columns used for prioritization are `scaled_pval_adapted_ligand`, `scaled_pval_adapted_receptor`, `scaled_activity`,
+            `scaled_avg_exprs_ligand`, `scaled_avg_exprs_receptor`, `scaled_pval_adapted_ligand_group`, `scaled_pval_adapted_receptor_group`
 
     Raises
     ------

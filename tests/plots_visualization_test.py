@@ -115,6 +115,20 @@ def test_heatmap_2d_shows_matrix_and_labels(mat):
     assert fig.axes[1].get_xlabel() == "cbar"
 
 
+def test_heatmap_2d_single_row():
+    # one row has cells of height 1 around y = 0, with the colors it has in a heatmap with more rows
+    _, ax = heatmap_2d([[1.0, 2.0, 3.0]], ["x1", "x2", "x3"], ["y1"])
+    mesh = ax.collections[0]
+    np.testing.assert_array_equal(np.asarray(mesh.get_array()), [[1.0, 2.0, 3.0]])
+    coordinates = mesh.get_coordinates()
+    np.testing.assert_array_equal(coordinates[0, :, 0], [-0.5, 0.5, 1.5, 2.5])
+    np.testing.assert_array_equal(coordinates[:, 0, 1], [-0.5, 0.5])
+    np.testing.assert_array_equal(ax.get_yticks(), [0])
+    assert ax.get_ylim() == (-0.5, 0.5)
+    _, ax2 = heatmap_2d([[1.0, 2.0, 3.0], [1.0, 2.0, 3.0]], ["x1", "x2", "x3"], ["y1", "y2"])
+    np.testing.assert_array_equal(mesh.get_facecolors(), ax2.collections[0].get_facecolors()[:3])
+
+
 def test_heatmap_2d_single_column():
     # a matrix with one column is drawn as a 1d heatmap with the x label
     fig, ax = heatmap_2d([[1.0], [4.0]], ["x1"], ["y1", "y2"], xtitle="X", ytitle="Y")
@@ -451,6 +465,45 @@ def test_create_mushroom_plot_fewer_rows_than_max_rows():
     assert "2" not in [text.get_text() for text in ax.texts if text.get_position() == (1, 2)]
 
 
+def _mushroom_df(senders, receivers, ligands, receptors):
+    n = len(senders)
+    return pd.DataFrame(
+        {
+            "sender": senders,
+            "receiver": receivers,
+            "ligand": ligands,
+            "receptor": receptors,
+            "prioritization_rank": np.arange(1.0, n + 1),
+            "scaled_avg_exprs_ligand": [0.5] * n,
+            "scaled_avg_exprs_receptor": [0.5] * n,
+            "scaled_pval_adapted_ligand": [0.5] * n,
+            "scaled_pval_adapted_receptor": [0.5] * n,
+        }
+    )
+
+
+def test_create_mushroom_plot_several_receivers():
+    # a glyph per sender and ligand-receptor pair: the rows of several receivers can't be shown
+    df = _mushroom_df(["S1", "S1", "S1"], ["RA", "RB", "RA"], ["L1", "L1", "L2"], ["R1", "R1", "R2"])
+    with pytest.raises(ValueError, match=r"df has 2 receivers \(RA, RB\).*df\[df\['receiver'\] == 'RA'\]"):
+        create_mushroom_plot(df)
+    # also when the receivers have no pair in common
+    with pytest.raises(ValueError, match="df has 2 receivers"):
+        create_mushroom_plot(df.iloc[1:])
+    # the rows of one receiver
+    _, ax = create_mushroom_plot(df[df["receiver"] == "RA"])
+    assert _tick_labels(ax.get_yticklabels()) == ["L1 - R1", "L2 - R2"]
+
+
+def test_create_mushroom_plot_repeated_pair():
+    # without a receiver column: a sender and ligand-receptor pair that occurs twice
+    df = _mushroom_df(["S1", "S2", "S1"], ["RA"] * 3, ["L1", "L1", "L1"], ["R1", "R1", "R1"]).drop(columns="receiver")
+    with pytest.raises(
+        ValueError, match=r"one row per sender and ligand-receptor pair, these have more: S1 \(L1 - R1\)$"
+    ):
+        create_mushroom_plot(df)
+
+
 # assign_ligands_to_celltype
 
 
@@ -501,6 +554,83 @@ def test_assign_ligands_to_celltype_single_celltype():
     out = assign_ligands_to_celltype(ann, ["L3", "L1", "L2"])
     assert out["ligand_type"].tolist() == ["General"] * 3
     assert out["ligand"].tolist() == ["L3", "L1", "L2"]
+
+
+def _assignment(out):
+    return dict(zip(out["ligand"].tolist(), out["ligand_type"].tolist(), strict=True))
+
+
+def test_assign_ligands_to_celltype_denormalize():
+    # mean expression of L1 per cell type 0, 10, 10, 30: only D is above mean + sd of the expression, none of the cell
+    # types is above mean + sd of its log
+    counts = np.array([[0.0], [10.0], [10.0], [30.0]])
+    log = np.log1p(counts)
+    ann = AnnData(
+        X=log.copy(),
+        obs=pd.DataFrame({"celltype": ["A", "B", "C", "D"]}, index=["c0", "c1", "c2", "c3"]),
+        var=pd.DataFrame(index=["L1"]),
+        layers={"data": log.copy(), "logcounts": log.copy(), "counts": counts},
+    )
+    # "auto", as NicheNetR: expm1 for the layer "data", the values as they are for another layer
+    assert _assignment(assign_ligands_to_celltype(ann, ["L1"])) == {"L1": "D"}
+    assert _assignment(assign_ligands_to_celltype(ann, ["L1"], layer="logcounts")) == {"L1": "General"}
+    assert _assignment(assign_ligands_to_celltype(ann, ["L1"], layer="counts")) == {"L1": "D"}
+    # the log of another layer is undone with the given function
+    assert _assignment(assign_ligands_to_celltype(ann, ["L1"], layer="logcounts", denormalize=np.expm1)) == {"L1": "D"}
+    ann.layers["log2"] = np.log2(1 + counts)
+    assert _assignment(assign_ligands_to_celltype(ann, ["L1"], layer="log2", denormalize=lambda x: 2**x - 1)) == {
+        "L1": "D"
+    }
+    # None: the layer "data" as it is
+    assert _assignment(assign_ligands_to_celltype(ann, ["L1"], denormalize=None)) == {"L1": "General"}
+    with pytest.raises(ValueError, match='denormalize should be a Callable, "auto" or None'):
+        assign_ligands_to_celltype(ann, ["L1"], denormalize="expm1")
+    with pytest.raises(TypeError, match="denormalize should return a nichenet_matrix"):
+        assign_ligands_to_celltype(ann, ["L1"], denormalize=lambda x: "not a matrix")
+
+
+def test_assign_ligands_to_celltype_duplicate_ligand():
+    # a ligand listed twice is assigned once, as if it was listed once
+    ann = _assign_ann(include_ctrl=False)
+    expected = assign_ligands_to_celltype(ann, ["L1", "L2", "L3"])
+    out = assign_ligands_to_celltype(ann, ["L1", "L2", "L1", "L3", "L2"])
+    pd.testing.assert_frame_equal(out, expected)
+    assert _assignment(out) == {"L1": "A", "L2": "General", "L3": "C"}
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        pytest.param({"condition_oi": "stim"}, id="condition_oi"),
+        pytest.param({"condition_col": "condition"}, id="condition_col"),
+    ],
+)
+def test_assign_ligands_to_celltype_one_condition_argument(kwargs):
+    # condition_oi and condition_col only make sense together: giving only one of them raises a ValueError
+    with pytest.raises(ValueError, match="condition_oi and condition_col should be given together"):
+        assign_ligands_to_celltype(_assign_ann(include_ctrl=True), ["L1", "L2", "L3"], **kwargs)
+
+
+def test_assign_ligands_to_celltype_cells_without_celltype():
+    # cells without a cell type are left out, with a warning: the same result as without those cells
+    ann = _assign_ann(include_ctrl=True)
+    expected = assign_ligands_to_celltype(ann[ann.obs["condition"] == "stim"].copy(), ["L1", "L2", "L3"])
+    ann.obs["celltype"] = ann.obs["celltype"].where(ann.obs["condition"] == "stim")
+    with pytest.warns(UserWarning, match="2 cells without a value in the column 'celltype' are left out"):
+        result = assign_ligands_to_celltype(ann, ["L1", "L2", "L3"])
+    pd.testing.assert_frame_equal(result, expected)
+
+
+def test_assign_ligands_to_celltype_no_celltypes():
+    ann = _assign_ann(include_ctrl=False)
+    ann.obs["celltype"] = np.nan
+    with pytest.raises(ValueError, match="no cell has a cell type in the column 'celltype'"):
+        assign_ligands_to_celltype(ann, ["L1", "L2", "L3"])
+
+
+def test_assign_ligands_to_celltype_missing_column():
+    with pytest.raises(ValueError, match="There is no column 'cell_type' in the AnnData object"):
+        assign_ligands_to_celltype(_assign_ann(include_ctrl=False), ["L1", "L2", "L3"], celltype_col="cell_type")
 
 
 def test_create_mushroom_plot_more_rows_than_max_rows():

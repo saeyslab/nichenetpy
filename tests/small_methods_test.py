@@ -21,7 +21,16 @@ from nichenetpy.evaluation import EvaluationData
 from nichenetpy.gene_symbol import GeneAliasInfo, GeneInfo
 from nichenetpy.network import LigandReceptorNetwork, Network, WeightedNetwork
 from nichenetpy.normalization import log_normalize, scale_quantile, scaling_modified_zscore
-from nichenetpy.utils import _count_nonzero, decomplexify, get_ties, read_matrix_from_csv, read_network_file
+from nichenetpy.utils import (
+    _count_nonzero,
+    decomplexify,
+    get_ties,
+    read_csv_cols,
+    read_csv_rows,
+    read_list_from_csv,
+    read_matrix_from_csv,
+    read_network_file,
+)
 
 # Network / LigandReceptorNetwork / WeightedNetwork
 
@@ -380,6 +389,104 @@ def test_read_matrix_from_csv_wrong_number_of_values(tmp_path, content, extracto
         read_matrix_from_csv(filename, **extractors)
 
 
+def _split_row_name(line):
+    # as the docstring describes: the row name and the rest of the line, split at the first comma
+    name, rest = line.split(",", 1)
+    return name, rest
+
+
+@pytest.mark.parametrize(
+    "extract_row_name",
+    [
+        _split_row_name,
+        # the comma at the end of the row name
+        lambda line: (line[: line.index(",") + 1], line[line.index(",") + 1 :]),
+        re.compile(r"^[^,]+,"),
+        re.compile(r"^[^,]+"),
+    ],
+)
+@pytest.mark.parametrize("quote", ["", '"'])
+def test_read_matrix_from_csv_custom_row_name(tmp_path, extract_row_name, quote):
+    # every character of the row name is kept, quoted or unquoted, whichever side of the comma the extraction ends
+    filename = str(tmp_path / "mat.csv")
+    with open(filename, "w") as file:
+        file.write(f"gene,a,b\n{quote}g1{quote},1,2\n{quote}g22{quote},3,4\n")
+    mat, rows, cols = read_matrix_from_csv(filename, extract_row_name=extract_row_name)
+    assert_array_equal(mat, [[1, 2], [3, 4]])
+    assert rows == ["g1", "g22"]
+    assert cols == ["a", "b"]
+
+
+@pytest.mark.parametrize(
+    "extractors",
+    [{"extract_row_name": _split_row_name}, {"extract_col_name": re.compile(r",([^,]+)")}],
+)
+def test_read_matrix_from_csv_custom_missing_values_blank_lines(tmp_path, extractors):
+    # as the default path: "NA" and empty values become NaN, blank lines (also at the end) are skipped
+    filename = str(tmp_path / "mat.csv")
+    with open(filename, "w") as file:
+        file.write("gene,a,b\ng1,NA,1\n\ng2,4,\n\n")
+    for result in (read_matrix_from_csv(filename, **extractors), read_matrix_from_csv(filename)):
+        assert_array_equal(result[0], [[np.nan, 1], [4, np.nan]])
+        assert result[1] == ["g1", "g2"]
+        assert result[2] == ["a", "b"]
+
+
+@pytest.mark.parametrize(
+    "extractors", [{"extract_row_name": re.compile(r"^[^,]+,")}, {"extract_col_name": re.compile(r",([^,]+)")}]
+)
+def test_read_matrix_from_csv_custom_empty_first_value(tmp_path, extractors):
+    # a row name extracted with its comma: a comma at the start of the rest is an empty first value
+    filename = str(tmp_path / "mat.csv")
+    with open(filename, "w") as file:
+        file.write("gene,a,b\ng1,,5\n")
+    mat, rows, _ = read_matrix_from_csv(filename, **extractors)
+    assert_array_equal(mat, [[np.nan, 5]])
+    assert rows == ["g1"]
+
+
+def test_read_matrix_from_csv_custom_header_only_and_errors(tmp_path):
+    filename = str(tmp_path / "mat.csv")
+    with open(filename, "w") as file:
+        file.write("gene,a,b\n")
+    mat, rows, cols = read_matrix_from_csv(filename, extract_row_name=_split_row_name)
+    assert mat.shape == (0, 2)
+    assert rows == []
+    assert cols == ["a", "b"]
+    with open(filename, "w") as file:
+        file.write("gene,a,b\ng1,1,2\n3,4\n")
+    with pytest.raises(ValueError, match="the line '3,4' of .* doesn't match extract_row_name"):
+        read_matrix_from_csv(filename, extract_row_name=re.compile(r"^g\d+,"))
+    with open(filename, "w") as file:
+        file.write("\n")
+    with pytest.raises(ValueError, match="has no header"):
+        read_matrix_from_csv(filename, extract_row_name=_split_row_name)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '"","a","b","a","a.1"\n"g1",1,2,3,4\n"g1",5,6,7,8\n',
+        "gene,a,b,a,a.1\ng1,1,2,3,4\ng1,5,6,7,8\n",
+        # a header without a cell above the row names
+        '"a","b","a","a.1"\n"g1",1,2,3,4\n"g1",5,6,7,8\n',
+    ],
+)
+def test_read_matrix_from_csv_duplicate_names(tmp_path, content):
+    # duplicate column and row names are kept as written, on the default path as with a pattern (pandas renamed a
+    # duplicate column "a" to "a.2", as "a.1" exists)
+    filename = str(tmp_path / "mat.csv")
+    with open(filename, "w") as file:
+        file.write(content)
+    results = [read_matrix_from_csv(filename)]
+    if content.startswith(('""', "gene")):
+        results.append(read_matrix_from_csv(filename, extract_row_name=re.compile(r"^[^,]+,")))
+    for mat, rows, cols in results:
+        assert_array_equal(mat, [[1, 2, 3, 4], [5, 6, 7, 8]])
+        assert rows == ["g1", "g1"]
+        assert cols == ["a", "b", "a", "a.1"]
+
+
 # _count_nonzero: ground truth np.count_nonzero of the dense matrix
 
 
@@ -437,3 +544,57 @@ def test_read_network_file_pickle(tmp_path, extension):
 def test_read_network_file_unknown_extension(tmp_path):
     with pytest.raises(ValueError):
         read_network_file(str(tmp_path / "network.txt"))
+
+
+# blank lines (also at the end of the file and with spaces) and Windows line endings don't add rows; a file with only a
+# header has no rows
+CSV_BLANK_LINES = '"from","to"\n"A","B"\n\n  \n"C","D"\n\n'
+CSV_CRLF = '"from","to"\r\n"A","B"\r\n"C","D"\r\n'
+CSV_HEADER_ONLY = '"from","to"\n'
+
+
+def _write_csv(tmp_path, text):
+    filename = tmp_path / "table.csv"
+    with open(filename, "w", newline="") as file:
+        file.write(text)
+    return filename
+
+
+@pytest.mark.parametrize("text", [CSV_BLANK_LINES, CSV_CRLF])
+def test_csv_readers_blank_lines(tmp_path, text):
+    filename = _write_csv(tmp_path, text)
+    assert read_csv_rows(filename) == (["from", "to"], [["A", "B"], ["C", "D"]])
+    assert read_csv_cols(filename) == {"from": ("A", "C"), "to": ("B", "D")}
+    assert_frame_equal(read_network_file(filename), pd.DataFrame({"from": ["A", "C"], "to": ["B", "D"]}))
+    assert read_list_from_csv(
+        _write_csv(tmp_path, text.replace(',"to"', "").replace(',"B"', "").replace(',"D"', ""))
+    ) == [
+        "A",
+        "C",
+    ]
+
+
+def test_csv_readers_header_only(tmp_path):
+    filename = _write_csv(tmp_path, CSV_HEADER_ONLY)
+    assert read_csv_rows(filename) == (["from", "to"], [])
+    assert read_csv_cols(filename) == {"from": (), "to": ()}
+    network = read_network_file(filename)
+    assert network.columns.tolist() == ["from", "to"]
+    assert len(network) == 0
+    assert read_list_from_csv(filename) == []
+
+
+def test_csv_readers_empty_file(tmp_path):
+    filename = _write_csv(tmp_path, "\n")
+    for read in (read_csv_rows, read_csv_cols):
+        with pytest.raises(ValueError, match="has no header"):
+            read(filename)
+    assert read_list_from_csv(filename) == []
+
+
+def test_read_network_file_quoted_comma(tmp_path):
+    # a comma in a quoted field (e.g. "AKR1B10L, AK1R1B7" in NicheNet's alias table) is part of the value; "NA" and an
+    # empty value stay str
+    filename = _write_csv(tmp_path, '"from","to","source"\n"A","B, C","s1"\n"NA","D",""\n')
+    expected = pd.DataFrame({"from": ["A", "NA"], "to": ["B, C", "D"], "source": ["s1", ""]})
+    assert_frame_equal(read_network_file(filename), expected)

@@ -16,14 +16,25 @@ from pycirclize import Circos
 from scipy.stats import fisher_exact
 
 from nichenetpy.ann_utils import subset_ann
-from nichenetpy.extraction import get_expressed_genes, get_lfc_celltype, get_weighted_ligand_receptor_links
+from nichenetpy.extraction import (
+    _check_lfc_conditions,
+    get_expressed_genes,
+    get_lfc_celltype,
+    get_weighted_ligand_receptor_links,
+)
 from nichenetpy.metrics import group_metrics
 from nichenetpy.network import LigandReceptorNetwork, WeightedNetwork
 from nichenetpy.normalization import scaling_modified_zscore
 from nichenetpy.prediction import LigandActivityPredictor
 from nichenetpy.prioritization import calculate_de, generate_prioritization_table, get_avg_exp, process_table_to_ic
 from nichenetpy.typing import GeneSymbol, _check_iterable, _is_float, _is_int, nichenet_matrix, target_eval_metric_t
-from nichenetpy.utils import combine_by_key, combine_dicts, df_grouped_apply, rank_genes_groups_to_dataframe
+from nichenetpy.utils import (
+    _descending_nan_last,
+    combine_by_key,
+    combine_dicts,
+    df_grouped_apply,
+    rank_genes_groups_to_dataframe,
+)
 from nichenetpy.visualization import (
     heatmap_1d,
     heatmap_2d,
@@ -226,7 +237,7 @@ def _ligands_in_model(
     potential_ligands: set[GeneSymbol], predictor: LigandActivityPredictor[GeneSymbol]
 ) -> set[GeneSymbol]:
     # ligands of the ligand-receptor network that aren't in the ligand-target matrix can't be scored (predicting their
-    # activity raised a ValueError), they're left out with a warning
+    # activity raises a ValueError), they're left out with a warning
     in_model = potential_ligands & predictor.get_ligands()
     missing = potential_ligands - in_model
     if len(missing) > 0:
@@ -315,7 +326,10 @@ def run_nichenet(
     use_scanpy : bool
         if true, use scanpy.tl.rank_genes_groups to compute the metrics (lfc, p-values, pct)
     lfc_denormalize : Callable or None
-        a denormalization function to apply prior to the calculation of the log fold changes
+        the function that undoes the log of the layer, None if the layer isn't log-transformed. It is applied before
+        the log fold changes are computed (of the gene set of interest, of lfcs and of the prioritization table) and
+        before the average expression of the prioritization table is computed. The default, expm1, is for natural-log
+        data and gives nichenetr's results (see generate_info_tables).
     target_evaluation_metric : string
         the target prediction evaluation metric to compute (ligands are ranked based on this metric)
 
@@ -379,9 +393,12 @@ def run_nichenet(
         if the arguments have the wrong type
     ValueError
         if get_prioritization_table is True and sender_celltypes is not provided, if expression_pct isn't between 0 and
-        1, if ligands_top_n or targets_top_n is negative or if target_evaluation_metric isn't 'aupr', 'aupr_corrected',
-        'auroc' or 'pearson'
+        1, if ligands_top_n or targets_top_n is negative, if target_evaluation_metric isn't 'aupr', 'aupr_corrected',
+        'auroc' or 'pearson', or if get_lfc is True and a cell type of sender_celltypes has no cells of condition_oi or
+        of condition_ref
     """
+    if type(ann) is not AnnData:
+        raise TypeError(f"ann should be of type AnnData, was {type(ann)}")
     _check_common_arguments(
         predictor, lr_network, max_pval_adj, expression_pct, targets_top_n, lfc_denormalize, target_evaluation_metric
     )
@@ -390,6 +407,7 @@ def run_nichenet(
         ("condition_col", condition_col),
         ("condition_oi", condition_oi),
         ("condition_ref", condition_ref),
+        ("celltype_col", celltype_col),
     ):
         if not isinstance(value, str):
             raise TypeError(f"{name} should have type str, was {type(value)}")
@@ -419,6 +437,10 @@ def run_nichenet(
     # checked first, so the analysis doesn't run for nothing
     if get_prioritization_table and sender_celltypes is None:
         raise ValueError("sender_celltypes needs to be provided if get_prioritization_table is True")
+    # the log fold changes compare the conditions within each sender cell type (checked first as well)
+    if get_lfc and sender_celltypes is not None:
+        for celltype in sender_celltypes:
+            _check_lfc_conditions(ann, celltype, celltype_col, condition_col, condition_oi, condition_ref)
     # the results of the steps, each of its own type
     output: dict[str, Any] = {}
     expressed_genes_receiver = set(
@@ -455,7 +477,10 @@ def run_nichenet(
         potential_ligands=potential_ligands,
         target_evaluation_metrics=(target_evaluation_metric,),
     )
-    ligand_activities_sorted = sorted(ligand_activities.items(), key=lambda x: (-x[1][target_evaluation_metric], x[0]))
+    # from the highest to the lowest activity, NaN last (e.g. pearson of a ligand without targets among the genes)
+    ligand_activities_sorted = sorted(
+        ligand_activities.items(), key=lambda x: (_descending_nan_last(x[1][target_evaluation_metric]), x[0])
+    )
     output["ligand_activities_sorted"] = ligand_activities_sorted
     best_upstream_ligands = [e[0] for e in ligand_activities_sorted[:ligands_top_n]]
     output["best_upstream_ligands"] = best_upstream_ligands
@@ -485,7 +510,8 @@ def run_nichenet(
             key: val for key, val in ligand_activities.items() if key in potential_ligands_focused
         }
         ligand_activities_sorted_focused = sorted(
-            ligand_activities_focused.items(), key=lambda x: (-x[1][target_evaluation_metric], x[0])
+            ligand_activities_focused.items(),
+            key=lambda x: (_descending_nan_last(x[1][target_evaluation_metric]), x[0]),
         )
         output["ligand_activities_sorted_focused"] = ligand_activities_sorted_focused
         best_upstream_ligands_focused = [e[0] for e in ligand_activities_sorted_focused[:ligands_top_n]]
@@ -513,6 +539,7 @@ def run_nichenet(
                     layer=layer,
                     celltype_col=celltype_col,
                     features=best_upstream_ligands_focused,
+                    denormalize=lfc_denormalize,
                 )
                 for celltype in sender_celltypes
             ]
@@ -530,6 +557,7 @@ def run_nichenet(
                 case_control,
                 use_scanpy=use_scanpy,
                 layer=layer,
+                denormalize=lfc_denormalize,
             )
             # the sender-focused activities, as in NicheNetR (the activities of the ligands expressed by the senders)
             output["prioritization_table"] = generate_prioritization_table(
@@ -719,7 +747,10 @@ def run_nichenet_cluster_de(
         potential_ligands=potential_ligands,
         target_evaluation_metrics=(target_evaluation_metric,),
     )
-    ligand_activities = sorted(ligand_activities_dct.items(), key=lambda x: (-x[1][target_evaluation_metric], x[0]))
+    # from the highest to the lowest activity, NaN last
+    ligand_activities = sorted(
+        ligand_activities_dct.items(), key=lambda x: (_descending_nan_last(x[1][target_evaluation_metric]), x[0])
+    )
     best_upstream_ligands = [
         e[0] for e in (ligand_activities if ligands_top_n is None else ligand_activities[:ligands_top_n])
     ]
@@ -921,7 +952,8 @@ def create_prior_interaction_potential_heatmap(
     Parameters
     ----------
     ligand_receptor_links : WeightedNetwork
-        the weighted ligand-receptor links in the sender-agnostic approach
+        the weighted ligand-receptor links in the sender-agnostic approach; a link that occurs more than once gets its
+        last weight, see `visualization.prepare_ligand_receptor_visualization`
     xtitle : str
         the title of the x-axis
     ytitle : str
@@ -1019,14 +1051,13 @@ def create_lfc_heatmap(
         the axes
     """
     lfcs_dct = combine_by_key(*lfcs)
-    # sort by ligand activity
+    # sort by ligand activity, from the highest to the lowest, NaN last
     ligands, vals = zip(
         *(
             (ligand, metrics_vals[1])
             for ligand, metrics_vals in sorted(
                 combine_dicts(ligand_activities, lfcs_dct).items(),
-                key=lambda x: x[1][0][target_evaluation_metric],
-                reverse=True,
+                key=lambda x: _descending_nan_last(x[1][0][target_evaluation_metric]),
             )
         ),
         strict=True,
@@ -1318,6 +1349,7 @@ def generate_info_tables(
     case_control: bool = False,
     use_scanpy: bool = False,
     layer: str = "data",
+    denormalize: Callable[[nichenet_matrix], nichenet_matrix] | None = np.expm1,  # type: ignore[assignment] # correct, np.expm1 takes and returns any nichenet_matrix (numpy types it as a ufunc)
 ) -> dict[str, pd.DataFrame]:
     """
     Calculate differential expression, average expression, and condition specificity of ligands and receptors.
@@ -1346,7 +1378,13 @@ def generate_info_tables(
         if true, use scanpy.rank_genes_groups to compute the metrics
     layer : str
         the layer with the log-normalized data (as Seurat's data slot), used for the differential expression, the
-        condition specificity and the average expression (averaged after expm1, as Seurat's AverageExpression)
+        condition specificity and the average expression (averaged after denormalize, as Seurat's AverageExpression)
+    denormalize : Callable or None
+        the function that undoes the log of the layer, before the log fold changes of the differential expression and
+        the condition specificity are computed and before the expression is averaged; None if the layer isn't
+        log-transformed. The default, expm1, is for natural-log data and gives nichenetr's results (Seurat assumes
+        natural log; nichenetr can change it for the log fold changes, but not for the average expression). Not used
+        for the differential expression if use_scanpy is True (scanpy computes its own log fold changes).
 
     Returns
     -------
@@ -1371,6 +1409,7 @@ def generate_info_tables(
                 layer=layer,
                 features=lr_genes,
                 use_scanpy=use_scanpy,
+                lfc_denormalize=denormalize,
             ),
             "celltype_DE",
             lr_network_filtered,
@@ -1379,7 +1418,15 @@ def generate_info_tables(
             celltype_col=celltype_col,
         ),
         "sender_receiver_info": process_table_to_ic(
-            get_avg_exp(ann, celltype_col, condition_oi, condition_col, layer=layer, log_normalized=True),
+            get_avg_exp(
+                ann,
+                celltype_col,
+                condition_oi,
+                condition_col,
+                layer=layer,
+                log_normalized=True,
+                denormalize=denormalize,
+            ),
             "expression",
             lr_network_filtered,
             celltype_col=celltype_col,
@@ -1398,6 +1445,7 @@ def generate_info_tables(
                 group_ref=condition_ref,
                 layer=layer,
                 features=lr_genes,
+                lfc_denormalize=denormalize,
             )
             res = ann.uns["group_metrics"]
         finally:
@@ -1622,16 +1670,21 @@ def normalize_single_cell_ligand_activities(ligand_activities: pd.DataFrame) -> 
     Returns
     -------
     pandas.DataFrame
-        A dataframe giving the normalized ligand activity scores for single cells.
-        Following columns in the tibble: cell, ligand, pearson, which is the normalized ligand activity value.
+        A dataframe with the cells as index and the ligands as columns: the aupr of each ligand in each cell,
+        normalized per cell with the modified z-score (normalization.scaling_modified_zscore); NaN for a cell and
+        ligand without an activity in ligand_activities.
 
     Raises
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if ligand_activities has no rows
     """
     if type(ligand_activities) is not pd.DataFrame:
         raise TypeError(f"ligand_activities should have type pandas.DataFrame, was {type(ligand_activities)}")
+    if len(ligand_activities) == 0:
+        raise ValueError("ligand_activities has no rows: there are no cells or no ligands to normalize")
     single_ligand_activities_aupr_norm = df_grouped_apply(
         ligand_activities[["cell", "ligand", "aupr"]],
         groupby="cell",

@@ -2,29 +2,43 @@
 #PBS -l nodes=1:ppn=16
 #PBS -l walltime=72:00:00
 #PBS -l mem=230gb
+#PBS -t 0-17
 
-# One search of optv3 (run_optimization_optv3.py) with the standard networks of NicheNet v2 (as in run_optv2.pbs), so
-# the result is comparable to nichenetr's model. Pass the cluster, the held-out fold (0-4, or final for the final
-# run on all training data) and the seed of the sampler using -v, for example:
-# qsub run_optv3.pbs -v cluster=doduo,outer=0,seed=0
+# All searches of optv3 (run_optimization_optv3.py) with the standard networks of NicheNet v2 (as in run_optv2.pbs), so
+# the result is comparable to nichenetr's model:
+# qsub run_optv3.pbs
+# A job array of 18 searches: the 5 held-out folds and the final run on all training data, each with the seeds 0, 1
+# and 2 of the sampler (task 0: held-out fold 0, seed 0; task 1: fold 0, seed 1; ...; tasks 15-17: the final run).
 # The split (split/optv3.json and split/optv3_data.pkl) has to exist, see README.md.
-# Resubmitting the same job continues the search from its log (-c).
+# Resubmitting continues every search from its log (-c); a search that has finished stops at once. One search alone,
+# e.g. task 4 (held-out fold 1, seed 1): qsub -t 4 run_optv3.pbs
+# All output of the run is in one directory named after the run, $VSC_SCRATCH_VO_USER/nichenetpy/optv3/runs/standard:
+# the logs of the searches in log/ (written here), the output of select, score and compare in results/ (README.md).
 
 module load Python/3.12.3-GCCcore-13.3.0
 
 # Navigate to source dir
 pushd $VSC_HOME/nichenetpy
 
-# Check the arguments
-if [ -z $cluster ] || [ -z $outer ] || [ -z $seed ]; then
-	echo "Provide a cluster, a held-out fold (outer) and a seed using -v."
+# The search of this task of the job array
+TASK=${PBS_ARRAYID:-$SLURM_ARRAY_TASK_ID}
+OUTERS=(0 1 2 3 4 final)
+if [ -z "$TASK" ] || [ "$TASK" -lt 0 ] || [ "$TASK" -gt 17 ]; then
+	echo "Submit the script with qsub, as a job array (tasks 0-17); task: '$TASK'."
 	exit 1
 fi
+outer=${OUTERS[$((TASK / 3))]}
+seed=$((TASK % 3))
+echo "task $TASK: --outer $outer --seed $seed"
 
-# Name of virtual environment directory
-VENV_NAME="venv_$cluster"
+# Name of virtual environment directory: the one of the cluster the job runs on
+VENV_NAME="venv_$VSC_INSTITUTE_CLUSTER"
 
 # Activate virtual environment
+if [ ! -f $VSC_DATA/$VENV_NAME/bin/activate ]; then
+	echo "No virtual environment $VSC_DATA/$VENV_NAME for this cluster ('$VSC_INSTITUTE_CLUSTER'): make it with install_venv.pbs."
+	exit 1
+fi
 source $VSC_DATA/$VENV_NAME/bin/activate
 
 # One thread per worker process
@@ -33,9 +47,13 @@ export OMP_NUM_THREADS=1
 
 DATA=$VSC_SCRATCH_VO_USER/nichenetpy
 
+# The name of the run (the study name, part of the log file names) and its directory
+NAME="standard"
+RUN_DIR=$DATA/optv3/runs/$NAME
+
 # Run the script (15 workers, and the coordinator with the GP on the 16th core)
 python run_optimization_optv3.py search -c \
-    "standard" \
+    $NAME \
     $DATA/model_construction/gr_human_optimization.csv \
     $DATA/model_construction/lr_network_human.csv \
     $DATA/model_construction/lr_sig_human.csv \
@@ -44,4 +62,4 @@ python run_optimization_optv3.py search -c \
     --outer $outer \
     --seed $seed \
     --n_process 15 \
-    --log_dir $VSC_SCRATCH_VO_USER/log/optv3
+    --log_dir $RUN_DIR/log

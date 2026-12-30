@@ -27,6 +27,11 @@ from nichenetpy.typing import (
 )
 from nichenetpy.utils import _count_nonzero, _ligand_sort_key, subset_matrix
 
+_NO_POSITIVE_SCORE = (
+    "the ligand-target matrix has no positive score, so there is no range for the noise of the all-zero columns "
+    "(the noise is drawn between 0 and the smallest positive score)"
+)
+
 
 class LigandActivityPredictor(Generic[GeneSymbol]):
     """
@@ -349,7 +354,7 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         ligand : gene_t
             the ligand of interest
         response : dict[gene_t, int]
-            a dictionary indicating whether a target is a true target of the possibly active ligand
+            a dictionary indicating whether a target is a true target (1) of the possibly active ligand or not (0 or -1)
         target_evaluation_metrics : Iterable of string
             the target prediction evaluation metrics to compute
 
@@ -680,6 +685,8 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         ------
         TypeError
             if random_state has the wrong type
+        ValueError
+            if the ligand-target matrix has no positive score (the noise has no range to be drawn from)
 
         Notes
         -----
@@ -698,7 +705,10 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
         if isinstance(self.ligand_target_matrix, np.ndarray):
             mat = self.ligand_target_matrix
             # smallest positive score, the noise stays below every real score
-            m = mat[mat > 0].min()
+            positive = mat[mat > 0]
+            if positive.size == 0:
+                raise ValueError(_NO_POSITIVE_SCORE)
+            m = positive.min()
             # indices of the all-zero columns (no non-zero value)
             zero_cols = np.flatnonzero(_count_nonzero(mat, axis=0) == 0)
             if zero_cols.size > 0:
@@ -713,7 +723,10 @@ class LigandActivityPredictor(Generic[GeneSymbol]):
                 )
             mat = self.ligand_target_matrix.tocsc()
             # smallest positive score: explicitly stored zeros must not lower the noise range to 0
-            m = mat.data[mat.data > 0].min()
+            positive = mat.data[mat.data > 0]
+            if positive.size == 0:
+                raise ValueError(_NO_POSITIVE_SCORE)
+            m = positive.min()
             # all-zero columns have no (non-zero) stored values, so they have to be added as new entries
             zero_cols = np.flatnonzero(_count_nonzero(mat, axis=0) == 0)
             if zero_cols.size > 0:

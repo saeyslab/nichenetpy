@@ -194,7 +194,8 @@ def test_ligand_target_matrix_layout_from_file(tmp_path, column_major):
 
 @pytest.mark.parametrize("column_major", [True, False])
 def test_ligand_target_matrix_layout_mismatch(tmp_path, column_major):
-    # a column_major that contradicts the file raised no error and scrambled the matrix; it raises a ValueError now
+    # a column_major that contradicts the file raises a ValueError (reading with the wrong layout would scramble the
+    # matrix)
     filename = str(tmp_path / "ltm.bin")
     write_ligand_target_matrix(
         filename, mat=_dense(), row_names=ROW_NAMES, col_names=COL_NAMES, column_major=column_major
@@ -220,7 +221,7 @@ def _write_old_dense_file(filename, mat, row_names, col_names, column_major=True
 
 @pytest.mark.parametrize("column_major", [True, False])
 def test_ligand_target_matrix_read_file_without_header(tmp_path, column_major):
-    # an older file is read with the layout given by column_major, column-major by default (as before)
+    # an older file is read with the layout given by column_major, column-major by default
     filename = str(tmp_path / "old.bin")
     dense = _dense()
     _write_old_dense_file(filename, dense, ROW_NAMES, COL_NAMES, column_major=column_major)

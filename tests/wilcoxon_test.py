@@ -24,8 +24,8 @@ def _ann(mat, groups):
 @pytest.mark.parametrize("missing_value", [None, np.nan])
 @pytest.mark.parametrize("zero_row", [False, True])
 def test_wilcoxon_rank_sum_test_cells_without_group(missing_value, zero_row):
-    # a cell without a group is left out (with a warning): the same p-values as without that cell; it gave a KeyError
-    # (non-zero values) or wrong p-values (only zeros)
+    # a cell without a group is left out (with a warning): the same p-values as without that cell, also when the cell
+    # has non-zero values or only zeros
     mat = np.array([[1.0, 0.0], [2.0, 1.0], [0.0, 3.0], [4.0, 0.0], [5.0, 2.0], [0.0, 1.0]])
     if zero_row:
         mat[4] = 0
@@ -53,6 +53,28 @@ def test_wilcoxon_rank_sum_test_constant_gene(matrix_type, tie_correction):
         assert result[group][1:] == [1.0, 1.0]
         # the gene that differs between the cells is tested (the test can fail)
         assert result[group][0] < 1
+
+
+@pytest.mark.parametrize("tie_correction", [True, False])
+def test_wilcoxon_rank_sum_test_constant_gene_many_cells(tie_correction):
+    # with 330,292 cells n^3 can't be represented exactly as a float, and the variance of a gene with the same value in
+    # every cell computed in floats is slightly negative; it is 0, so the p-value is 1
+    n = 330_292
+    # gene0 is 0 in every cell, gene1 is 2 in every cell
+    mat = csc_matrix((np.full(n, 2.0), (np.arange(n), np.ones(n, dtype=int))), shape=(n, 2))
+    obs = pd.DataFrame({"g": ["A"] * 10 + ["B"] * (n - 10)}, index=[f"c{i}" for i in range(n)])
+    ann = AnnData(X=mat, obs=obs, var=pd.DataFrame(index=["g0", "g1"]))
+    assert wilcoxon_rank_sum_test(ann, "g", layer=None, tie_correction=tie_correction) == {
+        "A": [1.0, 1.0],
+        "B": [1.0, 1.0],
+    }
+
+
+@pytest.mark.parametrize("tie_correction", [True, False])
+def test_wilcoxon_rank_sum_test_single_cell(tie_correction):
+    # a single cell: its group contains every cell, so the p-value is 1
+    result = wilcoxon_rank_sum_test(_ann(CONSTANT_MAT[:1], ["A"]), "g", tie_correction=tie_correction)
+    assert result == {"A": [1.0, 1.0, 1.0]}
 
 
 @pytest.mark.parametrize("tie_correction", [True, False])

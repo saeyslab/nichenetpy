@@ -15,6 +15,7 @@ from scipy.sparse import csc_array, csc_matrix, csr_array, csr_matrix
 from sklearn.exceptions import UndefinedMetricWarning
 from sklearn.metrics import precision_recall_curve, roc_curve
 
+from nichenetpy.exception import NoTrueSamplesError
 from nichenetpy.metrics import (
     _auc_reverse,
     calculate_aupr,
@@ -146,6 +147,45 @@ def test_auroc_empty_nan(empty):
         assert np.isnan(calculate_aupr(empty, empty))
 
 
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_minus_one_one_same_as_zero_one(seed):
+    # a -1/1 response (and a bool one) gives the same metrics as the same response as 0/1
+    rng = np.random.default_rng(seed)
+    prediction = rng.random(50)
+    response = (rng.random(50) < 0.3).astype(int)
+    response[0] = 1
+    minus_one_one = np.where(response == 1, 1, -1)
+    metrics = ("aupr", "aupr_corrected", "auroc", "pearson", "map", "ndcg")
+    expected = calculate_evaluation_metrics(prediction, response, metrics)
+    for other in (minus_one_one, minus_one_one.tolist(), response.astype(bool)):
+        assert calculate_evaluation_metrics(prediction, other, metrics) == pytest.approx(expected)
+        assert calculate_aupr(other, prediction) == calculate_aupr(response, prediction)
+        assert calculate_auroc(other, prediction) == calculate_auroc(response, prediction)
+
+
+def test_minus_one_one_balanced_and_without_positives():
+    # the true samples are the 1s: the sum of a balanced -1/1 response is 0 and that of a -1/1 response without 1s is
+    # negative, neither decides whether there are true samples
+    assert calculate_aupr([1, -1], [0.9, 0.1]) == 1.0
+    assert calculate_evaluation_metrics([0.9, 0.1], [1, -1], ("aupr", "aupr_corrected")) == {
+        "aupr": 1.0,
+        "aupr_corrected": 0.5,
+    }
+    with pytest.warns(UserWarning, match="There are no true samples in response, AUPR is undefined"):
+        assert np.isnan(calculate_aupr([-1, -1], [0.9, 0.1]))
+    with pytest.raises(NoTrueSamplesError):
+        calculate_evaluation_metrics([0.9, 0.1], [-1, -1], ("aupr",), allow_nan=True)
+
+
+def test_not_binary_without_positive_label():
+    # a response that isn't binary is rejected, also when it has no 1 (it isn't a response without true samples)
+    with pytest.raises(ValueError, match="should be binary"):
+        calculate_aupr([0, 2, 0], [0.1, 0.2, 0.3])
+    assert np.isnan(calculate_evaluation_metrics([0.1, 0.2, 0.3], [0, 2, 0], ("aupr",), allow_nan=True)["aupr"])
+    with pytest.raises(ValueError, match="should be binary"):
+        calculate_evaluation_metrics([0.1, 0.2, 0.3], [0, 2, 0], ("aupr",))
+
+
 def _group_metrics(mat, groups, **kwargs):
     obs = pd.DataFrame({"g": groups}, index=[f"c{i}" for i in range(len(groups))])
     ann = AnnData(X=mat.copy(), obs=obs, var=pd.DataFrame(index=[f"g{i}" for i in range(mat.shape[1])]))
@@ -156,7 +196,7 @@ def _group_metrics(mat, groups, **kwargs):
 
 @pytest.mark.parametrize("kwargs", [{}, {"group_oi": "A"}, {"wilcoxon_limma": True}, {"group_ref": "B"}])
 def test_group_metrics_cells_without_group(kwargs):
-    # a cell without a group is left out: the same result as without that cell (it raised a TypeError), with a warning
+    # a cell without a group is left out: the same result as without that cell, with a warning
     # unless group_ref is given (then it isn't used anyway)
     mat = np.log1p(np.array([[1.0, 0.0], [2.0, 1.0], [0.0, 3.0], [4.0, 0.0], [5.0, 2.0], [0.0, 1.0], [3.0, 3.0]]))
     groups = ["A", "A", "B", "B", None, "B", "C"]
@@ -171,6 +211,25 @@ def test_group_metrics_cells_without_group(kwargs):
     pd.testing.assert_frame_equal(result.reset_index(drop=True), expected.reset_index(drop=True))
 
 
+@pytest.mark.parametrize("wilcoxon_limma", [False, True])
+@pytest.mark.parametrize("extra", ["str_layer", "complex_X"])
+def test_group_metrics_group_ref_ignores_other_layers_and_x(extra, wilcoxon_limma):
+    # only the selected layer is read: another layer or X of an unsupported type doesn't matter, as one-vs-rest
+    mat = np.log1p(np.array([[1.0, 0.0], [2.0, 1.0], [0.0, 3.0], [4.0, 0.0], [5.0, 2.0], [0.0, 1.0], [3.0, 3.0]]))
+    groups = ["A", "A", "B", "B", "B", "C", "C"]
+    kwargs = {"group_ref": "B", "wilcoxon_limma": wilcoxon_limma, "min_pct": 0, "min_abs_lfc": 0}
+    expected = _group_metrics(mat, groups, **kwargs)
+    obs = pd.DataFrame({"g": groups}, index=[f"c{i}" for i in range(len(groups))])
+    ann = AnnData(obs=obs, var=pd.DataFrame(index=["g0", "g1"]), layers={"data": mat.copy()})
+    if extra == "str_layer":
+        ann.layers["notes"] = np.full(mat.shape, "x")
+    else:
+        ann.X = mat.astype(complex)
+    group_metrics(ann, "g", **kwargs)
+    assert len(expected) > 0
+    pd.testing.assert_frame_equal(ann.uns["group_metrics"], expected)
+
+
 def test_log_fold_change_denormalize():
     mat1 = np.log1p(np.array([[1.0, 0.0], [2.0, 1.0]]))
     mat2 = np.log1p(np.array([[0.0, 3.0], [4.0, 0.0], [5.0, 2.0]]))
@@ -181,3 +240,28 @@ def test_log_fold_change_denormalize():
     # denormalize should return a nichenet_matrix
     with pytest.raises(TypeError, match="denormalize should return a nichenet_matrix"):
         log_fold_change(mat1, mat2, denormalize=pd.DataFrame)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        pytest.param({}, id="one_vs_rest"),
+        pytest.param({"group_ref": "b"}, id="group_ref"),
+        pytest.param({"wilcoxon_limma": True}, id="wilcoxon_limma"),
+    ],
+)
+def test_group_metrics_repeated_feature(kwargs):
+    # a gene listed more than once in features is considered once: the same rows as with each gene listed once
+    rng = np.random.default_rng(0)
+    mat = np.log1p(rng.poisson(2, size=(20, 3)).astype(float))
+    ann = AnnData(
+        X=mat.copy(),
+        obs=pd.DataFrame({"group": ["a"] * 10 + ["b"] * 10}, index=[f"c{i}" for i in range(20)]),
+        var=pd.DataFrame(index=["g0", "g1", "g2"]),
+        layers={"data": mat.copy()},
+    )
+    group_metrics(ann, "group", features=["g1", "g0"], **kwargs)
+    expected = ann.uns["group_metrics"]
+    group_metrics(ann, "group", features=["g1", "g0", "g1", "g1"], **kwargs)
+    pd.testing.assert_frame_equal(ann.uns["group_metrics"], expected)
+    assert not ann.uns["group_metrics"].duplicated(subset=["gene", "group"]).any()

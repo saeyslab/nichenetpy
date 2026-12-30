@@ -4,6 +4,7 @@
 Here we test some functions from nichenetpy.utils
 """
 
+import re
 from collections import OrderedDict
 
 import numpy as np
@@ -17,6 +18,8 @@ from nichenetpy.utils import (
     combine_dicts,
     df_grouped_apply,
     ligand_activities_df,
+    read_csv_cols,
+    read_csv_rows,
     remove_zero_rows_cols,
     subset_matrix,
 )
@@ -372,6 +375,19 @@ def test_df_grouped_apply_missing_group(group):
     assert result["centered"].tolist() == [-1.5, 1.5, 0.0, 0.0]
 
 
+def test_df_grouped_apply_empty():
+    # an empty table has no groups to apply func to
+    df = pd.DataFrame({"group": [], "value": []})
+    with pytest.raises(ValueError, match="df has no rows, there are no groups to apply func to"):
+        df_grouped_apply(df, "group", lambda g: g["value"], "out")
+
+
+def test_df_grouped_apply_missing_column():
+    df = pd.DataFrame({"group": ["a"], "value": [1.0]})
+    with pytest.raises(ValueError, match="There is no column 'grp' in the dataframe"):
+        df_grouped_apply(df, "grp", lambda g: g["value"], "out")
+
+
 def test_ligand_activities_df_metric_order():
     # every value in its own column, whatever the order of a ligand's metrics
     df = ligand_activities_df({"A": {"x": 1, "y": 2}, "B": {"y": 3, "x": 4}})
@@ -423,3 +439,47 @@ def test_subset_matrix_empty_and_none(to_type):
     res = subset_matrix(mat)
     assert type(res) is type(mat)
     np.testing.assert_array_equal(res.toarray() if hasattr(res, "toarray") else res, [[1, 2, 3], [4, 5, 6]])
+
+
+def _write_text(tmp_path, text, name="table.csv"):
+    filename = tmp_path / name
+    with open(filename, "w", newline="") as file:
+        file.write(text)
+    return filename
+
+
+@pytest.mark.parametrize("sep", ["|", ".", "+", "*", "(", "::"])
+def test_read_csv_literal_separator(tmp_path, sep):
+    # a str separator is taken literally, also a character with a meaning in a regular expression
+    filename = _write_text(tmp_path, f"a{sep}b\n1{sep}2\n")
+    assert read_csv_rows(filename, sep=sep) == (["a", "b"], [["1", "2"]])
+    assert read_csv_cols(filename, sep=sep) == {"a": ("1",), "b": ("2",)}
+
+
+def test_read_csv_regex_separator(tmp_path):
+    # a re.Pattern separator is a regular expression
+    filename = _write_text(tmp_path, "a ; b;c\n1;2 ;  3\n")
+    assert read_csv_rows(filename, sep=re.compile(r"\s*;\s*")) == (["a", "b", "c"], [["1", "2", "3"]])
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_read_csv_tab_empty_first_and_last_fields(tmp_path, newline):
+    # the tabs at the start and end of a line separate empty fields
+    text = newline.join(["a\tb\tc", "\t2\t3", "1\t2\t", "\t\t", ""])
+    filename = _write_text(tmp_path, text, "table.tsv")
+    assert read_csv_rows(filename, sep="\t") == (["a", "b", "c"], [["", "2", "3"], ["1", "2", ""], ["", "", ""]])
+    assert read_csv_cols(filename, sep="\t") == {"a": ("", "1", ""), "b": ("2", "2", ""), "c": ("3", "", "")}
+
+
+def test_read_csv_quoted_separator(tmp_path):
+    # a double-quoted field may contain the separator; quotes around the fields are removed, single quotes as well
+    filename = _write_text(tmp_path, '"source",\'database\'\n"KEGG, human",\'KEGG\'\n  "a","b"  \n')
+    assert read_csv_rows(filename) == (["source", "database"], [["KEGG, human", "KEGG"], ["a", "b"]])
+    assert read_csv_cols(filename) == {"source": ("KEGG, human", "a"), "database": ("KEGG", "b")}
+
+
+def test_read_csv_empty_separator(tmp_path):
+    filename = _write_text(tmp_path, "a,b\n1,2\n")
+    for func in (read_csv_rows, read_csv_cols):
+        with pytest.raises(ValueError, match="sep should not be empty"):
+            func(filename, sep="")

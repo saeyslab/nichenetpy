@@ -94,6 +94,27 @@ def test_alias_to_symbol_no_list():
     )
 
 
+def test_alias_to_symbol_chained_aliases_unique():
+    # B and D both map to C, so they keep their names; B is then also A's new symbol, so A keeps its name as well
+    info = GeneAliasInfo({"A": ("B", 1), "B": ("C", 2), "D": ("C", 2)})
+    assert info.alias_to_symbol(["A", "B", "D"]) == ["A", "B", "D"]
+    # a longer chain needs a round per link; genes that don't clash are still converted
+    info = GeneAliasInfo({"A": ("B", 1), "B": ("C", 2), "C": ("D", 3), "E": ("D", 3), "F": ("G", 4)})
+    assert info.alias_to_symbol(["A", "B", "C", "E", "F"]) == ["A", "B", "C", "E", "G"]
+    # a name that occurs twice in the input stays twice
+    assert info.alias_to_symbol(["F", "F", "X"]) == ["G", "G", "X"]
+    # aliases that are each other's symbol are swapped, as there is no clash
+    assert GeneAliasInfo({"A": ("B", 1), "B": ("A", 2)}).alias_to_symbol(["A", "B"]) == ["B", "A"]
+
+
+def test_alias_to_symbol_long_chain():
+    # a_i -> a_(i+1) and a_k -> c, z -> c: the clash at c makes every gene of the chain keep its name
+    k = 5000
+    mapping = {f"a{i}": (f"a{i + 1}", i) for i in range(1, k)} | {f"a{k}": ("c", k), "z": ("c", k + 1)}
+    genes = [f"a{i}" for i in range(1, k + 1)] + ["z"]
+    assert GeneAliasInfo(mapping).alias_to_symbol(genes) == genes
+
+
 def test_alias_to_symbol_not_iterable():
     with pytest.raises(TypeError):
         mouse_alias_info.alias_to_symbol(72)
@@ -155,3 +176,77 @@ def test_gene_alias_info_add_keeps_caller_dict():
     alias_info.add([("B1", ("OTHER", None))])
     assert mapping == {"A1": ("SYM", 1)}
     assert alias_info["B1"] == ("OTHER", None)
+
+
+def test_gene_alias_info_file_missing_values(tmp_path):
+    # an unquoted NA is a missing value (R's write.csv): a row without symbol or alias is left out, a missing entrez id
+    # is None; a quoted "NA" is a name; blank lines are skipped
+    filename = tmp_path / "alias.csv"
+    filename.write_text(
+        '"symbol","entrez","alias"\n'
+        '"S0",7,"A0"\n'
+        '"S1",NA,"A1"\n'
+        '"S2",,"A2"\n'
+        'NA,5,"A3"\n'
+        '"S4",6,NA\n'
+        '"NA",8,"A5"\n'
+        '"S6",9,"NA"\n'
+        "\n"
+    )
+    alias_info = GeneAliasInfo(filename)
+    assert dict(alias_info._mapping) == {
+        "A0": ("S0", 7),
+        "A1": ("S1", None),
+        "A2": ("S2", None),
+        "A5": ("NA", 8),
+        "NA": ("S6", 9),
+    }
+
+
+def test_gene_alias_info_file_invalid_line(tmp_path):
+    filename = tmp_path / "alias.csv"
+    filename.write_text('"symbol","entrez","alias"\n"S0",7,"A0"\n"S1",x,"A1"\n')
+    with pytest.raises(ValueError, match="line 3 of .* isn't a row of symbol, entrez and alias"):
+        GeneAliasInfo(filename)
+
+
+def test_gene_alias_info_human_missing_alias():
+    # NicheNet's human table has a row "XK",7504,NA: the missing alias isn't the name "NA" (as in NicheNetR)
+    assert "NA" not in human_alias_info
+    assert human_alias_info.alias_to_symbol(["NA", "CD4"]) == ["NA", "CD4"]
+
+
+_GENE_INFO_HEADER = '"symbol","entrez","entrez_mouse","symbol_mouse"\n'
+
+
+def test_gene_info_file_blank_lines(tmp_path):
+    # blank lines are skipped, anywhere in the file
+    filename = tmp_path / "geneinfo.csv"
+    filename.write_text(_GENE_INFO_HEADER + '\n"TNF",7124,21926,"Tnf"\n\n"IL6",3569,16193,"Il6"\n\n')
+    gene_info = GeneInfo(filename)
+    assert gene_info["TNF"] == {"Tnf"}
+    assert gene_info["IL6"] == {"Il6"}
+
+
+def test_gene_info_file_invalid_line(tmp_path):
+    # the symbols are quoted (an unquoted NA is a missing value), a line with unquoted symbols isn't a row
+    filename = tmp_path / "geneinfo.csv"
+    filename.write_text(_GENE_INFO_HEADER + '"TNF",7124,21926,"Tnf"\nIL6,3569,16193,Il6\n')
+    with pytest.raises(ValueError, match="line 3 of .* isn't a row of symbol, entrez, entrez_mouse and symbol_mouse"):
+        GeneInfo(filename)
+
+
+@pytest.mark.parametrize("body", ["", "\n\n"], ids=["header-only", "blank-lines"])
+def test_gene_info_file_without_rows(tmp_path, body):
+    filename = tmp_path / "geneinfo.csv"
+    filename.write_text(_GENE_INFO_HEADER + body)
+    with pytest.raises(ValueError, match="has no rows of symbol, entrez, entrez_mouse and symbol_mouse"):
+        GeneInfo(filename)
+
+
+@pytest.mark.parametrize("body", ["", "\n\n"], ids=["header-only", "blank-lines"])
+def test_gene_alias_info_file_without_rows(tmp_path, body):
+    filename = tmp_path / "alias.csv"
+    filename.write_text('"symbol","entrez","alias"\n' + body)
+    with pytest.raises(ValueError, match="has no rows of symbol, entrez and alias"):
+        GeneAliasInfo(filename)

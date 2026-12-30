@@ -17,7 +17,18 @@ from nichenetpy.typing import GeneSymbol, _combination_name, _is_int, _reiterabl
 
 # the first field of a line, quoted (may contain commas) or unquoted (ends at the first comma), with its comma
 _default_row_name_pattern = compile(r"^(?:\"[^\"]*\"|[^,\"]*),")
-_row_name_split = lambda s, i: (s[:i], s[i:])
+
+
+# a line break with the whitespace around it: blank lines, whitespace at the start and end of lines and the \r of Windows
+# line endings are left out
+_line_break = compile(r"\s*\n\s*")
+
+
+def _read_lines(filename: str | os.PathLike[str]) -> list[str]:
+    # the non-blank lines of a file, without whitespace at their start and end
+    with open(filename) as file:
+        text = file.read().strip()
+    return [] if len(text) == 0 else split(_line_break, text)
 
 
 def _default_extract_col_names(line: str) -> list[str]:
@@ -32,7 +43,7 @@ def read_list_from_csv(filename: str | os.PathLike[str]) -> list[str]:
     Parameters
     ----------
     filename : str or os.PathLike
-        the name of the csv file to read from
+        the name of the csv file to read from: a header and a value per line (blank lines are skipped)
 
     Returns
     -------
@@ -46,9 +57,7 @@ def read_list_from_csv(filename: str | os.PathLike[str]) -> list[str]:
     """
     if not isinstance(filename, (str, os.PathLike)):
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
-    with open(filename) as file:
-        lines = file.readlines()
-    return [line.rstrip().strip("\"'") for line in lines[1:]]
+    return [line.strip("\"'") for line in _read_lines(filename)[1:]]
 
 
 def read_matrix_from_csv(
@@ -64,10 +73,12 @@ def read_matrix_from_csv(
     filename : str or os.PathLike
         the name of the csv file to read from
     extract_row_name : Callable or re.Pattern or None
-        function which extracts the row name and the rest of the string from a line or a search pattern; if both
-        extract_row_name and extract_col_name are None the file is read with pandas.read_csv (quoted or unquoted csv,
-        "NA" and empty values become NaN); if only extract_row_name is None the row name is the first field of a line
-        (quoted or unquoted)
+        function which extracts the row name and the rest of the string (the values) from a line, or a search pattern
+        whose match is the row name; the comma between the row name and the values may end the row name or start the
+        rest (only one of them: with a function that returns the rest without it, the first value can't be empty),
+        quotes around the row name are removed. If both extract_row_name and extract_col_name are None the file is
+        read with pandas.read_csv (quoted or unquoted csv); if only extract_row_name is None the row name is the first
+        field of a line (quoted or unquoted). Either way blank lines are skipped and "NA" and empty values become NaN
     extract_col_name : Callable or re.Pattern or None
         function which extracts the col names from the first line or a search pattern; if only extract_col_name is None
         the col names are all fields of the first line but the first one (quoted or unquoted)
@@ -79,14 +90,15 @@ def read_matrix_from_csv(
     list
         the row labels
     list
-        the column labels
+        the column labels, as written (duplicate names are kept, as the row labels)
 
     Raises
     ------
     TypeError
         if the arguments have the wrong type
     ValueError
-        if a row has a different number of values than there are column names
+        if a row has a different number of values than there are column names, a line doesn't match the extract_row_name
+        pattern or the file has no header
     """
     if not isinstance(filename, (str, os.PathLike)):
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
@@ -97,12 +109,24 @@ def read_matrix_from_csv(
         values = df.to_numpy()
         # missing values (NA in R, empty cells) become NaN
         values = np.where(np.isin(values, ("NA", "")), "nan", values).astype(np.float64)
-        return (values, df.index.tolist(), df.columns.tolist())
+        # the column names as written: pandas makes duplicate names unique (a, a.1), so they're read from the header,
+        # whose last fields are the column names (with or without a cell above the row names)
+        header = pd.read_csv(filename, header=None, nrows=1, dtype=str, keep_default_na=False).iloc[0].tolist()
+        col_names = header[len(header) - values.shape[1] :]
+        return (values, df.index.tolist(), col_names)
     if extract_row_name is None:
         extract_row_name = _default_row_name_pattern
     if isinstance(extract_row_name, Pattern):
         row_name_pattern = extract_row_name
-        extract_row_name = lambda x: _row_name_split(x, search(row_name_pattern, x).end())  # type: ignore[union-attr] # if search returns None then runtime error
+
+        def split_row_name(line: str) -> tuple[str, str]:
+            # the match is the row name (with the comma after it), the rest of the line are the values
+            match = search(row_name_pattern, line)
+            if match is None:
+                raise ValueError(f"the line {line!r} of {filename} doesn't match extract_row_name")
+            return (line[: match.end()], line[match.end() :])
+
+        extract_row_name = split_row_name
     if not callable(extract_row_name):
         raise TypeError(f"extract_row_name should have type Callable, re.Pattern or None, was {type(extract_row_name)}")
     if extract_col_name is None:
@@ -112,18 +136,52 @@ def read_matrix_from_csv(
         extract_col_name = lambda x: [x[slice(*m.span(1))] for m in finditer(col_name_pattern, x)]
     if not callable(extract_col_name):
         raise TypeError(f"extract_col_name should have type Callable, re.Pattern or None, was {type(extract_col_name)}")
-    with open(filename) as file:
-        lines: Sequence[str] = file.readlines()
-    col_names = extract_col_name(lines[0].rstrip())
-    row_names, lines = zip(*(extract_row_name(line) for line in lines[1:]), strict=True)
-    rows = [[float(e.strip("\"'")) for e in line.strip(",").rstrip().split(",")] for line in lines]
-    # a wrong row or column name extraction gives rows with a different number of values than column names
-    for i, row in enumerate(rows):
+    lines = _read_lines(filename)
+    if len(lines) == 0:
+        raise ValueError(f"{filename} has no header")
+    col_names = extract_col_name(lines[0])
+    row_names: list[str] = []
+    rows: list[list[float]] = []
+    for i, line in enumerate(lines[1:]):
+        row_name, rest = extract_row_name(line)
+        # the comma between the row name and the values ends the row name or else starts the rest (once: a comma at the
+        # start of the rest after a row name with its comma is an empty first value)
+        if row_name.endswith(","):
+            row_name = row_name[:-1]
+        else:
+            rest = rest.removeprefix(",")
+        row_names.append(row_name.strip("\"'"))
+        values = [e.strip().strip("\"'") for e in rest.split(",")]
+        # missing values (NA in R, empty cells) become NaN, as with pandas.read_csv
+        row = [np.nan if e in ("NA", "") else float(e) for e in values]
+        # a wrong row or column name extraction gives rows with a different number of values than column names
         if len(row) != len(col_names):
             raise ValueError(
                 f"row {i + 1} of {filename} has {len(row)} values, but {len(col_names)} column names were extracted"
             )
-    return (np.array(rows, dtype=np.float64), [row_name[:-1].strip("'\"") for row_name in row_names], col_names)
+        rows.append(row)
+    return (np.array(rows, dtype=np.float64).reshape(len(rows), len(col_names)), row_names, col_names)
+
+
+def _read_fields(filename: str | os.PathLike[str], sep: str | Pattern) -> list[list[str]]:
+    # the fields of the non-blank lines of a file, with the quotes around them removed. A str sep is a literal
+    # separator: one character is parsed as csv (a double-quoted field may contain sep), a longer one is split on. A
+    # re.Pattern sep is split on as a regex. The whitespace at the start and end of a line is left out, but not a
+    # separator (e.g. a tab), so empty first and last fields are kept
+    if isinstance(sep, Pattern):
+        return [[word.strip("\"'") for word in split(sep, line)] for line in _read_lines(filename)]
+    if not isinstance(sep, str):
+        raise TypeError(f"sep should have type str or re.Pattern, was {type(sep)}")
+    if len(sep) == 0:
+        raise ValueError("sep should not be empty")
+    whitespace = "".join(c for c in " \t\n\r\f\v" if c not in sep)
+    with open(filename, newline="") as file:
+        lines = [line.strip(whitespace) for line in file.read().splitlines()]
+    # a blank line has nothing but whitespace; a line of separators (e.g. tabs) is a row of empty fields
+    lines = [line for line in lines if line != ""]
+    rows = [line.split(sep) for line in lines] if len(sep) > 1 else csv.reader(lines, delimiter=sep)
+    # single and double quotes around a field are removed (csv only removes the double quotes of a quoted field)
+    return [[word.strip("\"'") for word in row] for row in rows]
 
 
 def read_csv_rows(filename: str | os.PathLike[str], sep: str | Pattern = ",") -> tuple[list[str], list[list[str]]]:
@@ -133,9 +191,10 @@ def read_csv_rows(filename: str | os.PathLike[str], sep: str | Pattern = ",") ->
     Parameters
     ----------
     filename : str or os.PathLike
-        the name of the csv file to read from
+        the name of the csv file to read from: a header and the rows (blank lines are skipped)
     sep : str or re.Pattern
-        the separator
+        the separator: a str is taken literally (a single character as in a csv file, where a double-quoted field may
+        contain it), a re.Pattern is a regular expression; quotes around the fields are removed
 
     Returns
     -------
@@ -148,12 +207,14 @@ def read_csv_rows(filename: str | os.PathLike[str], sep: str | Pattern = ",") ->
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if the file has no header or sep is empty
     """
     if not isinstance(filename, (str, os.PathLike)):
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
-    with open(filename) as file:
-        lines = file.readlines()
-    lines = [[word.strip("\"'") for word in split(sep, line.rstrip())] for line in lines]
+    lines = _read_fields(filename, sep)
+    if len(lines) == 0:
+        raise ValueError(f"{filename} has no header")
     return (lines[0], lines[1:])
 
 
@@ -164,9 +225,10 @@ def read_csv_cols(filename: str | os.PathLike[str], sep: str | Pattern = ",") ->
     Parameters
     ----------
     filename : str or os.PathLike
-        the name of the csv file to read from
+        the name of the csv file to read from: a header and the rows (blank lines are skipped)
     sep : str or re.Pattern
-        the separator
+        the separator: a str is taken literally (a single character as in a csv file, where a double-quoted field may
+        contain it), a re.Pattern is a regular expression; quotes around the fields are removed
 
     Returns
     -------
@@ -177,12 +239,17 @@ def read_csv_cols(filename: str | os.PathLike[str], sep: str | Pattern = ",") ->
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if the file has no header or sep is empty
     """
     if not isinstance(filename, (str, os.PathLike)):
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
-    with open(filename) as file:
-        lines = file.readlines()
-    lines = [[word.strip("\"'") for word in split(sep, line.rstrip())] for line in lines]
+    lines = _read_fields(filename, sep)
+    if len(lines) == 0:
+        raise ValueError(f"{filename} has no header")
+    if len(lines) == 1:
+        # only the header: empty columns (zip of no rows gives no columns)
+        return dict.fromkeys(lines[0], ())
     return dict(zip(lines[0], zip(*lines[1:], strict=True), strict=True))
 
 
@@ -193,7 +260,8 @@ def read_network_file(filename: str | os.PathLike[str]) -> pd.DataFrame:
     Parameters
     ----------
     filename : str or os.PathLike
-        the name of the file to read from
+        the name of the file to read from; a csv file is read with pandas.read_csv, every value as a str (also "NA" and
+        an empty value: "")
 
     Returns
     -------
@@ -211,7 +279,9 @@ def read_network_file(filename: str | os.PathLike[str]) -> pd.DataFrame:
         raise TypeError(f"filename should have type str or os.PathLike, was {type(filename)}")
     file_ext = (os.path.split(filename)[1]).split(".")[-1]
     if file_ext == "csv":
-        return pd.DataFrame(read_csv_cols(filename))
+        # every value as str, as written (e.g. a gene "NA" or "1"); pandas handles quoted fields (also with a comma),
+        # blank lines and a file with only a header
+        return pd.read_csv(filename, dtype=str, keep_default_na=False)
     elif file_ext == "pkl" or file_ext == "pickle":
         with open(filename, "rb") as file:
             output = pickle.loads(file.read())
@@ -513,6 +583,15 @@ def combine_dicts(dict1: dict, dict2: dict, func: Callable | None = None) -> dic
     return {key: func(dict1[key], dict2[key]) for key in dict1 if key in dict2}
 
 
+def _descending_nan_last(value: float) -> float:
+    # sort key for sorting from the highest to the lowest value with NaN last (as NicheNetR's arrange(-value)): NaN can't
+    # be compared, so a NaN in the key itself would leave the values around it out of order; it gets infinity, which
+    # sorts after every finite value (the activity metrics are never -infinity, which would tie with NaN)
+    if np.isnan(value):
+        return np.inf
+    return -value
+
+
 def _ligand_sort_key(ligand: GeneSymbol | Sequence[GeneSymbol]) -> tuple[GeneSymbol, ...]:
     # a single ligand as a 1-tuple, a combination as the tuple of its members; tuples of gene symbols (or of int ids)
     # compare member by member, so the ligands are sorted by their members and a combination comes right after its
@@ -596,6 +675,9 @@ def df_grouped_apply(df: pd.DataFrame, groupby: str, func: Callable, dest: str) 
     ------
     TypeError
         if the arguments have the wrong type
+    ValueError
+        if df has no column groupby
+        if df has no rows
     """
     if type(df) is not pd.DataFrame:
         raise TypeError(f"df should have type pandas.DataFrame, was {type(df)}")
@@ -605,6 +687,10 @@ def df_grouped_apply(df: pd.DataFrame, groupby: str, func: Callable, dest: str) 
         raise TypeError(f"func should have type Callable, was {type(func)}")
     if not isinstance(dest, str):
         raise TypeError(f"dest should have type str, was {type(dest)}")
+    if groupby not in df.columns:
+        raise ValueError(f"There is no column '{groupby}' in the dataframe")
+    if len(df) == 0:
+        raise ValueError("df has no rows, there are no groups to apply func to")
     groups = []
     # the groups in sorted order, a missing value (NaN) as a group of its own (last)
     for _, group in df.groupby(groupby, sort=True, dropna=False, observed=True):

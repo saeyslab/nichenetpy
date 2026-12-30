@@ -21,7 +21,10 @@ search
     dataset is scored once per trial. Two objectives: target AUPR (corrected) and ligand NDCG, each the median per
     ligand and then the mean over the ligands. One weight per database and the 4 hyperparameters, GPSampler with a
     seed, the baseline model (all weights 1, NicheNet v2's hyperparameters) as the first trial, one coordinator
-    (ask-and-tell, one GP) with worker processes, and the stopping rule on the hypervolume.
+    (ask-and-tell, one GP) with worker processes, and the stopping rule on the hypervolume. The log records the setup
+    the scores depend on (setup_fingerprint: the code, the contents of the network and data files, the datasets of
+    the scoring units, the scoring settings); a search continued with -c stops if its setup has changed since, rather
+    than mix trials scored differently in one log.
 select
     Choose the solution of a pooled search from the logs of its seeds (a trial's score doesn't depend on the seed;
     the logs are checked to have the same setup and the same baseline model scores):
@@ -87,14 +90,17 @@ Example (held-out fold 0; every seed of every held-out fold is a separate search
 """
 
 import argparse
+import hashlib
 import json
 import math
 import os
 import pickle
+import sys
 import time
 import zlib
 from collections import Counter, defaultdict
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from glob import glob
 from itertools import chain
 from multiprocessing import get_context
 from statistics import NormalDist
@@ -346,10 +352,11 @@ def run_split(args):
         print(f"warning: the folds are unbalanced, ligands per fold: {fold_ligands}", flush=True)
     out_dir = os.path.dirname(os.path.abspath(args.out))
     os.makedirs(out_dir, exist_ok=True)
-    with open(args.out + "_data.pkl", "wb") as file:
-        pickle.dump(data, file, protocol=pickle.HIGHEST_PROTOCOL)
-    with open(args.out + ".json", "w") as file:
-        json.dump(split, file, indent=1)
+    # the data first: the split (json) is written last, so its existence means both are complete
+    write_atomically(
+        args.out + "_data.pkl", lambda file: pickle.dump(data, file, protocol=pickle.HIGHEST_PROTOCOL), binary=True
+    )
+    write_json(split, args.out + ".json")
     if args.assignment is None:
         # the draft as an assignment file, for the review: one row per dataset, edit the part and pass it to
         # --assignment
@@ -544,6 +551,17 @@ class Scorer:
     ranking: per dataset the expected NDCG of a random ranking of its candidates (all scores tied), and 0 for the
     AUPR (corrected).
 
+    A candidate ligand that isn't in the model (e.g. its only database has weight 0) is a random predictor: its AUPR
+    (corrected) is 0, the score of a random ranking, and it keeps its place in the candidate list. Every dataset is
+    therefore scored in every trial, over the same candidates, so that the objectives are means over the same
+    ligands and dropping a ligand from the model can't raise them by leaving it out of the average or out of the
+    rankings of the others (get_applicable_evaluation_datasets, which evaluates one model, leaves such datasets out;
+    here models with different ligands are compared). Removing a ligand whose prediction was worse than random does
+    raise them, as it should: no prediction is better than a misleading one. A dataset of which no regulated gene is
+    in the model has no gradable response: all its candidates are tied, which gives the expected NDCG of a random
+    ranking. Only a trial without any model at all (no ligand of a unit in the weighted networks, or an all-zero
+    matrix) scores 0 on both objectives, as construct_and_evaluate does.
+
     The noise in the all-zero columns of the ligand-target matrix has the fixed seed `random_state`; score can take
     another one, to measure that noise (select).
     """
@@ -617,6 +635,8 @@ class Scorer:
                 rng = np.random.default_rng([config["candidate_seed"], zlib.crc32(name.encode())])
                 k = min(config["n_candidates"] - 1, len(pool))
                 decoys = [pool[i] for i in sorted(rng.choice(len(pool), size=k, replace=False).tolist())]
+                active = np.zeros(k + 1)
+                active[0] = 1  # the true ligand is the first candidate
                 entries.append(
                     {
                         "name": name,
@@ -624,6 +644,10 @@ class Scorer:
                         "origin": d["origin"],
                         "true": true_key,
                         "candidates": [true_key, *decoys],
+                        "active": active,
+                        # a random ranking: all candidates tied, ndcg_at_k then gives the expected value over all
+                        # orders (the same in every trial: the candidates are)
+                        "random_ndcg": float(ndcg_at_k(active, np.zeros(k + 1))),
                         "background": d["background"],
                         "positives": data_to_id[d["positives"]],
                     }
@@ -677,6 +701,13 @@ class Scorer:
             self.lr_network.iloc[:0], self.sig_network.iloc[:0], self.gr_network[unit["mask"]], source_weights
         )["gr"]
         gr = apply_hub_correction(gr, hub=hp["gr_hub"])
+        network_genes = set(
+            chain(lr_sig["from"].tolist(), lr_sig["to"].tolist(), gr["from"].tolist(), gr["to"].tolist())
+        )
+        if not any(ligand in network_genes for ligand in unit["ligands"] if not isinstance(ligand, tuple)):
+            # none of the unit's ligands is in the weighted networks (e.g. all ligand-receptor weights 0): there is no
+            # model, so all scores are 0 (construct_ligand_target_matrix raises an error for it)
+            return None
         matrix, row_names, col_names = construct_ligand_target_matrix(
             {"lr_sig": lr_sig, "gr": gr},
             self.lr_network,
@@ -698,8 +729,6 @@ class Scorer:
         background_rows = {}
         records = []
         for d in unit["datasets"]:
-            if d["true"] not in model_ligands:
-                continue  # as get_applicable_evaluation_datasets: the ligand isn't in the model
             b = d["background"]
             if b not in background_rows:
                 rows = gene_rows[self.backgrounds[b]]
@@ -708,22 +737,23 @@ class Scorer:
             genes, rows = background_rows[b]
             response = np.isin(genes, d["positives"]).astype(np.float64)
             if response.sum() == 0:
-                continue  # no regulated gene in the model
-            candidates = [c for c in d["candidates"] if c in model_ligands]
+                # no regulated gene of the dataset is in the model: all candidates tie, a random ranking
+                records.append((d["ligand"], d["origin"], 0.0, d["random_ndcg"], d["random_ndcg"]))
+                continue
+            # a candidate that isn't in the model predicts at random: the AUPR (corrected) of a random ranking is 0
+            candidates = d["candidates"]
             scores = np.array(
                 [
                     calculate_evaluation_metrics(
                         predictor.get_col(c, is_index=False)[rows], response, ("aupr_corrected",), allow_nan=True
                     )["aupr_corrected"]
+                    if c in model_ligands
+                    else 0.0
                     for c in candidates
                 ]
             )
-            active = np.zeros(len(candidates))
-            active[0] = 1  # the true ligand is the first candidate
-            ndcg = ndcg_at_k(active, np.nan_to_num(scores, nan=-np.inf))
-            # a random ranking: all candidates tied, ndcg_at_k then gives the expected value over all orders
-            random_ndcg = ndcg_at_k(active, np.zeros(len(candidates)))
-            records.append((d["ligand"], d["origin"], float(scores[0]), float(ndcg), float(random_ndcg)))
+            ndcg = ndcg_at_k(d["active"], np.nan_to_num(scores, nan=-np.inf))
+            records.append((d["ligand"], d["origin"], float(scores[0]), float(ndcg), d["random_ndcg"]))
         return records
 
 
@@ -816,6 +846,88 @@ def scorer_config(args, units):
         "candidate_seed": args.candidate_seed,
         "random_state": args.random_state,
     }
+
+
+def file_digest(path):
+    """The SHA-256 of a file's contents."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as file:
+        for block in iter(lambda: file.read(2**20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def code_digest():
+    """A hash of the code that computes the scores: this script and the nichenetpy package it imports."""
+    package = os.path.dirname(os.path.abspath(sys.modules["nichenetpy"].__file__))
+    digest = hashlib.sha256()
+    for path in [os.path.abspath(__file__), *sorted(glob(os.path.join(package, "**", "*.py"), recursive=True))]:
+        digest.update(f"{os.path.basename(path)}:{file_digest(path)};".encode())
+    return digest.hexdigest()
+
+
+def setup_fingerprint(config, databases):
+    """
+    What the scores of a search depend on besides the parameters of a trial: the code, the network and data files
+    (by their contents, so a file moved elsewhere is still the same file), the datasets of the scoring units, the
+    scoring settings, the databases and the hyperparameter ranges. Recorded in the log when a search starts, and
+    compared when it is continued (-c) and when the logs of its seeds are pooled (select), so that trials scored with
+    different setups are never mixed.
+    """
+    units = [[label, sorted(names)] for label, names in config["units"]]
+    files = ("gr_network_file", "lr_network_file", "sig_network_file", "data_file")
+    fingerprint = {
+        "code": code_digest(),
+        **{key: {"file": os.path.basename(config[key]), "sha256": file_digest(config[key])} for key in files},
+        "scoring_units": {
+            "datasets": [[label, len(names)] for label, names in units],
+            "sha256": hashlib.sha256(json.dumps(units).encode()).hexdigest(),
+        },
+        **{key: config[key] for key in ("direct_databases", "n_candidates", "candidate_seed", "random_state")},
+        "databases": list(databases),
+        "hyperparameter_ranges": HYPERPARAMETER_RANGES,
+    }
+    return json.loads(json.dumps(fingerprint))  # as the log stores it (tuples become lists)
+
+
+def setup_differences(recorded, current):
+    """The differences between two setups (setup_fingerprint), as text."""
+    out = []
+    for key in sorted(set(recorded) | set(current)):
+        old, new = recorded.get(key), current.get(key)
+        if old == new:
+            continue
+        if key == "code":
+            out.append("the code (run_optimization_optv3.py or nichenetpy)")
+        elif key == "scoring_units" and isinstance(old, dict) and isinstance(new, dict):
+            sizes = f": {old['datasets']} -> {new['datasets']}" if old["datasets"] != new["datasets"] else ""
+            out.append(f"the datasets of the scoring units{sizes}")
+        elif isinstance(old, dict) and isinstance(new, dict) and "file" in old and "file" in new:
+            out.append(
+                f"{key}: {old['file']} -> {new['file']}"
+                if old["file"] != new["file"]
+                else f"{key}: {new['file']} has other contents"
+            )
+        else:
+            out.append(f"{key}: {old} -> {new}")
+    return out
+
+
+def check_continued_setup(study, fingerprint, log_file):
+    """A continued search (-c) must have the setup its log was started with: else its trials aren't comparable."""
+    advice = "start a new search instead (another --name, or remove the log first)"
+    recorded = study.user_attrs.get("setup")
+    if recorded is None:
+        raise ValueError(
+            f"{log_file} doesn't record its setup: it was started by an older version of this script (which also "
+            f"scored differently); {advice}"
+        )
+    differences = setup_differences(recorded, fingerprint)
+    if len(differences) > 0:
+        raise ValueError(
+            f"{log_file} was started with another setup ({'; '.join(differences)}); continuing would mix trials "
+            f"scored differently in one log: {advice}"
+        )
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -935,7 +1047,9 @@ def run_search(args):
                 raise ValueError(f"a database is called {hp}, like a hyperparameter")
             distributions[hp] = FloatDistribution(low, high)
         baseline_params = {**dict.fromkeys(databases, 1.0), **NNV2_HYPERPARAMETERS}
+        fingerprint = setup_fingerprint(config, databases)
         if len(study.trials) == 0:
+            study.set_user_attr("setup", fingerprint)
             # the arguments of the run, so the log is enough to rebuild and score its models
             study.set_user_attr("args", {k: v for k, v in vars(args).items() if k != "func"})
             study.set_user_attr("scorer_config", {k: v for k, v in config.items() if k != "units"})
@@ -946,9 +1060,16 @@ def run_search(args):
             # the baseline model is the first trial
             study.enqueue_trial(baseline_params, user_attrs={"baseline": True})
         else:
+            check_continued_setup(study, fingerprint, log_file)  # before anything in the log is changed
             # trials that were running when an earlier run stopped are lost
             for t in study.get_trials(deepcopy=False, states=(TrialState.RUNNING,)):
                 study.tell(t.number, state=TrialState.FAIL)
+            # the baseline model again if it was lost that way: the stopping rule and select need it
+            if not any(
+                t.user_attrs.get("baseline", False)
+                for t in study.get_trials(deepcopy=False, states=(TrialState.COMPLETE, TrialState.WAITING))
+            ):
+                study.enqueue_trial(baseline_params, user_attrs={"baseline": True})
         print(f"{len(databases)} databases, {len(distributions)} parameters, {n_workers} workers, log {log_file}")
         running = {}
         stop = convergence(study, args)
@@ -971,6 +1092,9 @@ def run_search(args):
                 except Exception as ex:  # a failed trial is logged as failed, the search goes on
                     print(f"trial {trial.number} failed: {ex!r}", flush=True)
                     study.tell(trial, state=TrialState.FAIL)
+                    if trial.user_attrs.get("baseline", False):
+                        # without the baseline model the search would never stop and select can't use the log
+                        raise RuntimeError(f"the baseline model failed: {ex!r}") from ex
                     continue
                 trial.set_user_attr("ligand_scores", res["ligand_scores"])
                 trial.set_user_attr("origin_values", res["origin_values"])
@@ -1010,8 +1134,9 @@ def load_log(path, name, max_trials):
 def check_poolable(logs):
     """
     The logs of the seeds of one search can be pooled if a trial's score doesn't depend on the log: the same scoring
-    setup (split, networks, data, scoring settings, scoring units, databases), and the same scores for the baseline
-    model, which every log scores as its first trial.
+    setup (split, networks, data, scoring settings, scoring units, databases, and the setup fingerprint with the code
+    and the contents of the files), and the same scores for the baseline model, which every log scores as its first
+    trial.
     """
     (path0, study0, trials0), *rest = logs
     ref0 = baseline_trial(trials0).values
@@ -1019,6 +1144,14 @@ def check_poolable(logs):
         for key in ("scorer_config", "scoring", "units", "databases"):
             if study.user_attrs[key] != study0.user_attrs[key]:
                 raise ValueError(f"{path} and {path0} can't be pooled: their {key} differ")
+        setup, setup0 = study.user_attrs.get("setup"), study0.user_attrs.get("setup")
+        if setup != setup0:
+            what = (
+                "; ".join(setup_differences(setup0, setup))
+                if setup is not None and setup0 is not None
+                else "one of them doesn't record its setup (started by an older version of this script)"
+            )
+            raise ValueError(f"{path} and {path0} can't be pooled: they were scored with different setups ({what})")
         if study.user_attrs["args"]["split"] != study0.user_attrs["args"]["split"]:
             raise ValueError(f"{path} and {path0} can't be pooled: their splits differ")
         if baseline_trial(trials).values != ref0:
@@ -1340,10 +1473,19 @@ def run_select(args):
     write_json(out, args.out)
 
 
+def write_atomically(path, write, binary=False):
+    """Write a file through a temporary file and a rename, so that an interruption leaves the whole file or none,
+    never a part of it (an existing output file then means the step finished).
+    """
+    tmp = f"{path}.tmp"
+    with open(tmp, "wb" if binary else "w") as file:
+        write(file)
+    os.replace(tmp, path)
+
+
 def write_json(obj, path):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(path, "w") as file:
-        json.dump(obj, file, indent=1)
+    write_atomically(path, lambda file: json.dump(obj, file, indent=1))
 
 
 # ---------------------------------------------------------------------------------------------------------------------
