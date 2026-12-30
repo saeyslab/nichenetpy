@@ -428,13 +428,26 @@ def run_procedure(steps, run, reference_weights, gain_fraction, power_target, ev
 # ---------------------------------------------------------------------------------------------------------------------
 
 
+def read_sources(path):
+    """The source and database of the links of a network file (csv or pickle, by its extension, as the search reads
+    it), each pair once."""
+    ext = os.path.basename(path).split(".")[-1]
+    if ext == "csv":
+        df = pd.read_csv(path, usecols=["source", "database"], dtype="category")
+    elif ext in ("pkl", "pickle"):
+        df = pd.read_pickle(path)[["source", "database"]]
+    else:
+        raise ValueError(f"{path}: the network files should be csv (.csv) or pickle (.pkl, .pickle) files")
+    return df.drop_duplicates()
+
+
 def database_info(search):
     """The database of every source, and the groups of databases whose weights share a scale (weight_groups)."""
     config = search.study.user_attrs["scorer_config"]
     database_of = {}
     lr_sig_sources = set()
     for key in ("lr_network_file", "sig_network_file", "gr_network_file"):
-        df = pd.read_csv(config[key], usecols=["source", "database"], dtype="category").drop_duplicates()
+        df = read_sources(config[key])
         sources = df["source"].tolist()
         database_of.update(zip(sources, df["database"].tolist(), strict=True))
         if key != "gr_network_file":
