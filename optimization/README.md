@@ -83,21 +83,30 @@ on one core, depending on the parameters (measured on a PC, not on the HPC).
    ranking of the candidate ligands), with the power target of 90%: a margin of at least 3.24 standard errors of the
    mean paired difference. The standard error is estimated from nichenetr's model against the baseline model on all
    training data (each fold scored with its own direct links removed); only the spread of the differences is used,
-   not how good nichenetr's model is:
+   not how good nichenetr's model is. `run_optv3_margin_check.pbs` runs the three steps below as one job
+   (`-v run=synthetic` for the synthetic test data) and prints the power check at the end of its `.o` file:
+
+    ```
+    qsub run_optv3_margin_check.pbs
+    ```
+
+    or by hand:
 
     ```
     python run_optimization_optv3.py score $NETWORKS $SPLIT --on training \
-        --source_weights optimized_source_weights.csv --out $RESULTS/nichenetr_training.json
+        --source_weights $MC/optimized_source_weights.csv --out $RUN/before_run/nichenetr_training.json
     python run_optimization_optv3.py score $NETWORKS $SPLIT --on training \
-        --out $RESULTS/baseline_training.json
-    python run_optimization_optv3.py compare --solution $RESULTS/nichenetr_training.json \
-        --baseline $RESULTS/baseline_training.json --gain_fraction 0.1 --power_target 0.9 \
-        --out $RESULTS/margin_check.json
+        --out $RUN/before_run/baseline_training.json
+    python run_optimization_optv3.py compare --solution $RUN/before_run/nichenetr_training.json \
+        --baseline $RUN/before_run/baseline_training.json --gain_fraction 0.1 --power_target 0.9 \
+        --out $RUN/before_run/margin_check.json
     ```
 
     `power_check` in the output gives, per objective, the margin in standard errors, the number needed for the
     power target and whether the margin is large enough (the test result in that output means nothing here). If a
-    margin is too small, the margins are reconsidered with Ruth before the run.
+    margin is too small, the margins are reconsidered with Ruth before the searches are submitted (step 3). The
+    output is in `$RUN/before_run`, apart from `results/`, so the report (which records the same check) doesn't
+    overwrite it.
 3. Run the searches: 5 held-out folds × 3 seeds (`outer` is the held-out fold; the other 4 are the training folds),
    and the final run on all training data with 3 seeds (it runs at the same time; it is only used if step 6
    decides so). `run_optv3.pbs` is a job array that submits all 18 searches at once. Every search stops when it has

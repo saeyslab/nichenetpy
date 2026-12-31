@@ -1,0 +1,89 @@
+#!/bin/bash -l
+#PBS -l nodes=1:ppn=2
+#PBS -l walltime=4:00:00
+#PBS -l mem=64gb
+
+# The check of the margins of optv3 (step 2 of README.md), before any search is submitted: nichenetr's model and the
+# baseline model (all weights 1) scored on all training data, each fold with its own direct links removed, and compare
+# with the margins (--gain_fraction) and the power target (--power_target) of the plan:
+# qsub run_optv3_margin_check.pbs                    (the standard networks of NicheNet v2, as run_optv3.pbs)
+# qsub run_optv3_margin_check.pbs -v run=synthetic   (the synthetic test data, as run_optv3_synthetic.pbs)
+# The split has to exist (README.md). The output is in $VSC_SCRATCH_VO_USER/nichenetpy/optv3/runs/<run>/before_run:
+# the score files and margin_check.json, whose power_check is printed at the end of the job's .o file. If a margin is
+# too small, the margins are reconsidered with Ruth before qsub run_optv3.pbs. Resubmitting scores again.
+
+module load Python/3.12.3-GCCcore-13.3.0
+
+# Navigate to source dir
+pushd $VSC_HOME/nichenetpy
+
+# Name of virtual environment directory: the one of the cluster the job runs on
+VENV_NAME="venv_$VSC_INSTITUTE_CLUSTER"
+
+# Activate virtual environment
+if [ ! -f $VSC_DATA/$VENV_NAME/bin/activate ]; then
+	echo "No virtual environment $VSC_DATA/$VENV_NAME for this cluster ('$VSC_INSTITUTE_CLUSTER'): make it with install_venv.pbs."
+	exit 1
+fi
+source $VSC_DATA/$VENV_NAME/bin/activate
+
+# One thread per process
+unset OMP_PROC_BIND
+export OMP_NUM_THREADS=1
+
+# The margins and the power target of the plan (§9.1, point 9), the same as in the shipping decision
+GAIN_FRACTION=0.1
+POWER_TARGET=0.9
+
+# The networks, the split and nichenetr's weights of the run (the synthetic reference weights stand in for nichenetr's:
+# generate_synthetic_data.py sets them from the truth)
+RUN_NAME=${run:-standard}
+case $RUN_NAME in
+standard)
+	MC=$VSC_SCRATCH_VO_USER/nichenetpy/model_construction
+	NETWORKS="$MC/gr_human_optimization.csv $MC/lr_network_human.csv $MC/lr_sig_human.csv"
+	OPTV3=$VSC_SCRATCH_VO_USER/nichenetpy/optv3
+	SPLIT="--split $OPTV3/split/optv3.json --data_file $OPTV3/split/optv3_data.pkl"
+	REFERENCE_WEIGHTS=$MC/optimized_source_weights.csv
+	;;
+synthetic)
+	SYN=$VSC_DATA/synthetic_test_data
+	NETWORKS="$SYN/data/synthetic_gr_network.csv $SYN/data/synthetic_lr_network.csv $SYN/data/synthetic_sig_network.csv"
+	SPLIT="--split $SYN/split/synthetic_optv3.json --data_file $SYN/split/synthetic_optv3_data.pkl"
+	REFERENCE_WEIGHTS=$SYN/data/synthetic_reference_source_weights.csv
+	;;
+*)
+	echo "Unknown run '$RUN_NAME': standard or synthetic."
+	exit 1
+	;;
+esac
+OUT=$VSC_SCRATCH_VO_USER/nichenetpy/optv3/runs/$RUN_NAME/before_run
+mkdir -p $OUT
+
+# The two models on all training data, then the check (the test result in margin_check.json means nothing here, only
+# its power_check is used)
+set -e
+python run_optimization_optv3.py score $NETWORKS $SPLIT --on training \
+    --source_weights $REFERENCE_WEIGHTS --out $OUT/nichenetr_training.json
+python run_optimization_optv3.py score $NETWORKS $SPLIT --on training \
+    --out $OUT/baseline_training.json
+python run_optimization_optv3.py compare --solution $OUT/nichenetr_training.json \
+    --baseline $OUT/baseline_training.json --gain_fraction $GAIN_FRACTION --power_target $POWER_TARGET \
+    --out $OUT/margin_check.json
+
+# The power check per objective
+python - $OUT/margin_check.json <<'EOF'
+import json
+import sys
+
+check = json.load(open(sys.argv[1]))
+pc = check["power_check"]
+print(f"check of the margins ({check['n_ligands']} ligands, gain fraction {check['gain_fraction']}, "
+      f"power target {pc['power_target']:.0%}: a margin of at least {pc['needed_standard_errors']:.2f} standard errors)")
+for j, objective in enumerate(check["objectives"]):
+    print(f"  {objective}: margin {check['margin'][j]:.4f}, standard error {check['bootstrap']['se'][j]:.4f}, "
+          f"{pc['margin_in_standard_errors'][j]:.2f} standard errors, power if exactly as good "
+          f"{pc['power_if_exactly_as_good'][j]:.0%}: {'large enough' if pc['margin_large_enough'][j] else 'TOO SMALL'}")
+if not all(pc["margin_large_enough"]):
+    print("A margin is too small: reconsider the margins with Ruth before submitting the searches.")
+EOF
