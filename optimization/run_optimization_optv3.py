@@ -1,6 +1,6 @@
 """
 optv3: the source weight optimization with nested cross-validation, as planned in version 3.4 of the optv3 proposal
-(§9.1 of nichenetpy_optimization_optv2.md in NicheNetPy-notebooks/maintainer_handover_documentation).
+(§9.1 of nichenetpy_optimization.md in NicheNetPy-notebooks/maintainer_handover_documentation).
 
 The script has five subcommands, run in this order:
 
