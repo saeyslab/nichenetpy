@@ -539,6 +539,13 @@ and this project adheres to [Semantic Versioning][].
 
 - Docstrings that had the rows and columns of the ligand-regulator matrix the wrong way round: `visualization.get_ligand_signaling_path` said that `ltf_matrix` has the ligands as rows (`all_ligands`) and the targets as columns (`all_targets`); it needs the regulators as rows and the ligands as columns (as NicheNetR's default `ligands_position = "cols"`), so `all_ligands` are the names of the regulators and `all_targets` those of the ligands. `model_construction.construct_ligand_tf_matrix` said it returns ligand-target probability scores; it returns ligand-regulator scores with a row per ligand and a column per gene, so its matrix has to be transposed for `get_ligand_signaling_path`, as both docstrings now say.
 
+## [2.2.1] - 2026-12-31
+
+### Fixed
+
+- Fixed importing the modules of nichenetpy on Python 3.12 and 3.13: in 2.2.0, `ann_utils` and every module that imports it (all but `exception`, `normalization`, `typing` and `utils`, e.g. `wrappers`, `evaluation` and `prediction`) failed with `TypeError: type 'Index' is not subscriptable`. A type annotation of `ann_utils` subscripted `pandas.Index`, which these Python versions evaluate when the module is imported; Python 3.14 evaluates annotations only when they are accessed.
+
+[2.2.1]: https://github.com/saeyslab/nichenetpy/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/saeyslab/nichenetpy/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/saeyslab/nichenetpy/compare/v2.0.3...v2.1.0
 [2.0.3]: https://github.com/saeyslab/nichenetpy/compare/v2.0.2...v2.0.3
